@@ -1,0 +1,138 @@
+export type LayerSlot = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10;
+
+export type StackId = 'stillwater' | 'wildfire';
+
+export type BiomeId =
+  | 'temperate_grove'
+  | 'coastal_marsh'
+  | 'volcanic_ashland'
+  | 'dry_steppe'
+  | 'fungal_hollow';
+
+export type WeatherState =
+  | 'clear'
+  | 'rain'
+  | 'mist'
+  | 'drought'
+  | 'breeze'
+  | 'ash_wind'
+  | 'spores';
+
+export type DayPhase = 'Night' | 'Dawn' | 'Daylight' | 'Golden Hour' | 'Dusk';
+
+export type TendAction = 'moisture' | 'shelter' | 'soil' | 'nurture';
+
+export type StabilityPhase = 'steady' | 'thriving' | 'recovering' | 'stressed';
+
+export interface TimeInfo {
+  hoursFloat: number;
+  formattedTime: string;
+  phase: DayPhase;
+  nightAmount: number; // 0 = full day, 1 = full night
+}
+
+export interface ConditionSnapshot {
+  moisture: number; // 0 - 100
+  shelter: number; // 0 - 100 (canopy / windbreak / micro-climate stability)
+  fertility: number; // 0 - 100
+}
+
+export interface ConditionPreference {
+  idealMoisture?: number;
+  idealShelter?: number;
+  idealFertility?: number;
+  minMoisture?: number;
+  minShelter?: number;
+  minFertility?: number;
+}
+
+export interface LayerSlotMeta {
+  slot: LayerSlot;
+  name: string;
+  purpose: string;
+  enablesSummary: string;
+  visualSign: string;
+}
+
+export interface StackDef {
+  id: StackId;
+  name: string;
+  subtitle: string;
+  description: string;
+  growthMultiplier: number;
+  disturbanceRate: number;
+  isProvisional: boolean;
+}
+
+export interface BiomeDef {
+  id: BiomeId;
+  name: string;
+  subtitle: string;
+  description: string;
+  pressuresLabel: string;
+  skyTint: string;
+  accentHex: string;
+  isProvisional: boolean;
+}
+
+export interface LayerOptionDef {
+  id: string;
+  slot: LayerSlot;
+  stack: 'shared' | StackId;
+  allowedBiomes: BiomeId[] | 'all';
+  biomeForkId?: BiomeId;
+  requiresAny?: string[];
+  conditionPreference?: ConditionPreference;
+  title: string;
+  subtitle: string;
+  ecologyNote: string;
+  enablesNote: string;
+  visualModuleId: string;
+  techEra: 'natural' | 'medieval';
+  isProvisional?: boolean;
+}
+
+export interface ChronicleEntry {
+  id: string;
+  timestampMs: number;
+  slot: LayerSlot;
+  title: string;
+  detail: string;
+  kind: 'emerge' | 'biome' | 'tend' | 'event';
+}
+
+export interface IslandHealthSummary {
+  label: string;
+  detail: string;
+  phase: StabilityPhase;
+  score: number; // 0 - 100
+}
+
+export interface TerrariumIslandState {
+  islandId: string;
+  islandName: string;
+  seed: number;
+  stackId: StackId;
+  preferredBiome: BiomeId | null;
+  biomeId: BiomeId | null;
+  unlockedLayer: LayerSlot;
+  growthPoints: number;
+  selectedOptions: Partial<Record<LayerSlot, string>>;
+  queuedBranchChoices: Partial<Record<LayerSlot, string>>;
+  conditions: ConditionSnapshot;
+  weather: WeatherState;
+  weatherBoostUntilMs: number | null;
+  recoveryUntilMs: number | null;
+  activePressureLabel: string | null;
+  createdAt: number;
+  lastSimulatedAt: number;
+  lastTendedAt: number | null;
+  lastLayerAdvancedAt: number | null;
+  totalTends: number;
+  chronicle: ChronicleEntry[];
+}
+
+export interface TerrariumAppState {
+  activeIslandId: string;
+  islands: TerrariumIslandState[];
+}

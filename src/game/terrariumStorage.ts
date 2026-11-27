@@ -1,0 +1,207 @@
+import { getOptionById } from './layerCatalog';
+import {
+  advanceAppState,
+  createInitialAppState,
+  createIsland,
+} from './terrariumEngine';
+import {
+  BiomeId,
+  ConditionSnapshot,
+  LayerSlot,
+  StackId,
+  TerrariumAppState,
+  TerrariumIslandState,
+  WeatherState,
+} from '../types/world';
+
+const TERRARIUM_STORAGE_KEY = 'atoll_terrarium_state_v1';
+
+const VALID_BIOMES = new Set<BiomeId>([
+  'temperate_grove',
+  'coastal_marsh',
+  'volcanic_ashland',
+  'dry_steppe',
+  'fungal_hollow',
+]);
+
+const LEGACY_OPTION_MAP: Record<string, string> = {
+  biome_meadow: 'biome_temperate_grove',
+  biome_coast: 'biome_coastal_marsh',
+  biome_highland: 'biome_volcanic_ashland',
+  plant_clover_ferns: 'plant_glow_ferns',
+  plant_sea_reeds: 'plant_water_reeds',
+  plant_heather_lichen: 'plant_cinder_scrub',
+  small_brook_newts: 'small_moss_newts',
+  small_tidepool_crabs: 'small_marsh_crabs',
+  small_terrace_lizards: 'small_ash_beetles',
+  poll_bumblebees: 'poll_mason_bees',
+  tree_cypress_owls: 'tree_lantern_boughs',
+  creature_sea_turtles: 'creature_marsh_turtles',
+  creature_highland_ibex: 'creature_steppe_ibex',
+  settle_cottages: 'settle_garden_hall',
+  settle_croft_well: 'settle_garden_hall',
+  settle_harbor_pier: 'settle_marsh_docks',
+  settle_slate_croft: 'settle_stone_bastion',
+};
+
+function migrateStackId(rawStack: unknown, fallback: StackId): StackId {
+  if (rawStack === 'stillwater' || rawStack === 'wildfire') return rawStack;
+  if (rawStack === 'pastoral_grove') return 'stillwater';
+  if (rawStack === 'coastal_haven') return 'wildfire';
+  return fallback;
+}
+
+function migrateBiomeId(rawBiome: unknown): BiomeId | null {
+  if (typeof rawBiome !== 'string') return null;
+  if (VALID_BIOMES.has(rawBiome as BiomeId)) return rawBiome as BiomeId;
+  if (rawBiome === 'meadow') return 'temperate_grove';
+  if (rawBiome === 'coast') return 'coastal_marsh';
+  if (rawBiome === 'highland') return 'volcanic_ashland';
+  return null;
+}
+
+function migrateSelectedOptions(
+  rawSelected: unknown,
+  fallback: Partial<Record<LayerSlot, string>>,
+): Partial<Record<LayerSlot, string>> {
+  if (!rawSelected || typeof rawSelected !== 'object') return fallback;
+  const out: Partial<Record<LayerSlot, string>> = {};
+  for (const [k, v] of Object.entries(rawSelected as Record<string, unknown>)) {
+    const slotNum = Number(k);
+    if (!Number.isInteger(slotNum) || slotNum < 1 || slotNum > 10 || typeof v !== 'string') {
+      continue;
+    }
+    const mapped = LEGACY_OPTION_MAP[v] ?? v;
+    if (getOptionById(mapped)) {
+      out[slotNum as LayerSlot] = mapped;
+    }
+  }
+  if (!out[1]) out[1] = 'foundation_basalt';
+  return out;
+}
+
+function sanitizeConditions(rawCond: unknown, fallback: ConditionSnapshot): ConditionSnapshot {
+  if (!rawCond || typeof rawCond !== 'object') return fallback;
+  const c = rawCond as Record<string, unknown>;
+  const moisture = typeof c.moisture === 'number' ? c.moisture : fallback.moisture;
+  const shelter =
+    typeof c.shelter === 'number'
+      ? c.shelter
+      : typeof c.warmth === 'number'
+        ? c.warmth
+        : fallback.shelter;
+  const fertility = typeof c.fertility === 'number' ? c.fertility : fallback.fertility;
+  return { moisture, shelter, fertility };
+}
+
+function sanitizeWeather(rawWeather: unknown): WeatherState {
+  if (
+    rawWeather === 'clear' ||
+    rawWeather === 'rain' ||
+    rawWeather === 'mist' ||
+    rawWeather === 'drought' ||
+    rawWeather === 'breeze' ||
+    rawWeather === 'ash_wind' ||
+    rawWeather === 'spores'
+  ) {
+    return rawWeather;
+  }
+  return 'clear';
+}
+
+function sanitizeIsland(
+  raw: Partial<TerrariumIslandState> & { conditions?: unknown },
+  nowMs: number,
+): TerrariumIslandState {
+  const fallback = createIsland({ nowMs });
+  const stackId = migrateStackId(raw.stackId, fallback.stackId);
+  const preferredBiome = migrateBiomeId(raw.preferredBiome);
+  const biomeId = migrateBiomeId(raw.biomeId);
+  const unlockedLayer =
+    typeof raw.unlockedLayer === 'number' && raw.unlockedLayer >= 1 && raw.unlockedLayer <= 10
+      ? (Math.round(raw.unlockedLayer) as LayerSlot)
+      : fallback.unlockedLayer;
+
+  return {
+    islandId: typeof raw.islandId === 'string' && raw.islandId ? raw.islandId : fallback.islandId,
+    islandName:
+      typeof raw.islandName === 'string' && raw.islandName.trim()
+        ? raw.islandName
+        : fallback.islandName,
+    seed: typeof raw.seed === 'number' ? raw.seed : fallback.seed,
+    stackId,
+    preferredBiome,
+    biomeId,
+    unlockedLayer,
+    growthPoints:
+      typeof raw.growthPoints === 'number' && raw.growthPoints >= 0
+        ? raw.growthPoints
+        : fallback.growthPoints,
+    selectedOptions: migrateSelectedOptions(raw.selectedOptions, fallback.selectedOptions),
+    queuedBranchChoices:
+      raw.queuedBranchChoices && typeof raw.queuedBranchChoices === 'object'
+        ? raw.queuedBranchChoices
+        : {},
+    conditions: sanitizeConditions(raw.conditions, fallback.conditions),
+    weather: sanitizeWeather(raw.weather),
+    weatherBoostUntilMs:
+      typeof raw.weatherBoostUntilMs === 'number' ? raw.weatherBoostUntilMs : null,
+    recoveryUntilMs:
+      typeof raw.recoveryUntilMs === 'number' ? raw.recoveryUntilMs : null,
+    activePressureLabel:
+      typeof raw.activePressureLabel === 'string' ? raw.activePressureLabel : null,
+    createdAt: typeof raw.createdAt === 'number' ? raw.createdAt : nowMs,
+    lastSimulatedAt: typeof raw.lastSimulatedAt === 'number' ? raw.lastSimulatedAt : nowMs,
+    lastTendedAt: typeof raw.lastTendedAt === 'number' ? raw.lastTendedAt : null,
+    lastLayerAdvancedAt:
+      typeof raw.lastLayerAdvancedAt === 'number' ? raw.lastLayerAdvancedAt : nowMs,
+    totalTends: typeof raw.totalTends === 'number' ? raw.totalTends : 0,
+    chronicle: Array.isArray(raw.chronicle) ? raw.chronicle : fallback.chronicle,
+  };
+}
+
+export function loadTerrariumState(nowMs: number = Date.now()): TerrariumAppState {
+  try {
+    const raw = localStorage.getItem(TERRARIUM_STORAGE_KEY);
+    if (!raw) {
+      return createInitialAppState(nowMs);
+    }
+
+    const parsed = JSON.parse(raw) as Partial<TerrariumAppState>;
+    if (!Array.isArray(parsed.islands) || parsed.islands.length === 0) {
+      return createInitialAppState(nowMs);
+    }
+
+    const islands = parsed.islands.map((isle) => sanitizeIsland(isle, nowMs));
+    const activeIslandId =
+      typeof parsed.activeIslandId === 'string' &&
+      islands.some((i) => i.islandId === parsed.activeIslandId)
+        ? parsed.activeIslandId
+        : islands[0].islandId;
+
+    const restored: TerrariumAppState = { activeIslandId, islands };
+    const advanced = advanceAppState(restored, nowMs);
+    if (advanced !== restored) {
+      saveTerrariumState(advanced);
+    }
+    return advanced;
+  } catch {
+    return createInitialAppState(nowMs);
+  }
+}
+
+export function saveTerrariumState(state: TerrariumAppState): void {
+  try {
+    localStorage.setItem(TERRARIUM_STORAGE_KEY, JSON.stringify(state));
+  } catch {
+    // Ignore storage quota errors silently
+  }
+}
+
+export function clearTerrariumState(): void {
+  try {
+    localStorage.removeItem(TERRARIUM_STORAGE_KEY);
+  } catch {
+    // Ignore silently
+  }
+}

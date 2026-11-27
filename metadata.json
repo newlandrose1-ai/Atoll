@@ -1,0 +1,8 @@
+{
+  "name": "Atoll",
+  "description": "A serene, low-poly living terrarium simulator in Three.js where islands grow across 10 ecological and medieval layers with biome branching and device-time lighting.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
