@@ -1,5 +1,5 @@
-import { Check, X } from 'lucide-react';
-import { useEffect, useRef } from 'react';
+import { Check, Trash2, X } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
 import {
   BIOME_DEFS,
   getCompatibleOptionsForSlot,
@@ -20,6 +20,7 @@ interface EcologyDrawerProps {
   island: TerrariumIslandState;
   allIslands: TerrariumIslandState[];
   onSwitchIsland: (islandId: string) => void;
+  onDeleteIsland: (islandId: string) => void;
   onSetPreferredBiome: (biomeId: BiomeId | null) => void;
   onChooseBranch: (slot: LayerSlot, optionId: string) => void;
   onOpenNewIsland: () => void;
@@ -49,6 +50,7 @@ export function EcologyDrawer({
   island,
   allIslands,
   onSwitchIsland,
+  onDeleteIsland,
   onSetPreferredBiome,
   onChooseBranch,
   onOpenNewIsland,
@@ -56,6 +58,13 @@ export function EcologyDrawer({
 }: EcologyDrawerProps) {
   const closeBtnRef = useRef<HTMLButtonElement | null>(null);
   const prevFocusRef = useRef<HTMLElement | null>(null);
+  const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!open || activeTab !== 'islands') {
+      setPendingDeleteId(null);
+    }
+  }, [open, activeTab]);
 
   useEffect(() => {
     if (open) {
@@ -361,19 +370,16 @@ export function EcologyDrawer({
             <div className="space-y-2.5">
               {allIslands.map((isle) => {
                 const isActive = isle.islandId === island.islandId;
+                const isConfirming = pendingDeleteId === isle.islandId;
+                const isOnlyIsland = allIslands.length === 1;
                 const bName = isle.biomeId
                   ? BIOME_DEFS[isle.biomeId].name
                   : `Shaping ${BIOME_DEFS[getEffectiveBiome(isle)].name}`;
                 const isleHealth = getIslandHealthSummary(isle);
                 return (
-                  <button
+                  <div
                     key={isle.islandId}
-                    type="button"
-                    onClick={() => {
-                      onSwitchIsland(isle.islandId);
-                      onClose();
-                    }}
-                    className={`w-full min-h-[64px] rounded-2xl border p-3.5 text-left transition-colors ${
+                    className={`rounded-2xl border p-2.5 transition-colors ${
                       isActive
                         ? isDarkSky
                           ? 'bg-emerald-500/20 border-emerald-400'
@@ -381,16 +387,105 @@ export function EcologyDrawer({
                         : rowSurface
                     }`}
                   >
-                    <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
-                      <span className="font-display text-sm font-semibold">{isle.islandName}</span>
-                      <span className="text-xs opacity-75 tabular-nums shrink-0">
-                        Layer {isle.unlockedLayer}/10 · {isleHealth.label}
-                      </span>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onSwitchIsland(isle.islandId);
+                          onClose();
+                        }}
+                        className="flex-1 min-w-0 min-h-[52px] rounded-xl px-1.5 py-1 text-left transition-opacity hover:opacity-90"
+                      >
+                        <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
+                          <span className="font-display text-sm font-semibold break-words">
+                            {isle.islandName}
+                            {isActive && (
+                              <span
+                                className={`ml-1.5 text-xs font-medium ${
+                                  isDarkSky ? 'text-emerald-300' : 'text-emerald-700'
+                                }`}
+                              >
+                                · Active
+                              </span>
+                            )}
+                          </span>
+                          <span className="text-xs opacity-75 tabular-nums shrink-0">
+                            Layer {isle.unlockedLayer}/10 · {isleHealth.label}
+                          </span>
+                        </div>
+                        <div className="mt-0.5 text-xs opacity-80 leading-snug break-words">
+                          {STACK_DEFS[isle.stackId].name} · {bName}
+                        </div>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setPendingDeleteId(isConfirming ? null : isle.islandId)
+                        }
+                        aria-label={`Delete ${isle.islandName}`}
+                        aria-expanded={isConfirming}
+                        title={`Delete ${isle.islandName}`}
+                        className={`min-h-[44px] min-w-[44px] shrink-0 flex items-center justify-center rounded-xl border transition-colors ${
+                          isConfirming
+                            ? isDarkSky
+                              ? 'bg-rose-500/25 border-rose-400 text-rose-200'
+                              : 'bg-rose-100 border-rose-400 text-rose-800'
+                            : isDarkSky
+                              ? 'border-white/12 text-slate-300 hover:bg-rose-500/20 hover:border-rose-400/50 hover:text-rose-200'
+                              : 'border-slate-200 text-slate-600 hover:bg-rose-50 hover:border-rose-300 hover:text-rose-700'
+                        }`}
+                      >
+                        <Trash2 className="h-4 w-4" aria-hidden="true" />
+                      </button>
                     </div>
-                    <div className="mt-0.5 text-xs opacity-80 leading-snug">
-                      {STACK_DEFS[isle.stackId].name} · {bName}
-                    </div>
-                  </button>
+
+                    {isConfirming && (
+                      <div
+                        className={`mt-2.5 pt-2.5 border-t ${
+                          isDarkSky ? 'border-white/12' : 'border-slate-200/90'
+                        }`}
+                      >
+                        <p className="text-xs font-semibold leading-snug">
+                          Delete {isle.islandName}?
+                        </p>
+                        <p className="mt-0.5 text-xs opacity-80 leading-snug">
+                          {isOnlyIsland
+                            ? 'This is your only saved world. Deleting it removes its chronicle and replaces it with a fresh starter island.'
+                            : isActive
+                              ? 'This is your active world. Deleting it removes its chronicle and switches to another saved island.'
+                              : 'This permanently removes this island and its recorded chronicle.'}
+                        </p>
+                        <div className="mt-2.5 flex flex-wrap justify-end gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setPendingDeleteId(null)}
+                            className={`min-h-[44px] px-3.5 rounded-xl text-xs font-semibold border transition-colors ${
+                              isDarkSky
+                                ? 'bg-slate-900/75 border-white/15 text-slate-200 hover:bg-slate-800'
+                                : 'bg-white border-slate-300 text-slate-800 hover:bg-slate-100'
+                            }`}
+                          >
+                            Cancel
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onDeleteIsland(isle.islandId);
+                              setPendingDeleteId(null);
+                            }}
+                            className={`min-h-[44px] px-3.5 rounded-xl text-xs font-semibold transition-colors ${
+                              isDarkSky
+                                ? 'bg-rose-500 text-slate-950 hover:bg-rose-400'
+                                : 'bg-rose-600 text-white hover:bg-rose-700'
+                            }`}
+                          >
+                            Delete World
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
                 );
               })}
 

@@ -844,6 +844,34 @@ export function switchActiveIsland(
   };
 }
 
+export function deleteIslandInApp(
+  state: TerrariumAppState,
+  islandId: string,
+  nowMs: number,
+): TerrariumAppState {
+  if (!state.islands.some((i) => i.islandId === islandId)) return state;
+
+  const remaining = state.islands.filter((i) => i.islandId !== islandId);
+  if (remaining.length === 0) {
+    const fresh = createIsland({ nowMs, indexHint: 0 });
+    return {
+      activeIslandId: fresh.islandId,
+      islands: [fresh],
+    };
+  }
+
+  const nextActiveId =
+    state.activeIslandId === islandId ? remaining[0].islandId : state.activeIslandId;
+
+  return advanceAppState(
+    {
+      activeIslandId: nextActiveId,
+      islands: remaining,
+    },
+    nowMs,
+  );
+}
+
 export function updateActiveIsland(
   state: TerrariumAppState,
   updater: (island: TerrariumIslandState) => TerrariumIslandState,

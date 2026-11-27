@@ -20,6 +20,7 @@ import {
   advanceAppState,
   createInitialAppState,
   debugAdvanceHours,
+  deleteIslandInApp,
   getActiveIsland,
   getEffectiveBiome,
   setBranchChoice,
@@ -404,6 +405,49 @@ export default function App() {
     setHudCue(null);
   }, []);
 
+  const handleDeleteIsland = useCallback(
+    (islandId: string) => {
+      const now = Date.now();
+      const prev = appStateRef.current;
+      const target = prev.islands.find((i) => i.islandId === islandId);
+      if (!target) return;
+
+      const wasActive = prev.activeIslandId === islandId;
+      const wasLast = prev.islands.length <= 1;
+      const next = deleteIslandInApp(prev, islandId, now);
+      saveTerrariumState(next);
+      setAppState(next);
+
+      if (wasActive || wasLast) {
+        setPreviewLayer(null);
+        setPreviewStack(null);
+        setPreviewBiome(null);
+        setOverrideWeather(null);
+      }
+
+      const nextActive = getActiveIsland(next);
+      emitFeedback(
+        wasLast
+          ? {
+              kind: 'steer',
+              icon: 'emerge',
+              title: `Removed ${target.islandName}`,
+              detail: `Started fresh ${nextActive.islandName}`,
+            }
+          : {
+              kind: 'steer',
+              icon: 'steer',
+              title: `Deleted ${target.islandName}`,
+              detail: wasActive
+                ? `Switched to ${nextActive.islandName}`
+                : `${next.islands.length} island${next.islands.length === 1 ? '' : 's'} left`,
+            },
+        wasActive || wasLast ? { kind: 'emerge', slot: nextActive.unlockedLayer } : undefined,
+      );
+    },
+    [emitFeedback],
+  );
+
   const handleSetPreferredBiome = useCallback(
     (biomeId: BiomeId | null) => {
       setAppState((prev) => {
@@ -562,6 +606,7 @@ export default function App() {
             island={activeIsland}
             allIslands={appState.islands}
             onSwitchIsland={handleSwitchIsland}
+            onDeleteIsland={handleDeleteIsland}
             onSetPreferredBiome={handleSetPreferredBiome}
             onChooseBranch={handleChooseBranch}
             onOpenNewIsland={() => openNewIsland('islands')}
