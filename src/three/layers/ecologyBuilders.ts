@@ -4,12 +4,26 @@ import {
   createRng,
   distanceToPond,
   groundHeightAt,
-  ISLAND_RADIUS,
+  islandRadiusAt,
   mergeGroupByMaterial,
   POND_CENTER_X,
   POND_CENTER_Z,
   POND_RADIUS,
+  WATERFALL_CLIFF_ANGLE,
+  WATERFALL_EDGE_X,
+  WATERFALL_EDGE_Z,
 } from '../mathUtils';
+
+export interface BiomePuffAnim {
+  mesh: THREE.Mesh;
+  originX: number;
+  originY: number;
+  originZ: number;
+  phase: number;
+  speed: number;
+  maxRise: number;
+  hoverOnly?: boolean;
+}
 
 export interface WaterFeatureAnim {
   moduleKey: string;
@@ -20,6 +34,9 @@ export interface WaterFeatureAnim {
   waterfallMesh: THREE.Mesh | null;
   mistDroplets: Array<{ mesh: THREE.Mesh; phase: number; offsetX: number; offsetZ: number }>;
   foamRings: THREE.Mesh[];
+  steamPuffs: BiomePuffAnim[];
+  calderaGlows: THREE.Mesh[];
+  tidalWaves: THREE.Mesh[];
 }
 
 export interface WingedActor {
@@ -41,7 +58,7 @@ export interface WingedActor {
 
 export interface SmallCreatureActor {
   moduleKey: string;
-  kind: 'fish' | 'crab' | 'newt' | 'lizard' | 'beetle';
+  kind: 'fish' | 'crab' | 'newt' | 'lizard' | 'beetle' | 'strider' | 'frog';
   group: THREE.Group;
   limbA?: THREE.Mesh;
   centerX: number;
@@ -69,17 +86,33 @@ export function buildEcologyModules(
   const smallCreatures: SmallCreatureActor[] = [];
   const rng = createRng(7419);
 
+  const streamDirX = WATERFALL_EDGE_X - POND_CENTER_X;
+  const streamDirZ = WATERFALL_EDGE_Z - POND_CENTER_Z;
+  const streamLen2 = streamDirX * streamDirX + streamDirZ * streamDirZ;
+
   const isClearMeadow = (x: number, z: number, minPondDist = POND_RADIUS + 0.35): boolean => {
-    if (Math.hypot(x, z) > ISLAND_RADIUS - 0.55) return false;
+    const r = Math.hypot(x, z);
+    const rim = islandRadiusAt(Math.atan2(z, x));
+    if (r > rim - 0.58) return false;
     if (distanceToPond(x, z) < minPondDist) return false;
-    if (x > 1.7 && z > 1.0 && Math.abs(x - z * 1.08) < 0.55) return false;
+
+    // Keep clear of SE stream corridor from pond to waterfall cliff
+    if (x > POND_CENTER_X && z > POND_CENTER_Z) {
+      const proj = ((x - POND_CENTER_X) * streamDirX + (z - POND_CENTER_Z) * streamDirZ) / streamLen2;
+      if (proj > 0.15 && proj < 1.05) {
+        const px = POND_CENTER_X + streamDirX * proj;
+        const pz = POND_CENTER_Z + streamDirZ * proj;
+        if (Math.hypot(x - px, z - pz) < 0.62) return false;
+      }
+    }
+
     if (Math.hypot(x + 0.25, z - 1.35) < 0.72) return false;
     const buildings = [
-      [-2.15, 0.95, 0.75],
-      [-2.55, -0.45, 0.75],
-      [-0.85, -1.95, 0.95],
-      [1.35, -1.75, 0.95],
-      [-2.25, -1.75, 0.85],
+      [-2.15, 0.95, 0.8],
+      [-2.55, -0.45, 0.8],
+      [-0.85, -1.95, 1.0],
+      [1.35, -1.75, 1.0],
+      [-2.25, -1.75, 0.95],
     ];
     for (const [bx, bz, br] of buildings) {
       if (Math.hypot(x - bx, z - bz) < br) return false;
@@ -92,14 +125,19 @@ export function buildEcologyModules(
   // ============================================================================
   {
     const raw = new THREE.Group();
-    const rockGeo = new THREE.SphereGeometry(0.18, 6, 5);
-    const cragGeo = new THREE.ConeGeometry(0.22, 0.38, 6);
+    const rockGeo = new THREE.SphereGeometry(0.2, 6, 5);
+    const cragGeo = new THREE.ConeGeometry(0.24, 0.42, 6);
     const placements = [
       { x: -1.8, z: -2.4, s: 1.1 },
-      { x: 2.4, z: -1.5, s: 0.9 },
-      { x: -2.9, z: 1.4, s: 1.05 },
-      { x: 0.55, z: 2.7, s: 0.85 },
-      { x: -0.4, z: -3.1, s: 1.2 },
+      { x: 2.4, z: -1.5, s: 0.92 },
+      { x: -2.9, z: 1.4, s: 1.08 },
+      { x: 0.55, z: 2.7, s: 0.88 },
+      { x: -0.4, z: -3.1, s: 1.22 },
+      { x: -3.95, z: -2.15, s: 1.28 },
+      { x: 4.15, z: -1.85, s: 1.15 },
+      { x: 3.4, z: 3.65, s: 1.05 },
+      { x: -3.25, z: 3.35, s: 1.18 },
+      { x: 1.1, z: -4.2, s: 1.12 },
     ];
     placements.forEach((p, i) => {
       const m = new THREE.Mesh(i % 2 === 0 ? cragGeo : rockGeo, mats.rockSecondary);
@@ -127,10 +165,10 @@ export function buildEcologyModules(
 
     let grassAdded = 0;
     let attempts = 0;
-    while (grassAdded < 24 && attempts < 220) {
+    while (grassAdded < 48 && attempts < 420) {
       attempts++;
       const angle = rng() * Math.PI * 2;
-      const rad = Math.sqrt(rng()) * (ISLAND_RADIUS - 0.65);
+      const rad = Math.sqrt(rng()) * (islandRadiusAt(angle) - 0.65);
       const x = Math.cos(angle) * rad;
       const z = Math.sin(angle) * rad;
       if (!isClearMeadow(x, z)) continue;
@@ -142,7 +180,7 @@ export function buildEcologyModules(
         const blade = new THREE.Mesh(bladeGeo, b % 2 === 0 ? mats.grass : mats.sprout);
         blade.rotation.y = (b / bladeCount) * Math.PI * 2 + rng() * 0.4;
         blade.rotation.z = 0.12 + rng() * 0.22;
-        blade.scale.setScalar(0.8 + rng() * 0.5);
+        blade.scale.setScalar(0.8 + rng() * 0.55);
         tuft.add(blade);
       }
       raw.add(tuft);
@@ -151,10 +189,10 @@ export function buildEcologyModules(
 
     let sproutsAdded = 0;
     attempts = 0;
-    while (sproutsAdded < 14 && attempts < 180) {
+    while (sproutsAdded < 28 && attempts < 340) {
       attempts++;
       const angle = rng() * Math.PI * 2;
-      const rad = Math.sqrt(rng()) * (ISLAND_RADIUS - 0.7);
+      const rad = Math.sqrt(rng()) * (islandRadiusAt(angle) - 0.7);
       const x = Math.cos(angle) * rad;
       const z = Math.sin(angle) * rad;
       if (!isClearMeadow(x, z)) continue;
@@ -188,7 +226,7 @@ export function buildEcologyModules(
   // ============================================================================
   // SLOT 3: 5 PROVISIONAL BIOME FORKS
   // ============================================================================
-  // 3A. biome_temperate_grove: Spring pond + lilypads + stream + waterfall
+  // 3A. biome_temperate_grove: Spring pond + lilypads + extended SE stream + waterfall + plunge pool
   {
     const g = new THREE.Group();
     const staticRim = new THREE.Group();
@@ -208,19 +246,36 @@ export function buildEcologyModules(
     }
 
     const basin = new THREE.Mesh(
-      new THREE.CylinderGeometry(POND_RADIUS, POND_RADIUS * 0.88, 0.04, 20),
+      new THREE.CylinderGeometry(POND_RADIUS, POND_RADIUS * 0.88, 0.04, 22),
       mats.rockSecondary,
     );
     basin.position.set(POND_CENTER_X, pondY - 0.01, POND_CENTER_Z);
     basin.receiveShadow = true;
     staticRim.add(basin);
+
+    // Mossy stepping boulders flanking the extended SE stream toward the cliff notch
+    const streamSegCount = 5;
+    for (let s = 1; s < streamSegCount; s++) {
+      const frac = 0.24 + (s / streamSegCount) * 0.72;
+      const bx = THREE.MathUtils.lerp(POND_CENTER_X, WATERFALL_EDGE_X, frac);
+      const bz = THREE.MathUtils.lerp(POND_CENTER_Z, WATERFALL_EDGE_Z, frac);
+      const side = s % 2 === 0 ? 1 : -1;
+      const perpX = -Math.sin(WATERFALL_CLIFF_ANGLE) * 0.28 * side;
+      const perpZ = Math.cos(WATERFALL_CLIFF_ANGLE) * 0.28 * side;
+      const rx = bx + perpX;
+      const rz = bz + perpZ;
+      const st = new THREE.Mesh(stoneGeo, s % 2 === 0 ? mats.rockPebble : mats.rockSecondary);
+      st.position.set(rx, groundHeightAt(rx, rz) + 0.035, rz);
+      st.scale.set(0.95, 0.46, 0.85);
+      staticRim.add(st);
+    }
     g.add(mergeGroupByMaterial(staticRim, trackGeo));
 
     const surfaceMesh = new THREE.Mesh(
-      trackGeo(new THREE.CylinderGeometry(POND_RADIUS, POND_RADIUS * 0.95, 0.06, 22)),
+      trackGeo(new THREE.CylinderGeometry(POND_RADIUS, POND_RADIUS * 0.95, 0.06, 26, 1)),
       mats.water,
     );
-    surfaceMesh.position.set(POND_CENTER_X, pondY + 0.035, POND_CENTER_Z);
+    surfaceMesh.position.set(POND_CENTER_X, pondY + 0.055, POND_CENTER_Z);
     surfaceMesh.receiveShadow = true;
     g.add(surfaceMesh);
 
@@ -229,62 +284,74 @@ export function buildEcologyModules(
     [
       { x: POND_CENTER_X - 0.38, z: POND_CENTER_Z + 0.22 },
       { x: POND_CENTER_X + 0.28, z: POND_CENTER_Z - 0.38 },
+      { x: POND_CENTER_X - 0.18, z: POND_CENTER_Z - 0.42 },
     ].forEach((lp) => {
       const pad = new THREE.Mesh(lilyGeo, mats.leafMint);
-      pad.position.set(lp.x, pondY + 0.068, lp.z);
+      pad.position.set(lp.x, pondY + 0.088, lp.z);
       g.add(pad);
-      lilypads.push({ mesh: pad, baseX: lp.x, baseZ: lp.z, baseY: pondY + 0.068 });
+      lilypads.push({ mesh: pad, baseX: lp.x, baseZ: lp.z, baseY: pondY + 0.088 });
     });
 
-    const streamSegGeo = trackGeo(new THREE.BoxGeometry(0.36, 0.045, 0.62));
+    const streamSegGeo = trackGeo(new THREE.BoxGeometry(0.36, 0.05, 0.84));
     const streamSegs: THREE.Mesh[] = [];
-    [
-      { x: 2.02, z: 1.38, rotY: 0.72 },
-      { x: 2.42, z: 1.82, rotY: 0.78 },
-      { x: 2.82, z: 2.26, rotY: 0.72 },
-    ].forEach((sp) => {
+    const streamRotY = Math.atan2(WATERFALL_EDGE_X - POND_CENTER_X, WATERFALL_EDGE_Z - POND_CENTER_Z);
+    for (let s = 0; s < streamSegCount; s++) {
+      const frac = 0.26 + (s / (streamSegCount - 1)) * 0.72;
+      const sx = THREE.MathUtils.lerp(POND_CENTER_X, WATERFALL_EDGE_X, frac);
+      const sz = THREE.MathUtils.lerp(POND_CENTER_Z, WATERFALL_EDGE_Z, frac);
       const seg = new THREE.Mesh(streamSegGeo, mats.water);
-      seg.position.set(sp.x, groundHeightAt(sp.x, sp.z) + 0.02, sp.z);
-      seg.rotation.y = sp.rotY;
+      seg.position.set(sx, groundHeightAt(sx, sz) + 0.032, sz);
+      seg.rotation.y = streamRotY;
       g.add(seg);
       streamSegs.push(seg);
-    });
+    }
 
+    const lipY = groundHeightAt(WATERFALL_EDGE_X, WATERFALL_EDGE_Z);
     const waterfallMesh = new THREE.Mesh(
-      trackGeo(new THREE.BoxGeometry(0.34, 2.2, 0.08)),
+      trackGeo(new THREE.BoxGeometry(0.36, 2.55, 0.1)),
       mats.water,
     );
-    waterfallMesh.position.set(3.04, groundHeightAt(2.95, 2.45) - 1.05, 2.52);
-    waterfallMesh.rotation.y = 0.72;
+    waterfallMesh.position.set(WATERFALL_EDGE_X * 1.01, lipY - 1.24, WATERFALL_EDGE_Z * 1.01);
+    waterfallMesh.rotation.y = streamRotY;
     g.add(waterfallMesh);
 
-    const mistGeo = trackGeo(new THREE.SphereGeometry(0.08, 6, 5));
+    const splashFoam = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(0.38, 0.44, 0.06, 12)),
+      mats.waterFoam,
+    );
+    splashFoam.position.set(WATERFALL_EDGE_X * 0.99, lipY - 2.1, WATERFALL_EDGE_Z * 0.99);
+    g.add(splashFoam);
+
+    const mistGeo = trackGeo(new THREE.SphereGeometry(0.085, 6, 5));
     const mistDroplets: WaterFeatureAnim['mistDroplets'] = [];
-    for (let i = 0; i < 6; i++) {
+    for (let i = 0; i < 8; i++) {
       const mist = new THREE.Mesh(mistGeo, mats.waterFoam);
       g.add(mist);
       mistDroplets.push({
         mesh: mist,
-        phase: (i / 6) * Math.PI * 2,
-        offsetX: (rng() - 0.5) * 0.24,
-        offsetZ: (rng() - 0.5) * 0.24,
+        phase: (i / 8) * Math.PI * 2,
+        offsetX: (rng() - 0.5) * 0.28,
+        offsetZ: (rng() - 0.5) * 0.28,
       });
     }
 
     waterFeatures.push({
       moduleKey: 'biome_temperate_grove',
       surfaceMesh,
-      baseY: pondY + 0.035,
+      baseY: pondY + 0.055,
       lilypads,
       streamSegs,
       waterfallMesh,
       mistDroplets,
-      foamRings: [],
+      foamRings: [splashFoam],
+      steamPuffs: [],
+      calderaGlows: [],
+      tidalWaves: [],
     });
     modules['biome_temperate_grove'] = g;
   }
 
-  // 3B. biome_coastal_marsh: Pale sandy shore crescent, turquoise lagoon, foam, driftwood
+  // 3B. biome_coastal_marsh: Pale sandy shore crescent, turquoise lagoon, animated tidal ripples, driftwood
   {
     const g = new THREE.Group();
     const staticGroup = new THREE.Group();
@@ -298,10 +365,11 @@ export function buildEcologyModules(
     sandApron.receiveShadow = true;
     staticGroup.add(sandApron);
 
-    const barGeo = new THREE.CylinderGeometry(0.75, 0.85, 0.04, 12);
+    const barGeo = new THREE.CylinderGeometry(0.85, 0.96, 0.04, 14);
     [
-      { x: 2.35, z: 1.75, sx: 1.2, sz: 0.75 },
-      { x: 0.35, z: 1.95, sx: 0.9, sz: 0.6 },
+      { x: 2.65, z: 2.1, sx: 1.35, sz: 0.85 },
+      { x: 0.3, z: 2.25, sx: 1.05, sz: 0.72 },
+      { x: 3.35, z: -0.25, sx: 0.95, sz: 0.68 },
     ].forEach((b) => {
       const bar = new THREE.Mesh(barGeo, mats.sandLight);
       bar.position.set(b.x, groundHeightAt(b.x, b.z) + 0.01, b.z);
@@ -311,21 +379,31 @@ export function buildEcologyModules(
     });
 
     const surfaceMesh = new THREE.Mesh(
-      trackGeo(new THREE.CylinderGeometry(POND_RADIUS + 0.22, POND_RADIUS + 0.14, 0.06, 24)),
+      trackGeo(new THREE.CylinderGeometry(POND_RADIUS + 0.24, POND_RADIUS + 0.16, 0.06, 26)),
       mats.waterLagoon,
     );
-    surfaceMesh.position.set(POND_CENTER_X, pondY + 0.035, POND_CENTER_Z);
+    surfaceMesh.position.set(POND_CENTER_X, pondY + 0.055, POND_CENTER_Z);
     surfaceMesh.receiveShadow = true;
     g.add(surfaceMesh);
 
     const foamRings: THREE.Mesh[] = [];
-    const ringGeo = trackGeo(new THREE.CylinderGeometry(POND_RADIUS + 0.25, POND_RADIUS + 0.29, 0.018, 22, 1, true));
+    const ringGeo = trackGeo(new THREE.CylinderGeometry(POND_RADIUS + 0.27, POND_RADIUS + 0.31, 0.018, 24, 1, true));
     const ring = new THREE.Mesh(ringGeo, mats.waterFoam);
-    ring.position.set(POND_CENTER_X, pondY + 0.06, POND_CENTER_Z);
+    ring.position.set(POND_CENTER_X, pondY + 0.075, POND_CENTER_Z);
     g.add(ring);
     foamRings.push(ring);
 
-    const driftGeo = new THREE.CylinderGeometry(0.065, 0.085, 0.82, 6);
+    const tidalWaves: THREE.Mesh[] = [];
+    const tideGeo = trackGeo(new THREE.RingGeometry(POND_RADIUS * 0.62, POND_RADIUS * 0.68, 22));
+    tideGeo.rotateX(-Math.PI / 2);
+    for (let i = 0; i < 2; i++) {
+      const tw = new THREE.Mesh(tideGeo, mats.waterFoam);
+      tw.position.set(POND_CENTER_X, pondY + 0.082, POND_CENTER_Z);
+      g.add(tw);
+      tidalWaves.push(tw);
+    }
+
+    const driftGeo = new THREE.CylinderGeometry(0.065, 0.085, 0.9, 6);
     const drift = new THREE.Mesh(driftGeo, mats.palmTrunk);
     drift.position.set(0.35, groundHeightAt(0.35, 1.55) + 0.07, 1.55);
     drift.rotation.z = Math.PI / 2 - 0.06;
@@ -333,11 +411,12 @@ export function buildEcologyModules(
     drift.castShadow = true;
     staticGroup.add(drift);
 
-    const boulderGeo = new THREE.SphereGeometry(0.19, 6, 5);
+    const boulderGeo = new THREE.SphereGeometry(0.2, 6, 5);
     [
-      { x: 2.35, z: 0.3, s: 1.1 },
+      { x: 2.45, z: 0.25, s: 1.1 },
       { x: 0.68, z: -0.25, s: 0.85 },
-      { x: 2.05, z: 1.5, s: 0.95 },
+      { x: 2.15, z: 1.55, s: 0.95 },
+      { x: 3.45, z: 2.6, s: 1.15 },
     ].forEach((rb) => {
       const st = new THREE.Mesh(boulderGeo, mats.rockPebble);
       st.position.set(rb.x, groundHeightAt(rb.x, rb.z) + 0.05, rb.z);
@@ -350,17 +429,20 @@ export function buildEcologyModules(
     waterFeatures.push({
       moduleKey: 'biome_coastal_marsh',
       surfaceMesh,
-      baseY: pondY + 0.035,
+      baseY: pondY + 0.055,
       lilypads: [],
       streamSegs: [],
       waterfallMesh: null,
       mistDroplets: [],
       foamRings,
+      steamPuffs: [],
+      calderaGlows: [],
+      tidalWaves,
     });
     modules['biome_coastal_marsh'] = g;
   }
 
-  // 3C. biome_volcanic_ashland: Cinder cone vent, obsidian crags, warm mineral spring
+  // 3C. biome_volcanic_ashland: Cinder cone vent, secondary fumarole, pulsing caldera glow, rising steam puffs, thermal spring
   {
     const g = new THREE.Group();
     const staticGroup = new THREE.Group();
@@ -371,31 +453,34 @@ export function buildEcologyModules(
     const coneZ = -1.25;
     const coneBaseY = groundHeightAt(coneX, coneZ);
     const volcano = new THREE.Mesh(
-      new THREE.ConeGeometry(1.18, 0.92, 9, 1, true),
+      new THREE.ConeGeometry(1.24, 0.98, 9, 1, true),
       mats.ashDark,
     );
-    volcano.position.set(coneX, coneBaseY + 0.42, coneZ);
+    volcano.position.set(coneX, coneBaseY + 0.45, coneZ);
     volcano.castShadow = true;
     volcano.receiveShadow = true;
     staticGroup.add(volcano);
 
-    // Warm ember glow nestled in crater
-    const caldera = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.36, 0.25, 0.08, 8),
-      mats.cinderGlow,
-    );
-    caldera.position.set(coneX, coneBaseY + 0.72, coneZ);
-    staticGroup.add(caldera);
+    // Secondary outer ridge fumarole vent
+    const ventX = -3.45;
+    const ventZ = -1.95;
+    const ventBaseY = groundHeightAt(ventX, ventZ);
+    const ventCone = new THREE.Mesh(new THREE.ConeGeometry(0.68, 0.56, 7, 1, true), mats.ashDark);
+    ventCone.position.set(ventX, ventBaseY + 0.24, ventZ);
+    ventCone.castShadow = true;
+    staticGroup.add(ventCone);
 
-    // Basalt spires
-    const spireGeo = new THREE.ConeGeometry(0.24, 0.56, 6);
+    // Basalt spires across the wider northern & western ashland ridge
+    const spireGeo = new THREE.ConeGeometry(0.26, 0.62, 6);
     [
       { x: -2.4, z: -0.5, s: 1.0 },
       { x: -0.75, z: -2.15, s: 0.85 },
-      { x: 0.25, z: -2.75, s: 0.75 },
+      { x: 0.25, z: -3.25, s: 0.92 },
+      { x: 3.15, z: -2.35, s: 1.08 },
+      { x: -3.65, z: 0.95, s: 0.96 },
     ].forEach((sp) => {
       const m = new THREE.Mesh(spireGeo, mats.slateStone);
-      m.position.set(sp.x, groundHeightAt(sp.x, sp.z) + 0.22, sp.z);
+      m.position.set(sp.x, groundHeightAt(sp.x, sp.z) + 0.24, sp.z);
       m.scale.setScalar(sp.s);
       m.castShadow = true;
       staticGroup.add(m);
@@ -414,87 +499,156 @@ export function buildEcologyModules(
     }
     g.add(mergeGroupByMaterial(staticGroup, trackGeo));
 
+    // Separate animated glowing caldera cores
+    const caldera = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(0.38, 0.26, 0.08, 8)),
+      mats.cinderGlow,
+    );
+    caldera.position.set(coneX, coneBaseY + 0.77, coneZ);
+    g.add(caldera);
+
+    const ventGlow = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(0.2, 0.14, 0.06, 7)),
+      mats.cinderGlow,
+    );
+    ventGlow.position.set(ventX, ventBaseY + 0.44, ventZ);
+    g.add(ventGlow);
+
+    // Rising fumarole & caldera steam wisps
+    const steamGeo = trackGeo(new THREE.SphereGeometry(0.12, 6, 5));
+    const steamPuffs: BiomePuffAnim[] = [];
+    for (let i = 0; i < 6; i++) {
+      const useMain = i < 4;
+      const puff = new THREE.Mesh(steamGeo, mats.smoke);
+      g.add(puff);
+      steamPuffs.push({
+        mesh: puff,
+        originX: (useMain ? coneX : ventX) + (rng() - 0.5) * 0.18,
+        originY: useMain ? coneBaseY + 0.85 : ventBaseY + 0.5,
+        originZ: (useMain ? coneZ : ventZ) + (rng() - 0.5) * 0.18,
+        phase: i / 6,
+        speed: 0.34,
+        maxRise: useMain ? 1.25 : 0.85,
+      });
+    }
+
     const surfaceMesh = new THREE.Mesh(
-      trackGeo(new THREE.CylinderGeometry(POND_RADIUS * 0.86, POND_RADIUS * 0.8, 0.06, 18)),
+      trackGeo(new THREE.CylinderGeometry(POND_RADIUS * 0.86, POND_RADIUS * 0.8, 0.06, 20)),
       mats.waterThermal,
     );
-    surfaceMesh.position.set(POND_CENTER_X, pondY + 0.035, POND_CENTER_Z);
+    surfaceMesh.position.set(POND_CENTER_X, pondY + 0.052, POND_CENTER_Z);
     surfaceMesh.receiveShadow = true;
     g.add(surfaceMesh);
 
     waterFeatures.push({
       moduleKey: 'biome_volcanic_ashland',
       surfaceMesh,
-      baseY: pondY + 0.035,
+      baseY: pondY + 0.052,
       lilypads: [],
       streamSegs: [],
       waterfallMesh: null,
       mistDroplets: [],
       foamRings: [],
+      steamPuffs,
+      calderaGlows: [caldera, ventGlow],
+      tidalWaves: [],
     });
     modules['biome_volcanic_ashland'] = g;
   }
 
-  // 3D. biome_dry_steppe: Stepped ochre sandstone mesas + sunken desert oasis
+  // 3D. biome_dry_steppe: Stepped ochre sandstone mesas + merged eastern hoodoo outcrops + sunken desert oasis
   {
     const g = new THREE.Group();
+    const staticGroup = new THREE.Group();
     const pondY = groundHeightAt(POND_CENTER_X, POND_CENTER_Z);
 
     const mesa1 = new THREE.Mesh(
-      trackGeo(new THREE.CylinderGeometry(1.55, 1.78, 0.26, 8)),
+      new THREE.CylinderGeometry(1.65, 1.88, 0.26, 8),
       mats.sandstoneOchre,
     );
     mesa1.position.set(-1.35, groundHeightAt(-1.35, -1.05) + 0.08, -1.05);
     mesa1.castShadow = true;
     mesa1.receiveShadow = true;
-    g.add(mesa1);
+    staticGroup.add(mesa1);
 
     const mesa2 = new THREE.Mesh(
-      trackGeo(new THREE.CylinderGeometry(0.88, 1.02, 0.26, 7)),
+      new THREE.CylinderGeometry(0.92, 1.06, 0.26, 7),
       mats.sandstoneOchre,
     );
     mesa2.position.set(-1.62, groundHeightAt(-1.62, -1.35) + 0.3, -1.35);
     mesa2.castShadow = true;
     mesa2.receiveShadow = true;
-    g.add(mesa2);
+    staticGroup.add(mesa2);
 
     const sandstoneCap = new THREE.Mesh(
-      trackGeo(new THREE.CylinderGeometry(0.86, 0.88, 0.05, 7)),
+      new THREE.CylinderGeometry(0.9, 0.92, 0.05, 7),
       mats.sandLight,
     );
     sandstoneCap.position.set(-1.62, groundHeightAt(-1.62, -1.35) + 0.44, -1.35);
-    g.add(sandstoneCap);
+    staticGroup.add(sandstoneCap);
 
-    // Sunken desert oasis pool (smaller)
+    // Eastern wind-carved hoodoo rock formations (batched into staticGroup)
+    const hoodooGeo = new THREE.CylinderGeometry(0.28, 0.38, 0.62, 7);
+    const hoodooCapGeo = new THREE.CylinderGeometry(0.42, 0.3, 0.14, 7);
+    [
+      { x: 3.45, z: -1.85, s: 1.05 },
+      { x: 4.1, z: 0.45, s: 0.85 },
+      { x: -3.25, z: 2.35, s: 0.92 },
+    ].forEach((hp) => {
+      const hg = new THREE.Group();
+      hg.position.set(hp.x, groundHeightAt(hp.x, hp.z) - 0.02, hp.z);
+      hg.scale.setScalar(hp.s);
+      const col = new THREE.Mesh(hoodooGeo, mats.sandstoneOchre);
+      col.position.y = 0.3;
+      col.castShadow = true;
+      hg.add(col);
+      const top = new THREE.Mesh(hoodooCapGeo, mats.sandLight);
+      top.position.y = 0.65;
+      top.castShadow = true;
+      hg.add(top);
+      staticGroup.add(hg);
+    });
+
+    // Sunken desert oasis pool rim
     const oasisRim = new THREE.Mesh(
-      trackGeo(new THREE.CylinderGeometry(POND_RADIUS * 0.95, POND_RADIUS * 1.05, 0.04, 16)),
+      new THREE.CylinderGeometry(POND_RADIUS * 0.95, POND_RADIUS * 1.05, 0.04, 18),
       mats.sandstoneOchre,
     );
     oasisRim.position.set(POND_CENTER_X, pondY - 0.005, POND_CENTER_Z);
-    g.add(oasisRim);
+    staticGroup.add(oasisRim);
+    g.add(mergeGroupByMaterial(staticGroup, trackGeo));
 
     const surfaceMesh = new THREE.Mesh(
-      trackGeo(new THREE.CylinderGeometry(POND_RADIUS * 0.72, POND_RADIUS * 0.66, 0.06, 16)),
+      trackGeo(new THREE.CylinderGeometry(POND_RADIUS * 0.72, POND_RADIUS * 0.66, 0.06, 18)),
       mats.water,
     );
-    surfaceMesh.position.set(POND_CENTER_X, pondY + 0.032, POND_CENTER_Z);
+    surfaceMesh.position.set(POND_CENTER_X, pondY + 0.05, POND_CENTER_Z);
     surfaceMesh.receiveShadow = true;
     g.add(surfaceMesh);
+
+    const oasisWaveGeo = trackGeo(new THREE.RingGeometry(POND_RADIUS * 0.42, POND_RADIUS * 0.47, 18));
+    oasisWaveGeo.rotateX(-Math.PI / 2);
+    const oasisWave = new THREE.Mesh(oasisWaveGeo, mats.waterFoam);
+    oasisWave.position.set(POND_CENTER_X, pondY + 0.082, POND_CENTER_Z);
+    g.add(oasisWave);
 
     waterFeatures.push({
       moduleKey: 'biome_dry_steppe',
       surfaceMesh,
-      baseY: pondY + 0.032,
+      baseY: pondY + 0.05,
       lilypads: [],
       streamSegs: [],
       waterfallMesh: null,
       mistDroplets: [],
       foamRings: [],
+      steamPuffs: [],
+      calderaGlows: [],
+      tidalWaves: [oasisWave],
     });
     modules['biome_dry_steppe'] = g;
   }
 
-  // 3E. biome_fungal_hollow: Giant pastel toadstools + sunken moss-rimmed tarn
+  // 3E. biome_fungal_hollow: Giant pastel toadstools + sunken moss-rimmed tarn + hovering spore glow puffs
   {
     const g = new THREE.Group();
     const staticGroup = new THREE.Group();
@@ -529,10 +683,13 @@ export function buildEcologyModules(
       return mg;
     };
 
-    staticGroup.add(buildGiantMushroom(-1.55, -1.25, 0.88, 0.46, mats.fungalCapLavender));
-    staticGroup.add(buildGiantMushroom(-2.05, -0.75, 0.58, 0.32, mats.fungalCapCoral));
-    staticGroup.add(buildGiantMushroom(2.45, -1.15, 0.68, 0.36, mats.fungalCapLavender));
-    staticGroup.add(buildGiantMushroom(-0.95, 2.05, 0.54, 0.28, mats.fungalCapCoral));
+    staticGroup.add(buildGiantMushroom(-1.55, -1.25, 0.9, 0.48, mats.fungalCapLavender));
+    staticGroup.add(buildGiantMushroom(-2.05, -0.75, 0.6, 0.34, mats.fungalCapCoral));
+    staticGroup.add(buildGiantMushroom(2.45, -1.15, 0.72, 0.38, mats.fungalCapLavender));
+    staticGroup.add(buildGiantMushroom(-0.95, 2.05, 0.56, 0.3, mats.fungalCapCoral));
+    staticGroup.add(buildGiantMushroom(-3.55, 1.95, 0.82, 0.42, mats.fungalCapLavender));
+    staticGroup.add(buildGiantMushroom(3.45, -1.95, 0.74, 0.38, mats.fungalCapCoral));
+    staticGroup.add(buildGiantMushroom(-0.35, -3.75, 0.78, 0.4, mats.fungalCapLavender));
 
     const mossRimGeo = new THREE.SphereGeometry(0.18, 6, 5);
     for (let i = 0; i < 12; i++) {
@@ -547,22 +704,49 @@ export function buildEcologyModules(
     g.add(mergeGroupByMaterial(staticGroup, trackGeo));
 
     const surfaceMesh = new THREE.Mesh(
-      trackGeo(new THREE.CylinderGeometry(POND_RADIUS * 0.9, POND_RADIUS * 0.84, 0.06, 18)),
+      trackGeo(new THREE.CylinderGeometry(POND_RADIUS * 0.9, POND_RADIUS * 0.84, 0.06, 20)),
       mats.waterThermal,
     );
-    surfaceMesh.position.set(POND_CENTER_X, pondY + 0.035, POND_CENTER_Z);
+    surfaceMesh.position.set(POND_CENTER_X, pondY + 0.055, POND_CENTER_Z);
     surfaceMesh.receiveShadow = true;
     g.add(surfaceMesh);
+
+    const sporePuffGeo = trackGeo(new THREE.SphereGeometry(0.055, 5, 4));
+    const steamPuffs: BiomePuffAnim[] = [];
+    [
+      { x: -1.55, z: -1.25 },
+      { x: 2.45, z: -1.15 },
+      { x: -3.55, z: 1.95 },
+      { x: POND_CENTER_X - 0.35, z: POND_CENTER_Z + 0.25 },
+      { x: POND_CENTER_X + 0.42, z: POND_CENTER_Z - 0.22 },
+      { x: -0.35, z: -3.75 },
+    ].forEach((sp, idx) => {
+      const spMesh = new THREE.Mesh(sporePuffGeo, mats.sporeGlow);
+      g.add(spMesh);
+      steamPuffs.push({
+        mesh: spMesh,
+        originX: sp.x,
+        originY: groundHeightAt(sp.x, sp.z) + 0.42 + (idx % 2) * 0.25,
+        originZ: sp.z,
+        phase: idx * 1.15,
+        speed: 1.35,
+        maxRise: 0.26,
+        hoverOnly: true,
+      });
+    });
 
     waterFeatures.push({
       moduleKey: 'biome_fungal_hollow',
       surfaceMesh,
-      baseY: pondY + 0.035,
+      baseY: pondY + 0.055,
       lilypads: [],
       streamSegs: [],
       waterfallMesh: null,
       mistDroplets: [],
       foamRings: [],
+      steamPuffs,
+      calderaGlows: [],
+      tidalWaves: [],
     });
     modules['biome_fungal_hollow'] = g;
   }
@@ -580,10 +764,10 @@ export function buildEcologyModules(
 
     let added = 0;
     let attempts = 0;
-    while (added < 22 && attempts < 240) {
+    while (added < 42 && attempts < 420) {
       attempts++;
       const angle = rng() * Math.PI * 2;
-      const rad = Math.sqrt(rng()) * (ISLAND_RADIUS - 0.62);
+      const rad = Math.sqrt(rng()) * (islandRadiusAt(angle) - 0.62);
       const x = Math.cos(angle) * rad;
       const z = Math.sin(angle) * rad;
       if (!isClearMeadow(x, z, POND_RADIUS + 0.22)) continue;
@@ -628,12 +812,21 @@ export function buildEcologyModules(
     const bladeGeo = new THREE.ConeGeometry(0.035, 0.32, 4);
     bladeGeo.translate(0, 0.16, 0);
 
-    for (let i = 0; i < 16; i++) {
-      const a = (i / 16) * Math.PI * 2 + rng() * 0.25;
-      const dist = POND_RADIUS + 0.18 + rng() * 0.55;
-      const x = POND_CENTER_X + Math.cos(a) * dist;
-      const z = POND_CENTER_Z + Math.sin(a) * dist;
-      if (Math.hypot(x, z) > ISLAND_RADIUS - 0.45) continue;
+    for (let i = 0; i < 24; i++) {
+      let x: number;
+      let z: number;
+      if (i < 16) {
+        const a = (i / 16) * Math.PI * 2 + rng() * 0.25;
+        const dist = POND_RADIUS + 0.18 + rng() * 0.65;
+        x = POND_CENTER_X + Math.cos(a) * dist;
+        z = POND_CENTER_Z + Math.sin(a) * dist;
+      } else {
+        const frac = 0.32 + ((i - 16) / 8) * 0.62;
+        const side = i % 2 === 0 ? 1 : -1;
+        x = THREE.MathUtils.lerp(POND_CENTER_X, WATERFALL_EDGE_X, frac) - Math.sin(WATERFALL_CLIFF_ANGLE) * 0.42 * side;
+        z = THREE.MathUtils.lerp(POND_CENTER_Z, WATERFALL_EDGE_Z, frac) + Math.cos(WATERFALL_CLIFF_ANGLE) * 0.42 * side;
+      }
+      if (Math.hypot(x, z) > islandRadiusAt(Math.atan2(z, x)) - 0.45) continue;
 
       const clump = new THREE.Group();
       clump.position.set(x, groundHeightAt(x, z) - 0.01, z);
@@ -670,10 +863,10 @@ export function buildEcologyModules(
 
     let added = 0;
     let attempts = 0;
-    while (added < 16 && attempts < 200) {
+    while (added < 32 && attempts < 360) {
       attempts++;
       const angle = rng() * Math.PI * 2;
-      const rad = Math.sqrt(rng()) * (ISLAND_RADIUS - 0.65);
+      const rad = Math.sqrt(rng()) * (islandRadiusAt(angle) - 0.65);
       const x = Math.cos(angle) * rad;
       const z = Math.sin(angle) * rad;
       if (!isClearMeadow(x, z)) continue;
@@ -711,10 +904,10 @@ export function buildEcologyModules(
 
     let added = 0;
     let attempts = 0;
-    while (added < 18 && attempts < 220) {
+    while (added < 34 && attempts < 380) {
       attempts++;
       const angle = rng() * Math.PI * 2;
-      const rad = Math.sqrt(rng()) * (ISLAND_RADIUS - 0.65);
+      const rad = Math.sqrt(rng()) * (islandRadiusAt(angle) - 0.65);
       const x = Math.cos(angle) * rad;
       const z = Math.sin(angle) * rad;
       if (!isClearMeadow(x, z)) continue;
@@ -749,10 +942,10 @@ export function buildEcologyModules(
 
     let added = 0;
     let attempts = 0;
-    while (added < 20 && attempts < 220) {
+    while (added < 38 && attempts < 400) {
       attempts++;
       const angle = rng() * Math.PI * 2;
-      const rad = Math.sqrt(rng()) * (ISLAND_RADIUS - 0.65);
+      const rad = Math.sqrt(rng()) * (islandRadiusAt(angle) - 0.65);
       const x = Math.cos(angle) * rad;
       const z = Math.sin(angle) * rad;
       if (!isClearMeadow(x, z)) continue;
@@ -789,10 +982,10 @@ export function buildEcologyModules(
 
     let added = 0;
     let attempts = 0;
-    while (added < 18 && attempts < 220) {
+    while (added < 34 && attempts < 380) {
       attempts++;
       const angle = rng() * Math.PI * 2;
-      const rad = Math.sqrt(rng()) * (ISLAND_RADIUS - 0.65);
+      const rad = Math.sqrt(rng()) * (islandRadiusAt(angle) - 0.65);
       const x = Math.cos(angle) * rad;
       const z = Math.sin(angle) * rad;
       if (!isClearMeadow(x, z)) continue;
@@ -829,7 +1022,7 @@ export function buildEcologyModules(
   // ============================================================================
   // SLOT 5: SMALL LIFE (5 distinct modules)
   // ============================================================================
-  // 5A. small_pond_koi
+  // 5A. small_pond_koi (6 swimming koi + 3 surface water-striders)
   {
     const g = new THREE.Group();
     const fishBodyGeo = trackGeo(new THREE.SphereGeometry(0.052, 6, 5));
@@ -837,8 +1030,8 @@ export function buildEcologyModules(
     fishTailGeo.rotateX(-Math.PI / 2);
     fishTailGeo.translate(0, 0, -0.04);
 
-    const pondBaseY = groundHeightAt(POND_CENTER_X, POND_CENTER_Z) + 0.025;
-    for (let i = 0; i < 3; i++) {
+    const pondBaseY = groundHeightAt(POND_CENTER_X, POND_CENTER_Z) + 0.045;
+    for (let i = 0; i < 6; i++) {
       const fg = new THREE.Group();
       const fMat = mats.fishColors[i % mats.fishColors.length];
       const body = new THREE.Mesh(fishBodyGeo, fMat);
@@ -847,6 +1040,7 @@ export function buildEcologyModules(
       const tail = new THREE.Mesh(fishTailGeo, fMat);
       tail.position.set(0, 0, -0.07);
       fg.add(tail);
+      fg.scale.setScalar(i < 4 ? 1.0 : 0.78);
       g.add(fg);
       smallCreatures.push({
         moduleKey: 'small_pond_koi',
@@ -855,44 +1049,85 @@ export function buildEcologyModules(
         limbA: tail,
         centerX: POND_CENTER_X,
         centerZ: POND_CENTER_Z,
-        orbitRadius: 0.32 + i * 0.17,
-        speed: 0.85 - i * 0.12,
-        phase: i * 2.1,
+        orbitRadius: 0.22 + i * 0.11,
+        speed: 0.9 - i * 0.08,
+        phase: i * 1.15,
         baseY: pondBaseY,
+      });
+    }
+
+    // Pond water striders skimming atop the water (merged single-mesh template)
+    const striderRaw = new THREE.Group();
+    const striderBodyGeo = new THREE.CylinderGeometry(0.01, 0.012, 0.06, 4);
+    striderBodyGeo.rotateX(Math.PI / 2);
+    const striderLegGeo = new THREE.BoxGeometry(0.09, 0.006, 0.01);
+    striderRaw.add(new THREE.Mesh(striderBodyGeo, mats.deerDark));
+    const sLegsA = new THREE.Mesh(striderLegGeo, mats.deerDark);
+    sLegsA.rotation.y = 0.4;
+    striderRaw.add(sLegsA);
+    const sLegsB = new THREE.Mesh(striderLegGeo, mats.deerDark);
+    sLegsB.rotation.y = -0.4;
+    striderRaw.add(sLegsB);
+    const mergedStriderUnit = mergeGroupByMaterial(striderRaw, trackGeo);
+    const striderTemplateMesh = mergedStriderUnit.children[0] as THREE.Mesh;
+
+    for (let i = 0; i < 3; i++) {
+      const sg = new THREE.Group();
+      sg.add(new THREE.Mesh(striderTemplateMesh.geometry, mats.deerDark));
+      g.add(sg);
+      smallCreatures.push({
+        moduleKey: 'small_pond_koi',
+        kind: 'strider',
+        group: sg,
+        centerX: POND_CENTER_X + (i - 1) * 0.22,
+        centerZ: POND_CENTER_Z + (i % 2 === 0 ? 0.16 : -0.18),
+        orbitRadius: 0.16 + i * 0.06,
+        speed: 2.1 + i * 0.3,
+        phase: i * 2.1,
+        baseY: pondBaseY + 0.042,
       });
     }
     modules['small_pond_koi'] = g;
   }
 
-  // 5B. small_marsh_crabs
+  // 5B. small_marsh_crabs (7 shore crabs + 5 starfish, batched from 74 -> 9 draw calls)
   {
     const g = new THREE.Group();
-    const shellGeo = trackGeo(new THREE.SphereGeometry(0.068, 7, 5));
-    const clawGeo = trackGeo(new THREE.SphereGeometry(0.032, 5, 4));
-    const legGeo = trackGeo(new THREE.CylinderGeometry(0.008, 0.008, 0.075, 4));
+    const crabRaw = new THREE.Group();
+    const shellGeo = new THREE.SphereGeometry(0.068, 7, 5);
+    const clawGeo = new THREE.SphereGeometry(0.032, 5, 4);
+    const legGeo = new THREE.CylinderGeometry(0.008, 0.008, 0.075, 4);
+
+    const shellMesh = new THREE.Mesh(shellGeo, mats.crabCoral);
+    shellMesh.scale.set(1.25, 0.55, 0.95);
+    crabRaw.add(shellMesh);
+
+    [-1, 1].forEach((side) => {
+      const claw = new THREE.Mesh(clawGeo, mats.crabCoral);
+      claw.position.set(side * 0.09, 0.015, 0.06);
+      crabRaw.add(claw);
+      for (let l = 0; l < 2; l++) {
+        const leg = new THREE.Mesh(legGeo, mats.crabCoral);
+        leg.position.set(side * 0.085, -0.01, -0.02 + l * 0.04);
+        leg.rotation.z = side * 1.1;
+        crabRaw.add(leg);
+      }
+    });
+    const mergedCrabUnit = mergeGroupByMaterial(crabRaw, trackGeo);
+    const crabUnitGeo = (mergedCrabUnit.children[0] as THREE.Mesh).geometry;
 
     [
-      { cx: 2.25, cz: 1.65, r: 0.22 },
-      { cx: 0.48, cz: 1.85, r: 0.2 },
-      { cx: 2.38, cz: 0.35, r: 0.18 },
+      { cx: 2.25, cz: 1.65, r: 0.22, s: 1.0 },
+      { cx: 0.48, cz: 1.85, r: 0.2, s: 0.9 },
+      { cx: 2.38, cz: 0.35, r: 0.18, s: 1.05 },
+      { cx: 3.1, cz: 2.25, r: 0.25, s: 0.95 },
+      { cx: 1.15, cz: 2.15, r: 0.2, s: 0.78 },
+      { cx: 3.38, cz: -0.15, r: 0.19, s: 0.85 },
+      { cx: 0.35, cz: 1.35, r: 0.16, s: 0.72 },
     ].forEach((cs, i) => {
       const cg = new THREE.Group();
-      const shell = new THREE.Mesh(shellGeo, mats.crabCoral);
-      shell.scale.set(1.25, 0.55, 0.95);
-      cg.add(shell);
-
-      [-1, 1].forEach((side) => {
-        const claw = new THREE.Mesh(clawGeo, mats.crabCoral);
-        claw.position.set(side * 0.09, 0.015, 0.06);
-        cg.add(claw);
-        for (let l = 0; l < 2; l++) {
-          const leg = new THREE.Mesh(legGeo, mats.crabCoral);
-          leg.position.set(side * 0.085, -0.01, -0.02 + l * 0.04);
-          leg.rotation.z = side * 1.1;
-          cg.add(leg);
-        }
-      });
-
+      cg.scale.setScalar(cs.s);
+      cg.add(new THREE.Mesh(crabUnitGeo, mats.crabCoral));
       g.add(cg);
       smallCreatures.push({
         moduleKey: 'small_marsh_crabs',
@@ -901,19 +1136,22 @@ export function buildEcologyModules(
         centerX: cs.cx,
         centerZ: cs.cz,
         orbitRadius: cs.r,
-        speed: 1.1 + i * 0.2,
-        phase: i * 1.9,
+        speed: 1.15 + i * 0.16,
+        phase: i * 1.6,
         baseY: groundHeightAt(cs.cx, cs.cz) + 0.055,
       });
     });
 
-    const armGeo = trackGeo(new THREE.ConeGeometry(0.026, 0.09, 4));
+    const staticStars = new THREE.Group();
+    const armGeo = new THREE.ConeGeometry(0.026, 0.09, 4);
     armGeo.rotateX(Math.PI / 2);
     armGeo.translate(0, 0, 0.045);
     [
       { x: 1.65, z: 0.92 },
       { x: 1.05, z: 1.18 },
       { x: 1.82, z: 0.42 },
+      { x: 2.75, z: 2.05 },
+      { x: 0.52, z: 2.08 },
     ].forEach((sf, i) => {
       const star = new THREE.Group();
       star.position.set(sf.x, groundHeightAt(sf.x, sf.z) + 0.022, sf.z);
@@ -923,12 +1161,13 @@ export function buildEcologyModules(
         arm.rotation.y = (a / 5) * Math.PI * 2;
         star.add(arm);
       }
-      g.add(star);
+      staticStars.add(star);
     });
+    g.add(mergeGroupByMaterial(staticStars, trackGeo, { castShadow: false, receiveShadow: true }));
     modules['small_marsh_crabs'] = g;
   }
 
-  // 5C. small_moss_newts
+  // 5C. small_moss_newts (6 moss newts + 3 hopping pond frogs)
   {
     const g = new THREE.Group();
     const bodyGeo = trackGeo(new THREE.CylinderGeometry(0.032, 0.038, 0.16, 6));
@@ -940,6 +1179,9 @@ export function buildEcologyModules(
       { cx: 0.55, cz: 0.3, r: 0.25 },
       { cx: 1.9, cz: 1.35, r: 0.2 },
       { cx: 0.9, cz: 1.45, r: 0.22 },
+      { cx: -2.4, cz: 2.15, r: 0.28 },
+      { cx: 2.65, cz: 0.15, r: 0.24 },
+      { cx: -0.85, cz: 2.45, r: 0.22 },
     ].forEach((sp, i) => {
       const ng = new THREE.Group();
       const body = new THREE.Mesh(bodyGeo, i % 2 === 0 ? mats.foxCoat : mats.leafSage);
@@ -956,15 +1198,39 @@ export function buildEcologyModules(
         centerX: sp.cx,
         centerZ: sp.cz,
         orbitRadius: sp.r,
-        speed: 0.75 + i * 0.15,
-        phase: i * 2.0,
+        speed: 0.75 + i * 0.12,
+        phase: i * 1.7,
         baseY: groundHeightAt(sp.cx, sp.cz) + 0.04,
+      });
+    });
+
+    const frogGeo = trackGeo(new THREE.SphereGeometry(0.046, 6, 5));
+    [
+      { cx: 0.42, cz: 0.95, r: 0.14 },
+      { cx: 2.28, cz: 0.98, r: 0.15 },
+      { cx: 1.45, cz: -0.25, r: 0.14 },
+    ].forEach((fp, i) => {
+      const fg = new THREE.Group();
+      const fBody = new THREE.Mesh(frogGeo, mats.leafMint);
+      fBody.scale.set(1.1, 0.72, 1.2);
+      fg.add(fBody);
+      g.add(fg);
+      smallCreatures.push({
+        moduleKey: 'small_moss_newts',
+        kind: 'frog',
+        group: fg,
+        centerX: fp.cx,
+        centerZ: fp.cz,
+        orbitRadius: fp.r,
+        speed: 1.45 + i * 0.25,
+        phase: i * 2.1,
+        baseY: groundHeightAt(fp.cx, fp.cz) + 0.036,
       });
     });
     modules['small_moss_newts'] = g;
   }
 
-  // 5D. small_ash_beetles
+  // 5D. small_ash_beetles (7 beetles patrolling crater & ridges)
   {
     const g = new THREE.Group();
     const shellGeo = trackGeo(new THREE.SphereGeometry(0.056, 7, 5));
@@ -973,9 +1239,13 @@ export function buildEcologyModules(
       { cx: -0.95, cz: -0.85, r: 0.24 },
       { cx: 0.35, cz: -0.4, r: 0.28 },
       { cx: -0.4, cz: 1.15, r: 0.22 },
+      { cx: 2.85, cz: -1.65, r: 0.28 },
+      { cx: -2.45, cz: -0.65, r: 0.24 },
+      { cx: -3.15, cz: 1.15, r: 0.25 },
+      { cx: 1.55, cz: -2.35, r: 0.26 },
     ].forEach((sp, i) => {
       const bg = new THREE.Group();
-      const shell = new THREE.Mesh(shellGeo, i === 1 ? mats.cinderGlow : mats.ashDark);
+      const shell = new THREE.Mesh(shellGeo, i % 3 === 1 ? mats.cinderGlow : mats.ashDark);
       shell.scale.set(0.85, 0.55, 1.25);
       bg.add(shell);
       const head = new THREE.Mesh(headGeo, mats.lanternTrim);
@@ -989,15 +1259,15 @@ export function buildEcologyModules(
         centerX: sp.cx,
         centerZ: sp.cz,
         orbitRadius: sp.r,
-        speed: 1.05 + i * 0.2,
-        phase: i * 1.8,
+        speed: 1.05 + i * 0.14,
+        phase: i * 1.5,
         baseY: groundHeightAt(sp.cx, sp.cz) + 0.038,
       });
     });
     modules['small_ash_beetles'] = g;
   }
 
-  // 5E. small_steppe_skinks
+  // 5E. small_steppe_skinks (7 collared skinks across mesas & warm rocks)
   {
     const g = new THREE.Group();
     const lBodyGeo = trackGeo(new THREE.CylinderGeometry(0.028, 0.034, 0.14, 6));
@@ -1006,13 +1276,17 @@ export function buildEcologyModules(
     lTailGeo.rotateX(-Math.PI / 2);
 
     [
-      { cx: -1.1, cz: -0.95, r: 0.25 },
-      { cx: -1.5, cz: -1.25, r: 0.18 },
-      { cx: 0.35, cz: -0.45, r: 0.26 },
+      { cx: -1.1, cz: -0.95, r: 0.25, yOff: 0.34 },
+      { cx: -1.5, cz: -1.25, r: 0.18, yOff: 0.34 },
+      { cx: 0.35, cz: -0.45, r: 0.26, yOff: 0.04 },
+      { cx: 3.15, cz: -1.15, r: 0.28, yOff: 0.04 },
+      { cx: 3.65, cz: 0.25, r: 0.24, yOff: 0.04 },
+      { cx: -2.85, cz: 2.15, r: 0.24, yOff: 0.04 },
+      { cx: 0.25, cz: 2.15, r: 0.25, yOff: 0.04 },
     ].forEach((sp, i) => {
       const lg = new THREE.Group();
       lg.add(new THREE.Mesh(lBodyGeo, mats.sandstoneOchre));
-      const tail = new THREE.Mesh(lTailGeo, mats.leafSage);
+      const tail = new THREE.Mesh(lTailGeo, i % 2 === 0 ? mats.leafSage : mats.steppeGold);
       tail.position.set(0, 0, -0.1);
       lg.add(tail);
       g.add(lg);
@@ -1024,16 +1298,16 @@ export function buildEcologyModules(
         centerX: sp.cx,
         centerZ: sp.cz,
         orbitRadius: sp.r,
-        speed: 0.95 + i * 0.2,
-        phase: i * 1.5,
-        baseY: groundHeightAt(sp.cx, sp.cz) + (i < 2 ? 0.34 : 0.04),
+        speed: 0.95 + i * 0.15,
+        phase: i * 1.35,
+        baseY: groundHeightAt(sp.cx, sp.cz) + sp.yOff,
       });
     });
     modules['small_steppe_skinks'] = g;
   }
 
   // ============================================================================
-  // SLOT 6: POLLINATOR (5 distinct modules)
+  // SLOT 6: POLLINATOR (5 distinct modules, expanded winged bug density)
   // ============================================================================
   const buildWingedGroup = (
     moduleKey: string,
@@ -1059,9 +1333,15 @@ export function buildEcologyModules(
       { cx: 1.2, cz: 0.6 },
       { cx: -0.9, cz: 0.2 },
       { cx: 0.2, cz: -1.1 },
-      { cx: 1.7, cz: -0.3 },
-      { cx: -1.8, cz: 1.5 },
-      { cx: -0.4, cz: 1.1 },
+      { cx: 2.6, cz: -0.9 },
+      { cx: -2.6, cz: 2.1 },
+      { cx: -0.4, cz: 2.5 },
+      { cx: 0.3, cz: -3.2 },
+      { cx: -3.2, cz: -0.4 },
+      { cx: 2.9, cz: 2.1 },
+      { cx: -2.2, cz: -2.1 },
+      { cx: 3.6, cz: -0.2 },
+      { cx: -1.5, cz: 3.3 },
     ];
 
     for (let idx = 0; idx < count; idx++) {
@@ -1097,11 +1377,11 @@ export function buildEcologyModules(
         glowMesh,
         centerX: bz.cx,
         centerZ: bz.cz,
-        baseY: groundHeightAt(bz.cx, bz.cz) + 0.52 + idx * 0.07,
-        radiusX: 0.45 + rng() * 0.3,
-        radiusZ: 0.4 + rng() * 0.3,
-        speed: config.speedBase + rng() * 0.5,
-        phase: idx * 1.4,
+        baseY: groundHeightAt(bz.cx, bz.cz) + 0.48 + (idx % 5) * 0.1,
+        radiusX: 0.52 + rng() * 0.4,
+        radiusZ: 0.45 + rng() * 0.38,
+        speed: config.speedBase + rng() * 0.55,
+        phase: idx * 1.15,
         flapSpeed: config.flapSpeed,
         nocturnal: config.nocturnal,
       });
@@ -1109,7 +1389,7 @@ export function buildEcologyModules(
     modules[moduleKey] = g;
   };
 
-  buildWingedGroup('poll_butterflies', 5, mats.butterflyColors, {
+  buildWingedGroup('poll_butterflies', 14, mats.butterflyColors, {
     bodyScaleZ: 1.0,
     wingW: 0.075,
     wingD: 0.055,
@@ -1118,7 +1398,7 @@ export function buildEcologyModules(
     nocturnal: false,
   });
 
-  buildWingedGroup('poll_dragonflies', 5, mats.dragonflyColors, {
+  buildWingedGroup('poll_dragonflies', 13, mats.dragonflyColors, {
     bodyScaleZ: 1.9,
     wingW: 0.095,
     wingD: 0.022,
@@ -1127,7 +1407,7 @@ export function buildEcologyModules(
     nocturnal: false,
   });
 
-  buildWingedGroup('poll_glow_moths', 6, [mats.tentCream, mats.heatherBloom], {
+  buildWingedGroup('poll_glow_moths', 14, [mats.tentCream, mats.heatherBloom], {
     bodyScaleZ: 1.05,
     wingW: 0.068,
     wingD: 0.052,
@@ -1136,7 +1416,7 @@ export function buildEcologyModules(
     nocturnal: true,
   });
 
-  buildWingedGroup('poll_mason_bees', 5, [mats.flowerCenter, mats.tentCream], {
+  buildWingedGroup('poll_mason_bees', 13, [mats.flowerCenter, mats.tentCream], {
     bodyScaleZ: 0.85,
     wingW: 0.05,
     wingD: 0.032,
@@ -1145,7 +1425,7 @@ export function buildEcologyModules(
     nocturnal: false,
   });
 
-  buildWingedGroup('poll_wind_midges', 6, [mats.sporeGlow, mats.tentCream], {
+  buildWingedGroup('poll_wind_midges', 14, [mats.sporeGlow, mats.tentCream], {
     bodyScaleZ: 0.75,
     wingW: 0.044,
     wingD: 0.028,

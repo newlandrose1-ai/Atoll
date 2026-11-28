@@ -15,11 +15,13 @@ export interface BirdActor {
   group: THREE.Group;
   wingL: THREE.Mesh;
   wingR: THREE.Mesh;
+  neckGroup?: THREE.Group;
   orbitRadius: number;
   baseY: number;
   speed: number;
   phase: number;
   isPerched: boolean;
+  isWading?: boolean;
 }
 
 export interface LargeCreatureAnim {
@@ -211,8 +213,10 @@ export function buildFaunaSettlementModules(
   // ============================================================================
   // SLOT 7: BIRD & TREE-LIFE (5 distinct modules)
   // ============================================================================
-  const trunkGeo = trackGeo(new THREE.CylinderGeometry(0.08, 0.14, 0.75, 7));
-  trunkGeo.translate(0, 0.375, 0);
+  const trunkGeo = trackGeo(new THREE.CylinderGeometry(0.08, 0.15, 0.78, 7));
+  trunkGeo.translate(0, 0.39, 0);
+  const rootFlareGeo = trackGeo(new THREE.CylinderGeometry(0.11, 0.22, 0.16, 7));
+  rootFlareGeo.translate(0, 0.07, 0);
   const pineConeGeo = trackGeo(new THREE.ConeGeometry(0.46, 0.78, 7));
   const puffGeo = trackGeo(new THREE.SphereGeometry(0.42, 7, 6));
   const birdBodyGeo = trackGeo(new THREE.SphereGeometry(0.068, 7, 5));
@@ -226,8 +230,10 @@ export function buildFaunaSettlementModules(
     parent: THREE.Group,
     birdMats: THREE.MeshStandardMaterial[],
     count: number,
-    perchCoord?: { x: number; z: number; yOffset: number },
+    perchCoords?: Array<{ x: number; z: number; yOffset: number; ry?: number }>,
   ) => {
+    const perches = perchCoords ?? [];
+    const flyingCount = Math.max(1, count - perches.length);
     for (let i = 0; i < count; i++) {
       const bGroup = new THREE.Group();
       const bMat = birdMats[i % birdMats.length];
@@ -245,14 +251,16 @@ export function buildFaunaSettlementModules(
       wingR.position.set(-0.03, 0.01, 0);
       bGroup.add(wingR);
 
-      const isPerched = Boolean(perchCoord && i === count - 1);
-      if (isPerched && perchCoord) {
+      const perchIdx = i - flyingCount;
+      const isPerched = perchIdx >= 0 && perchIdx < perches.length;
+      if (isPerched) {
+        const pc = perches[perchIdx];
         bGroup.position.set(
-          perchCoord.x,
-          groundHeightAt(perchCoord.x, perchCoord.z) + perchCoord.yOffset,
-          perchCoord.z,
+          pc.x,
+          groundHeightAt(pc.x, pc.z) + pc.yOffset,
+          pc.z,
         );
-        bGroup.rotation.y = 0.8;
+        bGroup.rotation.y = pc.ry ?? 0.8 + perchIdx * 1.4;
       }
       parent.add(bGroup);
       birds.push({
@@ -260,10 +268,10 @@ export function buildFaunaSettlementModules(
         group: bGroup,
         wingL,
         wingR,
-        orbitRadius: 2.3 + i * 0.55,
-        baseY: 2.6 + i * 0.38,
-        speed: 0.68 + i * 0.12,
-        phase: i * 1.9,
+        orbitRadius: 2.55 + (i % 6) * 0.52,
+        baseY: 2.45 + (i % 5) * 0.34,
+        speed: 0.58 + (i % 4) * 0.11,
+        phase: i * 1.35,
         isPerched,
       });
     }
@@ -273,16 +281,23 @@ export function buildFaunaSettlementModules(
   {
     const g = new THREE.Group();
     const specs = [
-      { x: -3.08, z: 0.28, type: 'pine', scale: 1.05 },
-      { x: -1.42, z: 2.52, type: 'round', scale: 0.96 },
-      { x: 0.32, z: -2.92, type: 'pine', scale: 1.12 },
-      { x: 2.75, z: -0.72, type: 'blossom', scale: 0.92 },
-      { x: 2.62, z: -2.15, type: 'round', scale: 1.02 },
+      { x: -3.28, z: 0.28, type: 'pine', scale: 1.05 },
+      { x: -1.42, z: 2.62, type: 'round', scale: 0.98 },
+      { x: 0.32, z: -3.02, type: 'pine', scale: 1.12 },
+      { x: 2.85, z: -0.72, type: 'blossom', scale: 0.94 },
+      { x: 2.75, z: -2.25, type: 'round', scale: 1.05 },
+      { x: -4.25, z: -0.85, type: 'pine', scale: 1.18 },
+      { x: -3.45, z: 2.55, type: 'blossom', scale: 1.02 },
+      { x: 0.85, z: 3.95, type: 'round', scale: 1.08 },
+      { x: 4.15, z: 0.35, type: 'pine', scale: 1.1 },
     ];
     specs.forEach((ts, idx) => {
       const tree = new THREE.Group();
       tree.position.set(ts.x, groundHeightAt(ts.x, ts.z) - 0.02, ts.z);
       tree.scale.setScalar(ts.scale);
+      const flare = new THREE.Mesh(rootFlareGeo, mats.trunk);
+      flare.receiveShadow = true;
+      tree.add(flare);
       const trunk = new THREE.Mesh(trunkGeo, mats.trunk);
       trunk.castShadow = true;
       tree.add(trunk);
@@ -317,7 +332,11 @@ export function buildFaunaSettlementModules(
       g.add(tree);
       trees.push({ moduleKey: 'tree_grove_songbirds', group: tree, crown, baseCrownY: 0.72, phase: idx * 1.3 });
     });
-    addBirdsTo('tree_grove_songbirds', g, mats.birdBodies, 4, { x: -1.35, z: 2.48, yOffset: 1.38 });
+    addBirdsTo('tree_grove_songbirds', g, mats.birdBodies, 8, [
+      { x: -1.35, z: 2.58, yOffset: 1.4, ry: 0.6 },
+      { x: 2.82, z: -0.7, yOffset: 1.35, ry: -1.2 },
+      { x: -3.28, z: 0.28, yOffset: 1.72, ry: 2.1 },
+    ]);
     modules['tree_grove_songbirds'] = g;
   }
 
@@ -325,16 +344,21 @@ export function buildFaunaSettlementModules(
   {
     const g = new THREE.Group();
     const pineSpecs = [
-      { x: -3.05, z: 0.32, s: 1.15 },
-      { x: -1.4, z: 2.55, s: 1.02 },
-      { x: 0.35, z: -2.85, s: 1.2 },
-      { x: 2.75, z: -0.65, s: 0.98 },
-      { x: 2.55, z: -2.15, s: 1.08 },
+      { x: -3.2, z: 0.35, s: 1.15 },
+      { x: -1.4, z: 2.65, s: 1.02 },
+      { x: 0.35, z: -2.95, s: 1.2 },
+      { x: 2.85, z: -0.65, s: 0.98 },
+      { x: 2.65, z: -2.25, s: 1.08 },
+      { x: -4.2, z: -0.9, s: 1.22 },
+      { x: -3.4, z: 2.65, s: 1.06 },
+      { x: 0.75, z: 3.9, s: 1.1 },
+      { x: 4.1, z: 0.45, s: 1.04 },
     ];
     pineSpecs.forEach((ts, idx) => {
       const tree = new THREE.Group();
       tree.position.set(ts.x, groundHeightAt(ts.x, ts.z) - 0.02, ts.z);
       tree.scale.setScalar(ts.s);
+      tree.add(new THREE.Mesh(rootFlareGeo, mats.timberDark));
       const trunk = new THREE.Mesh(trunkGeo, mats.timberDark);
       trunk.castShadow = true;
       tree.add(trunk);
@@ -357,7 +381,8 @@ export function buildFaunaSettlementModules(
     [
       { x: 0.55, z: 0.85, ry: 1.1 },
       { x: 1.98, z: 0.15, ry: -2.0 },
-    ].forEach((hp) => {
+      { x: 1.18, z: 1.62, ry: 2.4 },
+    ].forEach((hp, hIdx) => {
       const heron = new THREE.Group();
       heron.position.set(hp.x, groundHeightAt(hp.x, hp.z), hp.z);
       heron.rotation.y = hp.ry;
@@ -371,18 +396,39 @@ export function buildFaunaSettlementModules(
       hBody.position.y = 0.28;
       hBody.scale.set(1.1, 1.0, 1.7);
       heron.add(hBody);
+
+      const neckGroup = new THREE.Group();
+      neckGroup.position.set(0, 0.31, 0.08);
       const hNeck = new THREE.Mesh(hLegGeo, mats.gullWhite);
-      hNeck.position.set(0, 0.38, 0.09);
+      hNeck.position.set(0, 0.08, 0.02);
       hNeck.rotation.x = 0.3;
       hNeck.scale.set(1.4, 0.75, 1.4);
-      heron.add(hNeck);
+      neckGroup.add(hNeck);
       const hBeak = new THREE.Mesh(beakGeo, mats.flowerCenter);
-      hBeak.position.set(0, 0.46, 0.17);
+      hBeak.position.set(0, 0.16, 0.1);
       hBeak.scale.set(1.2, 1.2, 1.7);
-      heron.add(hBeak);
+      neckGroup.add(hBeak);
+      heron.add(neckGroup);
       g.add(heron);
+
+      birds.push({
+        moduleKey: 'tree_willow_herons',
+        group: heron,
+        wingL: hBody,
+        wingR: hBody,
+        neckGroup,
+        orbitRadius: 0,
+        baseY: heron.position.y,
+        speed: 0.9,
+        phase: hIdx * 2.1,
+        isPerched: true,
+        isWading: true,
+      });
     });
-    addBirdsTo('tree_willow_herons', g, [mats.gullWhite, mats.birdBodies[0]], 3);
+    addBirdsTo('tree_willow_herons', g, [mats.gullWhite, mats.birdBodies[0]], 7, [
+      { x: -1.4, z: 2.65, yOffset: 1.75, ry: 0.4 },
+      { x: 0.35, z: -2.95, yOffset: 1.95, ry: -1.6 },
+    ]);
     modules['tree_willow_herons'] = g;
   }
 
@@ -396,12 +442,15 @@ export function buildFaunaSettlementModules(
     const glowOrbGeo = trackGeo(new THREE.SphereGeometry(0.045, 6, 5));
 
     [
-      { x: -3.02, z: 0.35, s: 1.08 },
+      { x: -3.15, z: 0.35, s: 1.08 },
       { x: -2.4, z: -1.1, s: 0.92 },
-      { x: -1.45, z: 2.48, s: 0.98 },
-      { x: 0.35, z: -2.85, s: 1.12 },
-      { x: 2.68, z: -0.78, s: 0.94 },
-      { x: 2.52, z: -2.1, s: 1.05 },
+      { x: -1.45, z: 2.58, s: 0.98 },
+      { x: 0.35, z: -2.95, s: 1.12 },
+      { x: 2.78, z: -0.78, s: 0.94 },
+      { x: 2.65, z: -2.2, s: 1.05 },
+      { x: -4.15, z: -0.9, s: 1.16 },
+      { x: -3.4, z: 2.5, s: 1.04 },
+      { x: 0.85, z: 3.85, s: 1.08 },
     ].forEach((cs, idx) => {
       const cy = new THREE.Group();
       cy.position.set(cs.x, groundHeightAt(cs.x, cs.z) - 0.02, cs.z);
@@ -425,11 +474,10 @@ export function buildFaunaSettlementModules(
       trees.push({ moduleKey: 'tree_lantern_boughs', group: cy, crown, baseCrownY: 0.28, phase: idx * 1.2 });
     });
 
-    addBirdsTo('tree_lantern_boughs', g, [mats.owlCream, mats.deerBody], 3, {
-      x: -2.4,
-      z: -1.1,
-      yOffset: 1.65,
-    });
+    addBirdsTo('tree_lantern_boughs', g, [mats.owlCream, mats.deerBody], 7, [
+      { x: -2.4, z: -1.1, yOffset: 1.65, ry: 0.9 },
+      { x: 2.78, z: -0.78, yOffset: 1.62, ry: -0.8 },
+    ]);
     modules['tree_lantern_boughs'] = g;
   }
 
@@ -437,16 +485,21 @@ export function buildFaunaSettlementModules(
   {
     const g = new THREE.Group();
     const specs = [
-      { x: -3.05, z: 0.32, s: 1.1 },
-      { x: -1.4, z: 2.55, s: 0.95 },
-      { x: 0.35, z: -2.85, s: 1.15 },
-      { x: 2.75, z: -0.65, s: 0.96 },
-      { x: 2.55, z: -2.15, s: 1.05 },
+      { x: -3.2, z: 0.32, s: 1.1 },
+      { x: -1.4, z: 2.6, s: 0.95 },
+      { x: 0.35, z: -2.95, s: 1.15 },
+      { x: 2.85, z: -0.65, s: 0.96 },
+      { x: 2.65, z: -2.2, s: 1.05 },
+      { x: -4.2, z: -0.8, s: 1.2 },
+      { x: -3.35, z: 2.5, s: 1.02 },
+      { x: 0.9, z: 3.85, s: 1.08 },
+      { x: 4.15, z: 0.4, s: 1.06 },
     ];
     specs.forEach((ts, idx) => {
       const tree = new THREE.Group();
       tree.position.set(ts.x, groundHeightAt(ts.x, ts.z) - 0.02, ts.z);
       tree.scale.setScalar(ts.s);
+      tree.add(new THREE.Mesh(rootFlareGeo, mats.charredBark));
       const trunk = new THREE.Mesh(trunkGeo, mats.charredBark);
       trunk.castShadow = true;
       tree.add(trunk);
@@ -465,7 +518,10 @@ export function buildFaunaSettlementModules(
       trees.push({ moduleKey: 'tree_charred_pines', group: tree, crown, baseCrownY: 0.74, phase: idx * 1.1 });
     });
 
-    addBirdsTo('tree_charred_pines', g, [mats.foxCoat, mats.deerDark], 3);
+    addBirdsTo('tree_charred_pines', g, [mats.foxCoat, mats.deerDark], 7, [
+      { x: 0.35, z: -2.95, yOffset: 1.82, ry: -0.4 },
+      { x: -3.2, z: 0.32, yOffset: 1.78, ry: 1.5 },
+    ]);
     modules['tree_charred_pines'] = g;
   }
 
@@ -478,11 +534,15 @@ export function buildFaunaSettlementModules(
     frondGeo.translate(0, 0, 0.31);
 
     const palmCoords = [
-      { x: -2.9, z: 0.45, lean: 0.14, ry: 0.5 },
-      { x: -1.35, z: 2.55, lean: 0.12, ry: 2.1 },
-      { x: 0.4, z: -2.85, lean: 0.15, ry: -0.8 },
-      { x: 2.7, z: -0.68, lean: 0.16, ry: 1.4 },
-      { x: 2.55, z: -2.05, lean: 0.12, ry: -2.4 },
+      { x: -3.05, z: 0.45, lean: 0.14, ry: 0.5 },
+      { x: -1.35, z: 2.65, lean: 0.12, ry: 2.1 },
+      { x: 0.4, z: -2.95, lean: 0.15, ry: -0.8 },
+      { x: 2.8, z: -0.68, lean: 0.16, ry: 1.4 },
+      { x: 2.65, z: -2.15, lean: 0.12, ry: -2.4 },
+      { x: -4.1, z: -0.75, lean: 0.14, ry: 1.2 },
+      { x: -3.25, z: 2.55, lean: 0.15, ry: -1.6 },
+      { x: 0.95, z: 3.9, lean: 0.13, ry: 0.3 },
+      { x: 4.15, z: 0.35, lean: 0.15, ry: 2.7 },
     ];
     palmCoords.forEach((pc, idx) => {
       const palm = new THREE.Group();
@@ -517,7 +577,11 @@ export function buildFaunaSettlementModules(
       trees.push({ moduleKey: 'tree_palm_gulls', group: palm, crown, baseCrownY: cy, phase: idx * 1.4 });
     });
 
-    addBirdsTo('tree_palm_gulls', g, [mats.gullWhite], 4, { x: 2.65, z: -0.65, yOffset: 1.25 });
+    addBirdsTo('tree_palm_gulls', g, [mats.gullWhite], 8, [
+      { x: 2.75, z: -0.65, yOffset: 1.25, ry: -1.1 },
+      { x: -1.35, z: 2.65, yOffset: 1.25, ry: 0.8 },
+      { x: 0.95, z: 3.9, yOffset: 1.25, ry: 2.3 },
+    ]);
     modules['tree_palm_gulls'] = g;
   }
 
@@ -596,6 +660,22 @@ export function buildFaunaSettlementModules(
       radius: 0,
       phase: 0,
     });
+
+    // Companion doe grazing across the wider meadow glade
+    const doe = deerGroup.clone();
+    doe.position.set(3.25, groundHeightAt(3.25, -1.75), -1.75);
+    doe.rotation.y = 1.9;
+    doe.scale.setScalar(0.84);
+    g.add(doe);
+    largeCreatures.push({
+      moduleKey: 'creature_meadow_deer',
+      kind: 'deer',
+      group: doe,
+      centerX: 3.25,
+      centerZ: -1.75,
+      radius: 0,
+      phase: 1.4,
+    });
     modules['creature_meadow_deer'] = g;
   }
 
@@ -609,6 +689,7 @@ export function buildFaunaSettlementModules(
     [
       { x: 2.35, z: 1.72, ry: -0.9, s: 1.0 },
       { x: 0.4, z: 1.88, ry: 0.7, s: 0.82 },
+      { x: 3.15, z: 2.18, ry: 2.1, s: 0.92 },
     ].forEach((tp, idx) => {
       const tg = new THREE.Group();
       tg.position.set(tp.x, groundHeightAt(tp.x, tp.z) + 0.04, tp.z);
@@ -703,6 +784,21 @@ export function buildFaunaSettlementModules(
       radius: 0,
       phase: 0,
     });
+
+    const ridgeIbex = ibex.clone();
+    ridgeIbex.position.set(3.45, groundHeightAt(3.45, -1.25), -1.25);
+    ridgeIbex.rotation.y = -1.6;
+    ridgeIbex.scale.setScalar(0.86);
+    g.add(ridgeIbex);
+    largeCreatures.push({
+      moduleKey: 'creature_steppe_ibex',
+      kind: 'ibex',
+      group: ridgeIbex,
+      centerX: 3.45,
+      centerZ: -1.25,
+      radius: 0,
+      phase: 1.5,
+    });
     modules['creature_steppe_ibex'] = g;
   }
 
@@ -710,8 +806,8 @@ export function buildFaunaSettlementModules(
   {
     const g = new THREE.Group();
     const fox = new THREE.Group();
-    const fx = 1.95;
-    const fz = -1.1;
+    const fx = 2.45;
+    const fz = -1.55;
 
     const body = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.16, 0.14, 0.3)), mats.foxCoat);
     body.position.y = 0.2;
@@ -765,7 +861,7 @@ export function buildFaunaSettlementModules(
       headGroup,
       centerX: fx,
       centerZ: fz,
-      radius: 0.42,
+      radius: 0.85,
       phase: 0.6,
     });
     modules['creature_woodland_fox'] = g;
@@ -774,6 +870,35 @@ export function buildFaunaSettlementModules(
   // ============================================================================
   // SLOT 9: SETTLEMENT (4 distinct pre-industrial / medieval modules)
   // ============================================================================
+  const addFootpath = (
+    parent: THREE.Group,
+    waypoints: Array<[number, number]>,
+    stoneMat: THREE.Material = mats.pathStone,
+  ) => {
+    const raw = new THREE.Group();
+    const paverGeo = new THREE.CylinderGeometry(0.14, 0.16, 0.032, 6);
+    for (let s = 0; s < waypoints.length - 1; s++) {
+      const [x0, z0] = waypoints[s];
+      const [x1, z1] = waypoints[s + 1];
+      const dist = Math.hypot(x1 - x0, z1 - z0);
+      const steps = Math.max(2, Math.round(dist / 0.36));
+      for (let i = 0; i <= steps; i++) {
+        const t = i / steps;
+        const jitterX = (rng() - 0.5) * 0.06;
+        const jitterZ = (rng() - 0.5) * 0.06;
+        const px = THREE.MathUtils.lerp(x0, x1, t) + jitterX;
+        const pz = THREE.MathUtils.lerp(z0, z1, t) + jitterZ;
+        const st = new THREE.Mesh(paverGeo, stoneMat);
+        st.position.set(px, groundHeightAt(px, pz) + 0.008, pz);
+        st.scale.set(0.85 + rng() * 0.4, 1, 0.78 + rng() * 0.35);
+        st.rotation.y = rng() * Math.PI;
+        st.receiveShadow = true;
+        raw.add(st);
+      }
+    }
+    parent.add(mergeGroupByMaterial(raw, trackGeo, { castShadow: false, receiveShadow: true }));
+  };
+
   const buildCottage = (
     x: number,
     z: number,
@@ -786,10 +911,15 @@ export function buildFaunaSettlementModules(
     cottage.position.set(x, groundHeightAt(x, z) - 0.02 + yOffset, z);
     cottage.rotation.y = rotY;
 
-    const base = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.92, 0.08, 0.82)), mats.pathStone);
+    const base = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.94, 0.08, 0.84)), mats.pathStone);
     base.position.y = 0.04;
     base.receiveShadow = true;
     cottage.add(base);
+
+    const step = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.3, 0.05, 0.18)), mats.pathStone);
+    step.position.set(0, 0.025, 0.48);
+    step.receiveShadow = true;
+    cottage.add(step);
 
     const walls = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.84, 0.54, 0.74)), wallMat);
     walls.position.y = 0.35;
@@ -805,8 +935,8 @@ export function buildFaunaSettlementModules(
     roof.castShadow = true;
     cottage.add(roof);
 
-    const chim = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.14, 0.32, 0.14)), mats.rockSecondary);
-    chim.position.set(0.24, 0.9, -0.14);
+    const chim = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.14, 0.34, 0.14)), mats.rockSecondary);
+    chim.position.set(0.24, 0.91, -0.14);
     chim.castShadow = true;
     cottage.add(chim);
 
@@ -892,12 +1022,28 @@ export function buildFaunaSettlementModules(
       g.add(bed);
     });
 
+    addFootpath(g, [
+      [-0.75, -1.4],
+      [-0.2, 0.15],
+      [-0.2, 0.95],
+    ]);
+    addFootpath(g, [
+      [1.2, -1.25],
+      [0.35, -0.25],
+      [-0.2, 0.15],
+    ]);
+    addFootpath(g, [
+      [-0.2, 0.15],
+      [-1.45, 0.48],
+    ]);
+
     [
-      { cx: -0.25, cz: 0.25, rx: 0.8, rz: 0.6, speed: 0.62, phase: 0.4 },
-      { cx: -1.45, cz: 0.9, rx: 0.55, rz: 0.45, speed: 0.68, phase: 2.3 },
-      { cx: 0.55, cz: -0.75, rx: 0.6, rz: 0.4, speed: 0.55, phase: 4.1 },
+      { cx: -0.25, cz: 0.25, rx: 0.95, rz: 0.72, speed: 0.62, phase: 0.4 },
+      { cx: -1.45, cz: 0.9, rx: 0.62, rz: 0.5, speed: 0.68, phase: 2.3 },
+      { cx: 0.55, cz: -0.75, rx: 0.68, rz: 0.45, speed: 0.55, phase: 4.1 },
+      { cx: -0.35, cz: 2.25, rx: 0.75, rz: 0.45, speed: 0.6, phase: 5.2 },
     ].forEach((wp, idx) => {
-      const rig = createVillager(mats.villagerTunics[idx]);
+      const rig = createVillager(mats.villagerTunics[idx % mats.villagerTunics.length]);
       g.add(rig.group);
       villagers.push({
         moduleKey: 'settle_garden_hall',
@@ -920,7 +1066,7 @@ export function buildFaunaSettlementModules(
   // 9B. settle_marsh_docks: Timber piling pier, moored oar boat, stilt reed huts, fisherfolk
   {
     const g = new THREE.Group();
-    const lagoonY = groundHeightAt(1.35, 0.72) + 0.05;
+    const lagoonY = groundHeightAt(1.35, 0.72) + 0.07;
 
     const pier = new THREE.Group();
     pier.position.set(0.95, lagoonY + 0.06, 0.62);
@@ -991,13 +1137,18 @@ export function buildFaunaSettlementModules(
     };
     g.add(buildStiltHut(-2.05, 0.85, 0.9));
     g.add(buildStiltHut(-0.75, -1.9, 0.3));
+    addFootpath(g, [
+      [-1.55, 0.72],
+      [-0.2, 1.0],
+      [0.48, 0.52],
+    ]);
 
     addHearth(g, 'settle_marsh_docks', -0.2, 1.4, false);
 
     [
-      { cx: -0.1, cz: 0.45, rx: 0.65, rz: 0.45, speed: 0.6, phase: 0.5 },
-      { cx: -1.35, cz: 0.95, rx: 0.5, rz: 0.4, speed: 0.65, phase: 2.2 },
-      { cx: -0.45, cz: -1.1, rx: 0.55, rz: 0.35, speed: 0.58, phase: 4.1 },
+      { cx: -0.1, cz: 0.45, rx: 0.75, rz: 0.55, speed: 0.6, phase: 0.5 },
+      { cx: -1.35, cz: 0.95, rx: 0.58, rz: 0.45, speed: 0.65, phase: 2.2 },
+      { cx: -0.45, cz: -1.1, rx: 0.62, rz: 0.42, speed: 0.58, phase: 4.1 },
     ].forEach((wp, idx) => {
       const rig = createVillager(mats.villagerTunics[(idx + 2) % mats.villagerTunics.length]);
       g.add(rig.group);
@@ -1046,14 +1197,14 @@ export function buildFaunaSettlementModules(
     g.add(buildTent(-2.55, -0.45, 1.25, mats.tentCream));
     g.add(buildCottage(-0.85, -1.95, 0.32, mats.wood, mats.roofThatch));
 
-    // Spiked timber palisade arc protecting the camp flank (merged by material)
+    // Spiked timber palisade arc protecting the outer NW camp flank (merged by material)
     const palisadeRaw = new THREE.Group();
-    const stakeGeo = new THREE.ConeGeometry(0.055, 0.42, 5);
-    stakeGeo.translate(0, 0.21, 0);
-    for (let i = 0; i < 12; i++) {
-      const a = -2.6 + i * 0.14;
-      const sx = Math.cos(a) * 2.9;
-      const sz = Math.sin(a) * 2.65;
+    const stakeGeo = new THREE.ConeGeometry(0.06, 0.46, 5);
+    stakeGeo.translate(0, 0.23, 0);
+    for (let i = 0; i < 16; i++) {
+      const a = -2.65 + i * 0.115;
+      const sx = Math.cos(a) * 3.45;
+      const sz = Math.sin(a) * 3.25;
       const stake = new THREE.Mesh(stakeGeo, i % 2 === 0 ? mats.wood : mats.timberDark);
       stake.position.set(sx, groundHeightAt(sx, sz) - 0.02, sz);
       stake.castShadow = true;
@@ -1139,6 +1290,18 @@ export function buildFaunaSettlementModules(
     awning.castShadow = true;
     stall.add(awning);
     g.add(stall);
+
+    addFootpath(g, [
+      [-0.85, -1.52],
+      [-0.45, -0.3],
+      [-0.35, 0.55],
+      [-0.95, 1.15],
+    ]);
+    addFootpath(g, [
+      [1.1, -1.4],
+      [0.35, -0.55],
+      [-0.35, 0.1],
+    ]);
 
     addHearth(g, 'settle_stone_bastion', -0.95, 1.45, true);
 

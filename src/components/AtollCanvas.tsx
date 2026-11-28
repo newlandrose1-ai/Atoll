@@ -24,6 +24,7 @@ interface AtollCanvasProps {
   selectedOptions: Partial<Record<LayerSlot, string>>;
   biomeId: BiomeId | null;
   weather: WeatherState;
+  vitalityFactor?: number;
   overrideHours: number | null;
   reducedMotion: boolean;
   resetCameraSignal: number;
@@ -47,7 +48,7 @@ function detectSoftwareWebGL(): boolean {
 }
 
 function computeInitialCameraPos(aspect: number): THREE.Vector3 {
-  const dist = aspect < 0.75 ? 14.5 : aspect < 1.0 ? 12.6 : 11.2;
+  const dist = aspect < 0.75 ? 18.8 : aspect < 1.0 ? 16.4 : 14.6;
   return new THREE.Vector3(dist * 0.68, dist * 0.44, dist * 0.72);
 }
 
@@ -56,6 +57,7 @@ export function AtollCanvas({
   selectedOptions,
   biomeId,
   weather,
+  vitalityFactor = 1.0,
   overrideHours,
   reducedMotion,
   resetCameraSignal,
@@ -76,6 +78,9 @@ export function AtollCanvas({
 
   const weatherRef = useRef(weather);
   weatherRef.current = weather;
+
+  const vitalityRef = useRef(vitalityFactor);
+  vitalityRef.current = vitalityFactor;
 
   const overrideHoursRef = useRef(overrideHours);
   overrideHoursRef.current = overrideHours;
@@ -153,14 +158,14 @@ export function AtollCanvas({
     cameraRef.current = camera;
 
     const controls = new OrbitControls(camera, renderer.domElement);
-    controls.target.set(0, 0.15, 0);
+    controls.target.set(0, 0.1, 0);
     controls.enablePan = false;
     controls.enableDamping = !isSoftwareGl;
     controls.dampingFactor = 0.055;
     controls.rotateSpeed = 0.72;
     controls.zoomSpeed = 0.85;
-    controls.minDistance = 7.2;
-    controls.maxDistance = 21.0;
+    controls.minDistance = 7.8;
+    controls.maxDistance = 27.5;
     controls.minPolarAngle = Math.PI * 0.14;
     controls.maxPolarAngle = Math.PI * 0.62;
     controls.touches = {
@@ -241,6 +246,7 @@ export function AtollCanvas({
 
     const targetResetPos = new THREE.Vector3();
     let rainFactor = weatherRef.current === 'rain' ? 1 : 0;
+    let breezeFactor = weatherRef.current === 'breeze' ? 1 : 0;
     let mistFactor = weatherRef.current === 'mist' ? 1 : 0;
     let droughtFactor = weatherRef.current === 'drought' ? 1 : 0;
     let ashFactor = weatherRef.current === 'ash_wind' ? 1 : 0;
@@ -278,7 +284,7 @@ export function AtollCanvas({
         camera.position.y = THREE.MathUtils.damp(camera.position.y, targetResetPos.y, 5, delta);
         camera.position.z = THREE.MathUtils.damp(camera.position.z, targetResetPos.z, 5, delta);
         controls.target.x = THREE.MathUtils.damp(controls.target.x, 0, 5, delta);
-        controls.target.y = THREE.MathUtils.damp(controls.target.y, 0.15, 5, delta);
+        controls.target.y = THREE.MathUtils.damp(controls.target.y, 0.1, 5, delta);
         controls.target.z = THREE.MathUtils.damp(controls.target.z, 0, 5, delta);
         if (camera.position.distanceTo(targetResetPos) < 0.04) {
           resetAnimRef.current = false;
@@ -289,11 +295,13 @@ export function AtollCanvas({
 
       const w = weatherRef.current;
       rainFactor = THREE.MathUtils.damp(rainFactor, w === 'rain' ? 1 : 0, 2.6, delta);
+      breezeFactor = THREE.MathUtils.damp(breezeFactor, w === 'breeze' ? 1 : 0, 2.6, delta);
       mistFactor = THREE.MathUtils.damp(mistFactor, w === 'mist' ? 1 : 0, 2.6, delta);
       droughtFactor = THREE.MathUtils.damp(droughtFactor, w === 'drought' ? 1 : 0, 2.6, delta);
       ashFactor = THREE.MathUtils.damp(ashFactor, w === 'ash_wind' ? 1 : 0, 2.6, delta);
       sporeFactor = THREE.MathUtils.damp(sporeFactor, w === 'spores' ? 1 : 0, 2.6, delta);
 
+      mats.updateWaterTime(reducedMotionRef.current ? elapsed * 0.2 : elapsed);
       layers.update(
         layerRef.current,
         selectedOptionsRef.current,
@@ -302,10 +310,20 @@ export function AtollCanvas({
         delta,
         nightAmount,
         rainFactor,
+        breezeFactor,
         droughtFactor,
         reducedMotionRef.current,
+        vitalityRef.current,
       );
-      island.update(elapsed, delta, reducedMotionRef.current, rainFactor, droughtFactor);
+      island.update(
+        elapsed,
+        delta,
+        reducedMotionRef.current,
+        rainFactor,
+        breezeFactor,
+        droughtFactor,
+        biomeIdRef.current,
+      );
 
       const greenFactor = layers.layerProgress[1];
       const auroraFactor = layers.layerProgress[9];
@@ -317,6 +335,7 @@ export function AtollCanvas({
         auroraFactor,
         nightAmount,
         rainFactor,
+        breezeFactor,
         mistFactor,
         droughtFactor,
         ashFactor,

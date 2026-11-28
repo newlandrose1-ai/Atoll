@@ -1,10 +1,12 @@
 import {
+  ArchipelagoPerkDef,
   BiomeDef,
   BiomeId,
   ConditionSnapshot,
   LayerOptionDef,
   LayerSlot,
   LayerSlotMeta,
+  MilestoneDef,
   StackDef,
   StackId,
 } from '../types/world';
@@ -785,8 +787,222 @@ function scoreConditionMatch(opt: LayerOptionDef, conditions: ConditionSnapshot)
   if (pref.idealFertility !== undefined) {
     score -= Math.abs(conditions.fertility - pref.idealFertility) * 0.35;
   }
+  if (pref.minMoisture !== undefined && conditions.moisture < pref.minMoisture) {
+    score -= (pref.minMoisture - conditions.moisture) * 0.65;
+  }
+  if (pref.maxMoisture !== undefined && conditions.moisture > pref.maxMoisture) {
+    score -= (conditions.moisture - pref.maxMoisture) * 0.65;
+  }
+  if (pref.minShelter !== undefined && conditions.shelter < pref.minShelter) {
+    score -= (pref.minShelter - conditions.shelter) * 0.65;
+  }
+  if (pref.maxShelter !== undefined && conditions.shelter > pref.maxShelter) {
+    score -= (conditions.shelter - pref.maxShelter) * 0.65;
+  }
+  if (pref.minFertility !== undefined && conditions.fertility < pref.minFertility) {
+    score -= (pref.minFertility - conditions.fertility) * 0.65;
+  }
+  if (pref.maxFertility !== undefined && conditions.fertility > pref.maxFertility) {
+    score -= (conditions.fertility - pref.maxFertility) * 0.65;
+  }
   return score;
 }
+
+export const MILESTONE_CATALOG: readonly MilestoneDef[] = [
+  // Temperate Grove (3)
+  {
+    id: 'grove_nectar_bloom',
+    biomeId: 'temperate_grove',
+    minLayer: 4,
+    title: 'Morning Nectar Drift',
+    subtitle: 'Wildflowers and meadow skimmers thrive in soft damp air',
+    hint: 'Temperate Grove · Layer 4+ · Moisture ≥ 60% & Fertility ≥ 58%',
+    minMoisture: 60,
+    minFertility: 58,
+  },
+  {
+    id: 'grove_dawn_chorus',
+    biomeId: 'temperate_grove',
+    minLayer: 7,
+    title: 'Canopy Chorus',
+    subtitle: 'Songbirds wheel over teeming koi and calm sunlit trees',
+    hint: 'Temperate Grove · Layer 7+ · Clear or Mist · Thriving (Score ≥ 76%)',
+    weatherAny: ['clear', 'mist', 'breeze'],
+    minHealthScore: 76,
+    requireRecovered: true,
+  },
+  {
+    id: 'grove_lantern_aurora',
+    biomeId: 'temperate_grove',
+    minLayer: 10,
+    title: 'Harvest Aurora',
+    subtitle: 'Festival lanterns answer the night sky above a balanced grove',
+    hint: 'Temperate Grove · Layer 10 · Golden Hour, Dusk, or Night · Score ≥ 78%',
+    phasesAny: ['Golden Hour', 'Dusk', 'Night'],
+    minHealthScore: 78,
+  },
+
+  // Coastal Marsh (3)
+  {
+    id: 'marsh_tidepool_teeming',
+    biomeId: 'coastal_marsh',
+    minLayer: 5,
+    title: 'Living Tidepools',
+    subtitle: 'Crabs, starfish, and striders crowd the sheltered flats',
+    hint: 'Coastal Marsh · Layer 5+ · Moisture ≥ 72% & Shelter ≥ 48%',
+    minMoisture: 72,
+    minShelter: 48,
+  },
+  {
+    id: 'marsh_heron_tide',
+    biomeId: 'coastal_marsh',
+    minLayer: 7,
+    title: "Heron's Tide",
+    subtitle: 'White herons wade the reeds through sea breeze or mist',
+    hint: 'Coastal Marsh · Layer 7+ · Breeze or Mist · Moisture ≥ 70%',
+    weatherAny: ['breeze', 'mist'],
+    minMoisture: 70,
+    minShelter: 50,
+  },
+  {
+    id: 'marsh_saltwind_watch',
+    biomeId: 'coastal_marsh',
+    minLayer: 9,
+    title: 'Saltwind Watch',
+    subtitle: 'Stilt-dock lanterns reflect across firefly-lit reeds at dusk',
+    hint: 'Coastal Marsh · Layer 9+ · Dusk or Night · Thriving (Score ≥ 76%)',
+    phasesAny: ['Dusk', 'Night'],
+    minHealthScore: 76,
+  },
+
+  // Volcanic Ashland (3)
+  {
+    id: 'ash_ember_pioneers',
+    biomeId: 'volcanic_ashland',
+    minLayer: 4,
+    title: 'Cinder Pioneers',
+    subtitle: 'Fireweed and ember-ants colonize rich basalt around the spring',
+    hint: 'Volcanic Ashland · Layer 4+ · Fertility ≥ 62% & Moisture 26–48%',
+    minFertility: 62,
+    minMoisture: 26,
+    maxMoisture: 48,
+  },
+  {
+    id: 'ash_caldera_recovery',
+    biomeId: 'volcanic_ashland',
+    minLayer: 6,
+    title: 'Tempered by Ash',
+    subtitle: 'Bees and beetles forage steadily beside warm caldera vents',
+    hint: 'Volcanic Ashland · Layer 6+ · Health ≥ 68% with steady Fertility ≥ 64%',
+    minHealthScore: 68,
+    minFertility: 64,
+    requireRecovered: true,
+  },
+  {
+    id: 'ash_caldera_equilibrium',
+    biomeId: 'volcanic_ashland',
+    minLayer: 10,
+    title: 'Caldera Equilibrium',
+    subtitle: 'Steam plumes and glowing vents illuminate an enduring stronghold',
+    hint: 'Volcanic Ashland · Layer 10 · Dusk, Night, or Golden Hour · Score ≥ 78%',
+    phasesAny: ['Golden Hour', 'Dusk', 'Night'],
+    minHealthScore: 78,
+  },
+
+  // Dry Steppe (3)
+  {
+    id: 'steppe_oasis_pulse',
+    biomeId: 'dry_steppe',
+    minLayer: 5,
+    title: 'Oasis Sanctuary',
+    subtitle: 'Steppe skinks and sand-fleas cluster near the shimmering spring',
+    hint: 'Dry Steppe · Layer 5+ · Moisture 26–44% & Fertility ≥ 46%',
+    minMoisture: 26,
+    maxMoisture: 44,
+    minFertility: 46,
+  },
+  {
+    id: 'steppe_oasis_dusk',
+    biomeId: 'dry_steppe',
+    minLayer: 7,
+    title: 'Oasis Golden Hour',
+    subtitle: 'Warm sandstone shadows cool the mesas while birds wheel above',
+    hint: 'Dry Steppe · Layer 7+ · Clear or Breeze · Shelter ≥ 46% · Score ≥ 72%',
+    weatherAny: ['clear', 'breeze'],
+    minShelter: 46,
+    minHealthScore: 72,
+  },
+  {
+    id: 'steppe_star_vigil',
+    biomeId: 'dry_steppe',
+    minLayer: 9,
+    title: 'Mesas Under Stars',
+    subtitle: 'Crisp desert night air reveals constellations over the keep',
+    hint: 'Dry Steppe · Layer 9+ · Night · Clear · Thriving (Score ≥ 76%)',
+    phasesAny: ['Night'],
+    weatherAny: ['clear'],
+    minHealthScore: 76,
+  },
+
+  // Fungal Hollow (3)
+  {
+    id: 'hollow_damp_cap',
+    biomeId: 'fungal_hollow',
+    minLayer: 5,
+    title: 'Symbiotic Grotto',
+    subtitle: 'Newts and cave-mites flourish under giant pastel toadstools',
+    hint: 'Fungal Hollow · Layer 5+ · Shelter ≥ 68% & Moisture ≥ 64%',
+    minShelter: 68,
+    minMoisture: 64,
+  },
+  {
+    id: 'hollow_twilight_lanterns',
+    biomeId: 'fungal_hollow',
+    minLayer: 6,
+    title: 'Twilight Lanterns',
+    subtitle: 'Glow-moths and swarmers brighten drifting spores at dusk or night',
+    hint: 'Fungal Hollow · Layer 6+ · Spores or Mist · Dusk or Night',
+    weatherAny: ['spores', 'mist'],
+    phasesAny: ['Dusk', 'Night'],
+  },
+  {
+    id: 'hollow_deep_reverence',
+    biomeId: 'fungal_hollow',
+    minLayer: 10,
+    title: 'Luminous Sanctuary',
+    subtitle: 'Barn owls watch over glowing spores beneath calm aurora ribbons',
+    hint: 'Fungal Hollow · Layer 10 · Night · Thriving (Score ≥ 78%)',
+    phasesAny: ['Night'],
+    minHealthScore: 78,
+  },
+];
+
+export const ARCHIPELAGO_PERKS: readonly ArchipelagoPerkDef[] = [
+  {
+    id: 'perk_seeded_resilience',
+    requiredCount: 1,
+    title: 'Seeded Resilience',
+    detail: 'New islands begin with +6 Soil Fertility and full 6 Tending Charges.',
+  },
+  {
+    id: 'perk_swift_awakening',
+    requiredCount: 3,
+    title: 'Swift Awakening',
+    detail: '25% faster Tending Charge recharge and +18% Layer 1–3 emergence speed.',
+  },
+  {
+    id: 'perk_weather_attunement',
+    requiredCount: 6,
+    title: 'Weather Attunement',
+    detail: 'Islands recover 35% faster from climate disturbances and gain +2 growth per discovery.',
+  },
+  {
+    id: 'perk_micro_sanctuary',
+    requiredCount: 10,
+    title: 'Sanctuary Harmony',
+    detail: '+12% passive growth rate across all mature habitats and enriched micro-life vitality.',
+  },
+];
 
 export function inferBiomeFromConditions(
   conditions: ConditionSnapshot,

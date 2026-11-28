@@ -1,16 +1,25 @@
-import { Check, Trash2, X } from 'lucide-react';
+import { Check, Circle, Lock, Sparkles, Trash2, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import {
+  ARCHIPELAGO_PERKS,
   BIOME_DEFS,
   getCompatibleOptionsForSlot,
   getOptionById,
   LAYER_SLOTS,
+  MILESTONE_CATALOG,
   STACK_DEFS,
 } from '../game/layerCatalog';
-import { getEffectiveBiome, getIslandHealthSummary } from '../game/terrariumEngine';
+import {
+  getEffectiveBiome,
+  getIslandHarmonyRank,
+  getIslandHealthSummary,
+  getLayerGateStatus,
+  getMilestoneProgressChecklist,
+} from '../game/terrariumEngine';
 import { BiomeId, LayerSlot, TerrariumIslandState } from '../types/world';
+import { useModalFocusTrap } from './useModalFocusTrap';
 
-export type EcologyTab = 'layers' | 'chronicle' | 'islands';
+export type EcologyTab = 'layers' | 'journal' | 'chronicle' | 'islands';
 
 interface EcologyDrawerProps {
   open: boolean;
@@ -19,6 +28,9 @@ interface EcologyDrawerProps {
   isDarkSky: boolean;
   island: TerrariumIslandState;
   allIslands: TerrariumIslandState[];
+  archipelagoMilestones: string[];
+  nowMs: number;
+  overrideHours: number | null;
   onSwitchIsland: (islandId: string) => void;
   onDeleteIsland: (islandId: string) => void;
   onSetPreferredBiome: (biomeId: BiomeId | null) => void;
@@ -40,7 +52,7 @@ const BIOME_LIST: BiomeId[] = [
   'fungal_hollow',
 ];
 
-const TAB_ORDER: EcologyTab[] = ['layers', 'chronicle', 'islands'];
+const TAB_ORDER: EcologyTab[] = ['layers', 'journal', 'chronicle', 'islands'];
 
 export function EcologyDrawer({
   open,
@@ -49,6 +61,9 @@ export function EcologyDrawer({
   isDarkSky,
   island,
   allIslands,
+  archipelagoMilestones,
+  nowMs,
+  overrideHours,
   onSwitchIsland,
   onDeleteIsland,
   onSetPreferredBiome,
@@ -56,8 +71,8 @@ export function EcologyDrawer({
   onOpenNewIsland,
   onClose,
 }: EcologyDrawerProps) {
+  const dialogRef = useRef<HTMLDivElement | null>(null);
   const closeBtnRef = useRef<HTMLButtonElement | null>(null);
-  const prevFocusRef = useRef<HTMLElement | null>(null);
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
 
   useEffect(() => {
@@ -66,20 +81,7 @@ export function EcologyDrawer({
     }
   }, [open, activeTab]);
 
-  useEffect(() => {
-    if (open) {
-      prevFocusRef.current =
-        document.activeElement instanceof HTMLElement ? document.activeElement : null;
-      const id = window.requestAnimationFrame(() => {
-        closeBtnRef.current?.focus();
-      });
-      return () => window.cancelAnimationFrame(id);
-    }
-    if (prevFocusRef.current && prevFocusRef.current.isConnected) {
-      prevFocusRef.current.focus();
-      prevFocusRef.current = null;
-    }
-  }, [open]);
+  useModalFocusTrap(open, dialogRef, closeBtnRef);
 
   if (!open) return null;
 
@@ -93,7 +95,9 @@ export function EcologyDrawer({
   const effectiveBiome = getEffectiveBiome(island);
   const stackDef = STACK_DEFS[island.stackId];
   const biomeDef = BIOME_DEFS[effectiveBiome];
-  const health = getIslandHealthSummary(island);
+  const health = getIslandHealthSummary(island, nowMs);
+  const harmonyRank = getIslandHarmonyRank(island);
+  const gateStatus = getLayerGateStatus(island, nowMs);
 
   const accentTitleClass = isDarkSky ? 'text-emerald-300' : 'text-emerald-700';
 
@@ -104,6 +108,8 @@ export function EcologyDrawer({
       role="presentation"
     >
       <div
+        ref={dialogRef}
+        tabIndex={-1}
         role="dialog"
         aria-modal="true"
         aria-labelledby="ecology-drawer-title"
@@ -118,8 +124,8 @@ export function EcologyDrawer({
             >
               {island.islandName}
             </h2>
-            <p className="text-xs opacity-80 mt-0.5 leading-snug">
-              {stackDef.name} · {island.biomeId ? biomeDef.name : `Shaping toward ${biomeDef.name}`} · {health.label}
+            <p className="text-xs opacity-80 mt-0.5 leading-snug tabular-nums">
+              {stackDef.name} · {island.biomeId ? biomeDef.name : `Shaping toward ${biomeDef.name}`} · {harmonyRank} · {health.label} ({health.score}%)
             </p>
           </div>
           <button
@@ -140,13 +146,14 @@ export function EcologyDrawer({
           <div
             role="tablist"
             aria-label="Island Guide Sections"
-            className={`grid grid-cols-3 gap-1 p-1 rounded-xl ${
+            className={`grid grid-cols-4 gap-1 p-1 rounded-xl ${
               isDarkSky ? 'bg-slate-800' : 'bg-slate-100'
             }`}
           >
             {(
               [
-                { id: 'layers', label: '10 Layers' },
+                { id: 'layers', label: 'Layers' },
+                { id: 'journal', label: `Journal (${archipelagoMilestones.length}/${MILESTONE_CATALOG.length})` },
                 { id: 'chronicle', label: 'Chronicle' },
                 { id: 'islands', label: `Islands (${allIslands.length})` },
               ] as const
@@ -172,7 +179,7 @@ export function EcologyDrawer({
                       document.getElementById(`ecology-tab-${nextTab}`)?.focus();
                     }
                   }}
-                  className={`min-h-[40px] px-1.5 rounded-lg text-xs font-semibold transition-colors truncate ${
+                  className={`min-h-[44px] px-1.5 rounded-lg text-xs font-semibold transition-colors truncate ${
                     selected
                       ? isDarkSky
                         ? 'bg-slate-900 text-white shadow-sm'
@@ -221,7 +228,7 @@ export function EcologyDrawer({
                       type="button"
                       aria-pressed={island.preferredBiome === null}
                       onClick={() => onSetPreferredBiome(null)}
-                      className={`min-h-[42px] px-3 py-2 flex items-center justify-center gap-1.5 rounded-xl text-xs font-semibold border transition-transform duration-150 active:scale-[0.98] motion-reduce:active:scale-100 ${
+                      className={`min-h-[44px] px-3 py-2 flex items-center justify-center gap-1.5 rounded-xl text-xs font-semibold border transition-transform duration-150 active:scale-[0.98] motion-reduce:active:scale-100 ${
                         island.preferredBiome === null
                           ? isDarkSky
                             ? 'bg-emerald-500 text-slate-950 border-emerald-400'
@@ -242,7 +249,7 @@ export function EcologyDrawer({
                           type="button"
                           aria-pressed={active}
                           onClick={() => onSetPreferredBiome(bid)}
-                          className={`min-h-[42px] px-3 py-2 flex items-center justify-center gap-1.5 rounded-xl text-xs font-semibold border transition-transform duration-150 active:scale-[0.98] motion-reduce:active:scale-100 ${
+                          className={`min-h-[44px] px-3 py-2 flex items-center justify-center gap-1.5 rounded-xl text-xs font-semibold border transition-transform duration-150 active:scale-[0.98] motion-reduce:active:scale-100 ${
                             active
                               ? isDarkSky
                                 ? 'bg-emerald-500 text-slate-950 border-emerald-400'
@@ -312,6 +319,36 @@ export function EcologyDrawer({
                         <p className="mt-0.5 text-xs opacity-70 leading-snug">
                           Sign: {slotMeta.visualSign} · {slotMeta.enablesSummary}
                         </p>
+                        {isDeveloping && gateStatus.requirements.length > 0 && (
+                          <div className="mt-2 pt-2 border-t border-current/10">
+                            <div className="text-xs font-semibold opacity-80 mb-1">
+                              Emergence Thresholds
+                            </div>
+                            <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs">
+                              {gateStatus.requirements.map((req) => (
+                                <span
+                                  key={req.id}
+                                  className={`inline-flex items-center gap-1 tabular-nums ${
+                                    req.met
+                                      ? isDarkSky
+                                        ? 'text-emerald-300'
+                                        : 'text-emerald-700'
+                                      : isDarkSky
+                                        ? 'text-amber-300'
+                                        : 'text-amber-800'
+                                  }`}
+                                >
+                                  {req.met ? (
+                                    <Check className="h-3 w-3 shrink-0" aria-hidden="true" />
+                                  ) : (
+                                    <Circle className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
+                                  )}
+                                  <span>{req.label}</span>
+                                </span>
+                              ))}
+                            </div>
+                          </div>
+                        )}
                         {isDeveloping && compatible.length > 1 && slot > 3 && (
                           <div className="mt-2.5 flex flex-wrap gap-1.5">
                             {compatible.slice(0, 2).map((opt) => (
@@ -320,7 +357,7 @@ export function EcologyDrawer({
                                 type="button"
                                 aria-pressed={queuedId === opt.id}
                                 onClick={() => onChooseBranch(slot, opt.id)}
-                                className={`min-h-[38px] px-3 py-1.5 flex items-center gap-1.5 rounded-xl text-xs font-semibold border transition-transform duration-150 active:scale-[0.98] motion-reduce:active:scale-100 ${
+                                className={`min-h-[44px] px-3 py-1.5 flex items-center gap-1.5 rounded-xl text-xs font-semibold border transition-transform duration-150 active:scale-[0.98] motion-reduce:active:scale-100 ${
                                   queuedId === opt.id
                                     ? isDarkSky
                                       ? 'bg-emerald-500 text-slate-950 border-emerald-400'
@@ -342,6 +379,153 @@ export function EcologyDrawer({
                 );
               })}
             </>
+          )}
+
+          {activeTab === 'journal' && (
+            <div className="space-y-3">
+              {/* Active Biome Discoveries */}
+              <div className={`rounded-2xl border p-3.5 ${rowSurface}`}>
+                <div className="flex flex-wrap items-baseline justify-between gap-2">
+                  <h3 className="font-display text-sm font-semibold">
+                    {biomeDef.name} Field Notes
+                  </h3>
+                  <span className="text-xs opacity-75 tabular-nums">
+                    {island.discoveredMilestones.length}/3 on {island.islandName} · {harmonyRank}
+                  </span>
+                </div>
+                {!island.biomeId && (
+                  <p className="mt-1 text-xs opacity-75 leading-snug">
+                    Reach Layer 3 to lock in a biome and start unlocking Field Journal discoveries at Layer 4+.
+                  </p>
+                )}
+              </div>
+
+              {MILESTONE_CATALOG.filter((m) => m.biomeId === effectiveBiome).map((m) => {
+                const unlockedOnIsland = island.discoveredMilestones.includes(m.id);
+                const unlockedAnywhere = archipelagoMilestones.includes(m.id);
+                const checks = getMilestoneProgressChecklist(m, island, nowMs, overrideHours);
+
+                return (
+                  <div
+                    key={m.id}
+                    className={`rounded-2xl border p-3.5 ${
+                      unlockedOnIsland
+                        ? isDarkSky
+                          ? 'bg-amber-500/12 border-amber-400/35'
+                          : 'bg-amber-50/90 border-amber-400/50'
+                        : rowSurface
+                    }`}
+                  >
+                    <div className="flex flex-wrap items-baseline justify-between gap-2">
+                      <span className="font-display text-sm font-semibold flex items-center gap-1.5">
+                        {unlockedOnIsland && (
+                          <Sparkles className="h-3.5 w-3.5 text-amber-500 shrink-0" aria-hidden="true" />
+                        )}
+                        <span>{m.title}</span>
+                      </span>
+                      <span className="text-xs opacity-75 tabular-nums">
+                        {unlockedOnIsland
+                          ? 'Discovered'
+                          : unlockedAnywhere
+                            ? 'Logged Elsewhere'
+                            : `Layer ${m.minLayer}+`}
+                      </span>
+                    </div>
+                    <p className="mt-1 text-xs opacity-85 leading-snug">
+                      {unlockedOnIsland || unlockedAnywhere ? m.subtitle : m.hint}
+                    </p>
+                    {!unlockedOnIsland && (
+                      <div className="mt-2 pt-2 border-t border-current/10 flex flex-wrap gap-x-3 gap-y-1 text-xs">
+                        {checks.map((c) => (
+                          <span
+                            key={c.label}
+                            className={`inline-flex items-center gap-1 tabular-nums ${
+                              c.met
+                                ? isDarkSky
+                                  ? 'text-emerald-300'
+                                  : 'text-emerald-700'
+                                : 'opacity-70'
+                            }`}
+                          >
+                            {c.met ? (
+                              <Check className="h-3 w-3 shrink-0" aria-hidden="true" />
+                            ) : (
+                              <Circle className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
+                            )}
+                            <span>{c.label}</span>
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+
+              {/* Archipelago Mastery & Cross-Island Perks */}
+              <div className="pt-2 border-t border-current/10 space-y-2">
+                <div className="flex flex-wrap items-baseline justify-between gap-2 px-0.5">
+                  <h3 className="font-display text-sm font-semibold">Archipelago Mastery</h3>
+                  <span className="text-xs opacity-75 tabular-nums">
+                    {archipelagoMilestones.length}/{MILESTONE_CATALOG.length} Total Discoveries
+                  </span>
+                </div>
+
+                {ARCHIPELAGO_PERKS.map((perk) => {
+                  const active = archipelagoMilestones.length >= perk.requiredCount;
+                  return (
+                    <div
+                      key={perk.id}
+                      className={`rounded-2xl border p-3 ${
+                        active
+                          ? isDarkSky
+                            ? 'bg-emerald-500/12 border-emerald-400/30'
+                            : 'bg-emerald-50/85 border-emerald-600/25'
+                          : `${rowSurface} opacity-75`
+                      }`}
+                    >
+                      <div className="flex flex-wrap items-baseline justify-between gap-2">
+                        <span className="text-xs font-semibold flex items-center gap-1.5">
+                          {active ? (
+                            <Check className="h-3.5 w-3.5 text-emerald-500 shrink-0" aria-hidden="true" />
+                          ) : (
+                            <Lock className="h-3 w-3 opacity-70 shrink-0" aria-hidden="true" />
+                          )}
+                          <span>{perk.title}</span>
+                        </span>
+                        <span className="text-xs opacity-75 tabular-nums">
+                          {active ? 'Active' : `Unlocks at ${perk.requiredCount}`}
+                        </span>
+                      </div>
+                      <p className="mt-1 text-xs opacity-80 leading-snug">{perk.detail}</p>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Progress Across Other Biomes */}
+              <div className="pt-2 border-t border-current/10 space-y-1.5">
+                <div className="text-xs font-semibold px-0.5 opacity-80">Other Biomes</div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                  {BIOME_LIST.filter((bid) => bid !== effectiveBiome).map((bid) => {
+                    const total = MILESTONE_CATALOG.filter((m) => m.biomeId === bid).length;
+                    const found = MILESTONE_CATALOG.filter(
+                      (m) => m.biomeId === bid && archipelagoMilestones.includes(m.id),
+                    ).length;
+                    return (
+                      <div
+                        key={bid}
+                        className={`rounded-xl border px-3 py-2 flex items-baseline justify-between gap-2 ${rowSurface}`}
+                      >
+                        <span className="text-xs font-medium truncate">{BIOME_DEFS[bid].name}</span>
+                        <span className="text-xs opacity-75 tabular-nums shrink-0">
+                          {found}/{total}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
           )}
 
           {activeTab === 'chronicle' && (

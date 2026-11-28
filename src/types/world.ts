@@ -42,8 +42,51 @@ export interface ConditionPreference {
   idealShelter?: number;
   idealFertility?: number;
   minMoisture?: number;
+  maxMoisture?: number;
+  minShelter?: number;
+  maxShelter?: number;
+  minFertility?: number;
+  maxFertility?: number;
+}
+
+export interface GateRequirementItem {
+  id: string;
+  label: string;
+  met: boolean;
+}
+
+export interface LayerGateStatus {
+  nextSlot: LayerSlot | null;
+  thresholdPoints: number | null;
+  growthReady: boolean;
+  gateMet: boolean;
+  blockedByThreshold: boolean;
+  requirements: GateRequirementItem[];
+  summaryText: string;
+}
+
+export interface MilestoneDef {
+  id: string;
+  biomeId: BiomeId;
+  minLayer: LayerSlot;
+  title: string;
+  subtitle: string;
+  hint: string;
+  weatherAny?: WeatherState[];
+  phasesAny?: DayPhase[];
+  minMoisture?: number;
+  maxMoisture?: number;
   minShelter?: number;
   minFertility?: number;
+  minHealthScore?: number;
+  requireRecovered?: boolean;
+}
+
+export interface ArchipelagoPerkDef {
+  id: string;
+  requiredCount: number;
+  title: string;
+  detail: string;
 }
 
 export interface LayerSlotMeta {
@@ -98,7 +141,7 @@ export interface ChronicleEntry {
   slot: LayerSlot;
   title: string;
   detail: string;
-  kind: 'emerge' | 'biome' | 'tend' | 'event';
+  kind: 'emerge' | 'biome' | 'tend' | 'event' | 'milestone';
 }
 
 export interface IslandHealthSummary {
@@ -117,6 +160,9 @@ export interface TerrariumIslandState {
   biomeId: BiomeId | null;
   unlockedLayer: LayerSlot;
   growthPoints: number;
+  tendCharges: number;
+  lastTendChargeAt: number;
+  discoveredMilestones: string[];
   selectedOptions: Partial<Record<LayerSlot, string>>;
   queuedBranchChoices: Partial<Record<LayerSlot, string>>;
   conditions: ConditionSnapshot;
@@ -134,5 +180,6 @@ export interface TerrariumIslandState {
 
 export interface TerrariumAppState {
   activeIslandId: string;
+  archipelagoMilestones: string[];
   islands: TerrariumIslandState[];
 }

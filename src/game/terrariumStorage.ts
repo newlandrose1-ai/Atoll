@@ -1,8 +1,9 @@
-import { getOptionById } from './layerCatalog';
+import { getOptionById, MILESTONE_CATALOG } from './layerCatalog';
 import {
   advanceAppState,
   createInitialAppState,
   createIsland,
+  MAX_TEND_CHARGES,
 } from './terrariumEngine';
 import {
   BiomeId,
@@ -109,6 +110,20 @@ function sanitizeWeather(rawWeather: unknown): WeatherState {
   return 'clear';
 }
 
+const VALID_MILESTONES = new Set(MILESTONE_CATALOG.map((m) => m.id));
+
+function sanitizeMilestones(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const out: string[] = [];
+  for (let i = 0; i < raw.length; i++) {
+    const id = raw[i];
+    if (typeof id === 'string' && VALID_MILESTONES.has(id) && !out.includes(id)) {
+      out.push(id);
+    }
+  }
+  return out;
+}
+
 function sanitizeIsland(
   raw: Partial<TerrariumIslandState> & { conditions?: unknown },
   nowMs: number,
@@ -121,6 +136,11 @@ function sanitizeIsland(
     typeof raw.unlockedLayer === 'number' && raw.unlockedLayer >= 1 && raw.unlockedLayer <= 10
       ? (Math.round(raw.unlockedLayer) as LayerSlot)
       : fallback.unlockedLayer;
+
+  const tendCharges =
+    typeof raw.tendCharges === 'number' && Number.isFinite(raw.tendCharges)
+      ? Math.max(0, Math.min(MAX_TEND_CHARGES, Math.floor(raw.tendCharges)))
+      : MAX_TEND_CHARGES;
 
   return {
     islandId: typeof raw.islandId === 'string' && raw.islandId ? raw.islandId : fallback.islandId,
@@ -137,6 +157,10 @@ function sanitizeIsland(
       typeof raw.growthPoints === 'number' && raw.growthPoints >= 0
         ? raw.growthPoints
         : fallback.growthPoints,
+    tendCharges,
+    lastTendChargeAt:
+      typeof raw.lastTendChargeAt === 'number' ? raw.lastTendChargeAt : nowMs,
+    discoveredMilestones: sanitizeMilestones(raw.discoveredMilestones),
     selectedOptions: migrateSelectedOptions(raw.selectedOptions, fallback.selectedOptions),
     queuedBranchChoices:
       raw.queuedBranchChoices && typeof raw.queuedBranchChoices === 'object'
@@ -173,13 +197,20 @@ export function loadTerrariumState(nowMs: number = Date.now()): TerrariumAppStat
     }
 
     const islands = parsed.islands.map((isle) => sanitizeIsland(isle, nowMs));
+    const archipelagoSet = new Set<string>(sanitizeMilestones(parsed.archipelagoMilestones));
+    islands.forEach((isle) => isle.discoveredMilestones.forEach((m) => archipelagoSet.add(m)));
+
     const activeIslandId =
       typeof parsed.activeIslandId === 'string' &&
       islands.some((i) => i.islandId === parsed.activeIslandId)
         ? parsed.activeIslandId
         : islands[0].islandId;
 
-    const restored: TerrariumAppState = { activeIslandId, islands };
+    const restored: TerrariumAppState = {
+      activeIslandId,
+      archipelagoMilestones: Array.from(archipelagoSet),
+      islands,
+    };
     const advanced = advanceAppState(restored, nowMs);
     if (advanced !== restored) {
       saveTerrariumState(advanced);

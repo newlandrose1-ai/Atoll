@@ -1,6 +1,15 @@
 import * as THREE from 'three';
 import { BiomeId, DayPhase, TimeInfo } from '../types/world';
-import { _colorA, _colorB, _colorC, createRng } from './mathUtils';
+import {
+  _colorA,
+  _colorB,
+  _colorC,
+  _mat4A,
+  _quatA,
+  _vec3A,
+  _vec3B,
+  createRng,
+} from './mathUtils';
 
 export function getHoursFloat(overrideHours: number | null): number {
   if (overrideHours !== null) {
@@ -165,10 +174,36 @@ const SPORE_ZENITH = new THREE.Color('#5d5887');
 const SPORE_HORIZON = new THREE.Color('#b7addb');
 const SPORE_NADIR = new THREE.Color('#4a466b');
 
+const MARSH_ZENITH_TINT = new THREE.Color('#69b3d6');
 const MARSH_HORIZON_TINT = new THREE.Color('#cbeff2');
+const MARSH_NADIR_TINT = new THREE.Color('#addbe0');
+
+const ASHLAND_ZENITH_TINT = new THREE.Color('#666275');
 const ASHLAND_HORIZON_TINT = new THREE.Color('#dfc0b8');
+const ASHLAND_NADIR_TINT = new THREE.Color('#8a7a7c');
+
+const STEPPE_ZENITH_TINT = new THREE.Color('#6da8db');
 const STEPPE_HORIZON_TINT = new THREE.Color('#f0dec0');
+const STEPPE_NADIR_TINT = new THREE.Color('#d4be98');
+
+const FUNGAL_ZENITH_TINT = new THREE.Color('#5a5e9c');
 const FUNGAL_HORIZON_TINT = new THREE.Color('#d2cbed');
+const FUNGAL_NADIR_TINT = new THREE.Color('#8782ab');
+
+const ASH_MOTE_COLOR = new THREE.Color('#ffb482');
+const SPORE_MOTE_COLOR = new THREE.Color('#bcefd8');
+const DUST_MOTE_COLOR = new THREE.Color('#f2dec0');
+const BREEZE_STREAK_COLOR = new THREE.Color('#f2f8ff');
+const MIST_WISP_COLOR = new THREE.Color('#e6f0f7');
+
+const AURORA_DEFAULT_A = new THREE.Color('#7cf2d4');
+const AURORA_DEFAULT_B = new THREE.Color('#b39ef7');
+const AURORA_ASH_A = new THREE.Color('#ffb38a');
+const AURORA_ASH_B = new THREE.Color('#e08ec4');
+const AURORA_FUNGAL_A = new THREE.Color('#96f7d2');
+const AURORA_FUNGAL_B = new THREE.Color('#c8a3ff');
+const AURORA_MARSH_A = new THREE.Color('#7ee8f2');
+const AURORA_MARSH_B = new THREE.Color('#9be8c0');
 
 export interface SkySystem {
   group: THREE.Group;
@@ -185,6 +220,7 @@ export interface SkySystem {
     auroraFactor: number,
     nightAmount: number,
     rainFactor: number,
+    breezeFactor: number,
     mistFactor: number,
     droughtFactor: number,
     ashFactor: number,
@@ -243,16 +279,38 @@ export function createSkySystem(scene: THREE.Scene, _isSoftwareGl: boolean): Sky
 
   const sunGeo = new THREE.SphereGeometry(1.5, 16, 12);
   const sunMat = new THREE.MeshBasicMaterial({ color: '#fff3c4', fog: false });
-  geometries.push(sunGeo);
-  materials.push(sunMat);
+  const sunHaloGeo = new THREE.SphereGeometry(2.85, 16, 12);
+  const sunHaloMat = new THREE.MeshBasicMaterial({
+    color: '#ffe8a3',
+    transparent: true,
+    opacity: 0.24,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    fog: false,
+  });
+  geometries.push(sunGeo, sunHaloGeo);
+  materials.push(sunMat, sunHaloMat);
   const sunMesh = new THREE.Mesh(sunGeo, sunMat);
+  const sunHaloMesh = new THREE.Mesh(sunHaloGeo, sunHaloMat);
+  sunMesh.add(sunHaloMesh);
   group.add(sunMesh);
 
   const moonGeo = new THREE.SphereGeometry(1.05, 16, 12);
   const moonMat = new THREE.MeshBasicMaterial({ color: '#eaf1ff', fog: false });
-  geometries.push(moonGeo);
-  materials.push(moonMat);
+  const moonHaloGeo = new THREE.SphereGeometry(2.0, 16, 12);
+  const moonHaloMat = new THREE.MeshBasicMaterial({
+    color: '#b8d0ff',
+    transparent: true,
+    opacity: 0.2,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    fog: false,
+  });
+  geometries.push(moonGeo, moonHaloGeo);
+  materials.push(moonMat, moonHaloMat);
   const moonMesh = new THREE.Mesh(moonGeo, moonMat);
+  const moonHaloMesh = new THREE.Mesh(moonHaloGeo, moonHaloMat);
+  moonMesh.add(moonHaloMesh);
   group.add(moonMesh);
 
   const starCount = 96;
@@ -290,7 +348,12 @@ export function createSkySystem(scene: THREE.Scene, _isSoftwareGl: boolean): Sky
 
   // Layer 10 Aurora Borealis
   const auroraGroup = new THREE.Group();
-  const auroraUniformsList: Array<{ uTime: { value: number }; uOpacity: { value: number } }> = [];
+  const auroraUniformsList: Array<{
+    uTime: { value: number };
+    uOpacity: { value: number };
+    uColorA: { value: THREE.Color };
+    uColorB: { value: THREE.Color };
+  }> = [];
   const auroraConfigs = [
     { radius: 22, height: 5.5, y: 12.2, thetaStart: Math.PI * 0.68, thetaLen: Math.PI * 0.72, c1: '#7cf2d4', c2: '#b39ef7' },
     { radius: 25, height: 6.4, y: 13.6, thetaStart: Math.PI * 0.78, thetaLen: Math.PI * 0.66, c1: '#8ae8ff', c2: '#f5a6d0' },
@@ -369,8 +432,8 @@ export function createSkySystem(scene: THREE.Scene, _isSoftwareGl: boolean): Sky
   group.add(auroraGroup);
 
   // Rain Particle System
-  const rainCount = 200;
-  const rainGeo = new THREE.CylinderGeometry(0.011, 0.011, 0.54, 4);
+  const rainCount = 240;
+  const rainGeo = new THREE.CylinderGeometry(0.011, 0.011, 0.56, 4);
   const rainMat = new THREE.MeshBasicMaterial({
     color: '#cde0f5',
     transparent: true,
@@ -386,19 +449,19 @@ export function createSkySystem(scene: THREE.Scene, _isSoftwareGl: boolean): Sky
   const rainDrops: Array<{ x: number; y: number; z: number; speed: number }> = [];
   for (let i = 0; i < rainCount; i++) {
     const angle = rng() * Math.PI * 2;
-    const rad = Math.sqrt(rng()) * 6.2;
+    const rad = Math.sqrt(rng()) * 8.6;
     rainDrops.push({
       x: Math.cos(angle) * rad,
-      y: -2 + rng() * 12.5,
+      y: -2 + rng() * 13.5,
       z: Math.sin(angle) * rad,
       speed: 9.8 + rng() * 4.5,
     });
   }
   group.add(rainMesh);
 
-  // Floating Motes System (handles drifting ash embers in ash_wind OR glowing spores in spores)
-  const moteCount = 64;
-  const moteGeo = new THREE.SphereGeometry(0.042, 5, 4);
+  // Floating Motes System (ash embers in ash_wind, glowing spores in spores, or warm dust in drought)
+  const moteCount = 84;
+  const moteGeo = new THREE.SphereGeometry(0.044, 5, 4);
   const moteMat = new THREE.MeshBasicMaterial({
     color: '#c9f2d8',
     transparent: true,
@@ -414,10 +477,10 @@ export function createSkySystem(scene: THREE.Scene, _isSoftwareGl: boolean): Sky
   const motes: Array<{ x: number; y: number; z: number; speed: number; phase: number }> = [];
   for (let i = 0; i < moteCount; i++) {
     const angle = rng() * Math.PI * 2;
-    const rad = Math.sqrt(rng()) * 4.8;
+    const rad = Math.sqrt(rng()) * 6.8;
     motes.push({
       x: Math.cos(angle) * rad,
-      y: 0.2 + rng() * 4.5,
+      y: 0.2 + rng() * 4.8,
       z: Math.sin(angle) * rad,
       speed: 0.45 + rng() * 0.55,
       phase: rng() * Math.PI * 2,
@@ -425,33 +488,72 @@ export function createSkySystem(scene: THREE.Scene, _isSoftwareGl: boolean): Sky
   }
   group.add(moteMesh);
 
-  // Lighting rig
+  // Wind & Low-Mist Ribbon Wisps (sunlit wind streaks during Breeze, soft fog ribbons during Mist)
+  const windCount = 44;
+  const windGeo = new THREE.BoxGeometry(0.46, 0.018, 0.036);
+  const windMat = new THREE.MeshBasicMaterial({
+    color: '#f2f8ff',
+    transparent: true,
+    opacity: 0,
+    depthWrite: false,
+  });
+  geometries.push(windGeo);
+  materials.push(windMat);
+
+  const windMesh = new THREE.InstancedMesh(windGeo, windMat, windCount);
+  windMesh.frustumCulled = false;
+  windMesh.visible = false;
+  const windWisps: Array<{ x: number; y: number; z: number; speed: number; phase: number; len: number }> = [];
+  for (let i = 0; i < windCount; i++) {
+    windWisps.push({
+      x: (rng() - 0.5) * 14.5,
+      y: 0.35 + rng() * 3.6,
+      z: (rng() - 0.5) * 11.5,
+      speed: 1.8 + rng() * 1.6,
+      phase: rng() * Math.PI * 2,
+      len: 0.7 + rng() * 0.75,
+    });
+  }
+  group.add(windMesh);
+
+  // Lighting rig (3-point: hemisphere sky/ground bounce, warm/moon shadow key, cool rim/fill)
   const hemiLight = new THREE.HemisphereLight('#c6e3fa', '#9ec4a4', 0.95);
-  hemiLight.position.set(0, 20, 0);
+  hemiLight.position.set(0, 22, 0);
   scene.add(hemiLight);
 
   const keyLight = new THREE.DirectionalLight('#fff5e0', 1.72);
-  keyLight.position.set(9, 13, 8);
+  keyLight.position.set(11, 15, 9);
   keyLight.castShadow = !_isSoftwareGl;
   if (!_isSoftwareGl) {
-    keyLight.shadow.mapSize.set(1024, 1024);
-    keyLight.shadow.camera.near = 1;
+    const hiResShadow =
+      typeof window !== 'undefined' &&
+      (window.devicePixelRatio || 1) >= 1.5 &&
+      window.innerWidth >= 768;
+    const shadowSize = hiResShadow ? 2048 : 1024;
+    keyLight.shadow.mapSize.set(shadowSize, shadowSize);
+    keyLight.shadow.camera.near = 2;
     keyLight.shadow.camera.far = 36;
-    const d = 7.4;
+    const d = 8.0;
     keyLight.shadow.camera.left = -d;
     keyLight.shadow.camera.right = d;
     keyLight.shadow.camera.top = d;
     keyLight.shadow.camera.bottom = -d;
-    keyLight.shadow.bias = -0.0005;
-    keyLight.shadow.normalBias = 0.025;
+    keyLight.shadow.bias = -0.0004;
+    keyLight.shadow.normalBias = 0.02;
+    keyLight.shadow.radius = 2.0;
   }
   scene.add(keyLight);
 
-  const fillLight = new THREE.DirectionalLight('#b8d4f5', 0.42);
-  fillLight.position.set(-9, 5, -7);
+  const fillLight = new THREE.DirectionalLight('#c4dcf7', 0.48);
+  fillLight.position.set(-11, 6, -9);
   scene.add(fillLight);
 
   scene.add(group);
+
+  let cachedMoteMode: 'none' | 'ash' | 'spore' | 'dust' = 'none';
+  let cachedWindMode: 'none' | 'breeze' | 'mist' = 'none';
+  let cachedAuroraBiome: BiomeId | null | undefined = undefined;
+  const rainTiltQuat = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 0, -0.12));
 
   const update = (
     hoursFloat: number,
@@ -461,6 +563,7 @@ export function createSkySystem(scene: THREE.Scene, _isSoftwareGl: boolean): Sky
     auroraFactor: number,
     nightAmount: number,
     rainFactor: number,
+    breezeFactor: number,
     mistFactor: number,
     droughtFactor: number,
     ashFactor: number,
@@ -482,9 +585,14 @@ export function createSkySystem(scene: THREE.Scene, _isSoftwareGl: boolean): Sky
     }
     const t = THREE.MathUtils.smoothstep(hoursFloat, s0.hour, s1.hour);
     const dullMix = 1 - THREE.MathUtils.clamp(greenFactor, 0, 1);
+    const dayTint = 1 - nightAmount;
 
-    // Zenith
+    // Zenith (subtle biome sky identity in daylight)
     _colorA.copy(s0.zenith).lerp(s1.zenith, t);
+    if (biomeId === 'coastal_marsh') _colorA.lerp(MARSH_ZENITH_TINT, 0.24 * dayTint);
+    else if (biomeId === 'volcanic_ashland') _colorA.lerp(ASHLAND_ZENITH_TINT, 0.34 * dayTint);
+    else if (biomeId === 'dry_steppe') _colorA.lerp(STEPPE_ZENITH_TINT, 0.22 * dayTint);
+    else if (biomeId === 'fungal_hollow') _colorA.lerp(FUNGAL_ZENITH_TINT, 0.32 * dayTint);
     _colorB.copy(DULL_ZENITH_DAY).lerp(DULL_ZENITH_NIGHT, nightAmount);
     _colorC.copy(_colorA).lerp(_colorB, dullMix * 0.85);
     _colorC.lerp(DROUGHT_ZENITH, droughtFactor * (1 - nightAmount * 0.55));
@@ -493,17 +601,16 @@ export function createSkySystem(scene: THREE.Scene, _isSoftwareGl: boolean): Sky
     _colorC.lerp(RAIN_ZENITH, rainFactor * 0.78);
     skyUniforms.uZenith.value.copy(_colorC);
 
-    // Horizon (biome accent shifts horizon softly in daylight)
+    // Horizon (stronger biome atmospheric signature)
     _colorA.copy(s0.horizon).lerp(s1.horizon, t);
-    const dayTint = 1 - nightAmount;
     if (biomeId === 'coastal_marsh') {
-      _colorA.lerp(MARSH_HORIZON_TINT, 0.26 * dayTint);
+      _colorA.lerp(MARSH_HORIZON_TINT, 0.34 * dayTint);
     } else if (biomeId === 'volcanic_ashland') {
-      _colorA.lerp(ASHLAND_HORIZON_TINT, 0.26 * dayTint);
+      _colorA.lerp(ASHLAND_HORIZON_TINT, 0.36 * dayTint);
     } else if (biomeId === 'dry_steppe') {
-      _colorA.lerp(STEPPE_HORIZON_TINT, 0.26 * dayTint);
+      _colorA.lerp(STEPPE_HORIZON_TINT, 0.36 * dayTint);
     } else if (biomeId === 'fungal_hollow') {
-      _colorA.lerp(FUNGAL_HORIZON_TINT, 0.28 * dayTint);
+      _colorA.lerp(FUNGAL_HORIZON_TINT, 0.38 * dayTint);
     }
     _colorB.copy(DULL_HORIZON_DAY).lerp(DULL_HORIZON_NIGHT, nightAmount);
     _colorC.copy(_colorA).lerp(_colorB, dullMix * 0.85);
@@ -515,6 +622,10 @@ export function createSkySystem(scene: THREE.Scene, _isSoftwareGl: boolean): Sky
 
     // Nadir
     _colorA.copy(s0.nadir).lerp(s1.nadir, t);
+    if (biomeId === 'coastal_marsh') _colorA.lerp(MARSH_NADIR_TINT, 0.28 * dayTint);
+    else if (biomeId === 'volcanic_ashland') _colorA.lerp(ASHLAND_NADIR_TINT, 0.32 * dayTint);
+    else if (biomeId === 'dry_steppe') _colorA.lerp(STEPPE_NADIR_TINT, 0.3 * dayTint);
+    else if (biomeId === 'fungal_hollow') _colorA.lerp(FUNGAL_NADIR_TINT, 0.32 * dayTint);
     _colorB.copy(DULL_NADIR_DAY).lerp(DULL_NADIR_NIGHT, nightAmount);
     _colorC.copy(_colorA).lerp(_colorB, dullMix * 0.85);
     _colorC.lerp(DROUGHT_NADIR, droughtFactor * (1 - nightAmount * 0.55));
@@ -525,9 +636,10 @@ export function createSkySystem(scene: THREE.Scene, _isSoftwareGl: boolean): Sky
 
     fog.color.copy(skyUniforms.uHorizon.value);
     fog.density =
-      0.009 +
+      0.0085 +
       rainFactor * 0.006 +
-      mistFactor * 0.0075 +
+      mistFactor * 0.009 +
+      breezeFactor * 0.001 +
       droughtFactor * 0.005 +
       ashFactor * 0.0065 +
       sporeFactor * 0.0055;
@@ -539,8 +651,8 @@ export function createSkySystem(scene: THREE.Scene, _isSoftwareGl: boolean): Sky
     const baseKeyIntensity = THREE.MathUtils.lerp(s0.keyIntensity, s1.keyIntensity, t);
     keyLight.intensity =
       baseKeyIntensity *
-      (1 - rainFactor * 0.45 - mistFactor * 0.18 - ashFactor * 0.15) *
-      (1 + droughtFactor * 0.12);
+      (1 - rainFactor * 0.45 - mistFactor * 0.2 - ashFactor * 0.15) *
+      (1 + droughtFactor * 0.12 + breezeFactor * 0.04);
 
     hemiLight.color.copy(s0.hemiSky).lerp(s1.hemiSky, t).lerp(RAIN_HORIZON, rainFactor * 0.5);
     hemiLight.groundColor
@@ -566,11 +678,11 @@ export function createSkySystem(scene: THREE.Scene, _isSoftwareGl: boolean): Sky
     moonMesh.visible = moonY > -6 && rainFactor < 0.7;
 
     if (nightAmount < 0.55) {
-      const clampedY = Math.max(4.5, Math.sin(sunAngle) * 14);
-      keyLight.position.set(-Math.cos(sunAngle) * 11, clampedY, 7);
+      const clampedY = Math.max(5.5, Math.sin(sunAngle) * 16);
+      keyLight.position.set(-Math.cos(sunAngle) * 13.5, clampedY, 8.5);
     } else {
-      const clampedY = Math.max(6.0, Math.sin(moonAngle) * 12);
-      keyLight.position.set(-Math.cos(moonAngle) * 9, clampedY, 6);
+      const clampedY = Math.max(6.8, Math.sin(moonAngle) * 14);
+      keyLight.position.set(-Math.cos(moonAngle) * 11, clampedY, 7.5);
     }
 
     starMat.opacity =
@@ -583,6 +695,29 @@ export function createSkySystem(scene: THREE.Scene, _isSoftwareGl: boolean): Sky
 
     auroraGroup.visible = auroraFactor > 0.01 && rainFactor < 0.85;
     if (auroraGroup.visible) {
+      if (cachedAuroraBiome !== biomeId) {
+        cachedAuroraBiome = biomeId;
+        const cA =
+          biomeId === 'volcanic_ashland'
+            ? AURORA_ASH_A
+            : biomeId === 'fungal_hollow'
+              ? AURORA_FUNGAL_A
+              : biomeId === 'coastal_marsh'
+                ? AURORA_MARSH_A
+                : AURORA_DEFAULT_A;
+        const cB =
+          biomeId === 'volcanic_ashland'
+            ? AURORA_ASH_B
+            : biomeId === 'fungal_hollow'
+              ? AURORA_FUNGAL_B
+              : biomeId === 'coastal_marsh'
+                ? AURORA_MARSH_B
+                : AURORA_DEFAULT_B;
+        for (let i = 0; i < auroraUniformsList.length; i++) {
+          auroraUniformsList[i].uColorA.value.copy(cA);
+          auroraUniformsList[i].uColorB.value.copy(cB);
+        }
+      }
       const timeGlow = THREE.MathUtils.lerp(0.24, 0.82, nightAmount) * (1 - rainFactor);
       const nextOpacity = auroraFactor * timeGlow;
       for (let i = 0; i < auroraUniformsList.length; i++) {
@@ -594,45 +729,89 @@ export function createSkySystem(scene: THREE.Scene, _isSoftwareGl: boolean): Sky
     rainMesh.visible = rainFactor > 0.02;
     if (rainMesh.visible) {
       rainMat.opacity = rainFactor * 0.52;
+      const rainScaleY = 0.9 + rainFactor * 0.35;
       for (let i = 0; i < rainCount; i++) {
         const drop = rainDrops[i];
         drop.y -= drop.speed * dt * animAmp;
         drop.x -= 1.2 * dt * animAmp;
-        if (drop.y < -2.4) {
-          drop.y = 10.5;
-          if (drop.x < -6.5) drop.x += 13.0;
+        if (drop.y < -2.6) {
+          drop.y = 11.2;
+          if (drop.x < -8.8) drop.x += 17.6;
         }
-        dummy.position.set(drop.x, drop.y, drop.z);
-        dummy.rotation.set(0, 0, -0.12);
-        dummy.scale.set(1, 0.9 + rainFactor * 0.35, 1);
-        dummy.updateMatrix();
-        rainMesh.setMatrixAt(i, dummy.matrix);
+        _vec3A.set(drop.x, drop.y, drop.z);
+        _vec3B.set(1, rainScaleY, 1);
+        _mat4A.compose(_vec3A, rainTiltQuat, _vec3B);
+        rainMesh.setMatrixAt(i, _mat4A);
       }
       rainMesh.instanceMatrix.needsUpdate = true;
     }
 
-    const moteStrength = Math.max(ashFactor, sporeFactor);
+    const dustStrength = droughtFactor * 0.55;
+    const moteStrength = Math.max(ashFactor, sporeFactor, dustStrength);
     moteMesh.visible = moteStrength > 0.03;
     if (moteMesh.visible) {
-      if (ashFactor >= sporeFactor) {
-        moteMat.color.set('#ffb482');
-      } else {
-        moteMat.color.set('#bcefd8');
+      const nextMode: 'ash' | 'spore' | 'dust' =
+        ashFactor >= sporeFactor && ashFactor >= dustStrength
+          ? 'ash'
+          : sporeFactor >= dustStrength
+            ? 'spore'
+            : 'dust';
+      if (cachedMoteMode !== nextMode) {
+        cachedMoteMode = nextMode;
+        moteMat.color.copy(
+          nextMode === 'ash' ? ASH_MOTE_COLOR : nextMode === 'spore' ? SPORE_MOTE_COLOR : DUST_MOTE_COLOR,
+        );
       }
-      moteMat.opacity = moteStrength * 0.72;
+      moteMat.opacity = moteStrength * (nextMode === 'dust' ? 0.52 : 0.74);
+      _quatA.identity();
       for (let i = 0; i < moteCount; i++) {
         const m = motes[i];
-        m.y += m.speed * dt * animAmp;
-        if (m.y > 5.2) m.y = 0.2;
-        const driftX = m.x + Math.sin(elapsed * 0.8 + m.phase) * 0.35 + (ashFactor > sporeFactor ? elapsed * 0.25 : 0);
-        const wrappedX = ((driftX + 5) % 10 + 10) % 10 - 5;
-        dummy.position.set(wrappedX, m.y, m.z + Math.cos(elapsed * 0.7 + m.phase) * 0.25);
-        dummy.rotation.set(0, 0, 0);
-        dummy.scale.setScalar(0.65 + 0.45 * Math.sin(elapsed * 2.1 + m.phase));
-        dummy.updateMatrix();
-        moteMesh.setMatrixAt(i, dummy.matrix);
+        m.y += m.speed * (nextMode === 'spore' ? 0.58 : 1.0) * dt * animAmp;
+        if (m.y > 5.5) m.y = 0.2;
+        const driftX =
+          m.x +
+          Math.sin(elapsed * 0.8 + m.phase) * 0.35 +
+          (nextMode === 'ash' ? elapsed * 0.28 : 0);
+        const wrappedX = ((driftX + 7) % 14 + 14) % 14 - 7;
+        const mz = m.z + Math.cos(elapsed * 0.7 + m.phase) * 0.25;
+        const s = 0.65 + 0.45 * Math.sin(elapsed * 2.1 + m.phase);
+        _vec3A.set(wrappedX, m.y, mz);
+        _vec3B.set(s, s, s);
+        _mat4A.compose(_vec3A, _quatA, _vec3B);
+        moteMesh.setMatrixAt(i, _mat4A);
       }
       moteMesh.instanceMatrix.needsUpdate = true;
+    }
+
+    const windStrength = Math.max(breezeFactor, mistFactor * 0.88);
+    windMesh.visible = windStrength > 0.03;
+    if (windMesh.visible) {
+      const windMode: 'breeze' | 'mist' = breezeFactor >= mistFactor * 0.9 ? 'breeze' : 'mist';
+      if (cachedWindMode !== windMode) {
+        cachedWindMode = windMode;
+        windMat.color.copy(windMode === 'breeze' ? BREEZE_STREAK_COLOR : MIST_WISP_COLOR);
+      }
+      windMat.opacity = windMode === 'breeze' ? breezeFactor * 0.34 : mistFactor * 0.24;
+      _quatA.identity();
+      const speedMult = windMode === 'breeze' ? 1.85 : 0.42;
+      for (let i = 0; i < windCount; i++) {
+        const w = windWisps[i];
+        w.x += w.speed * speedMult * dt * animAmp;
+        if (w.x > 7.6) w.x = -7.6;
+        const yPos =
+          windMode === 'breeze'
+            ? w.y + Math.sin(elapsed * 1.4 + w.phase) * 0.18 * animAmp
+            : 0.32 + (w.y % 1.45) + Math.sin(elapsed * 0.65 + w.phase) * 0.08 * animAmp;
+        _vec3A.set(w.x, yPos, w.z + Math.cos(elapsed * 0.7 + w.phase) * 0.12);
+        if (windMode === 'breeze') {
+          _vec3B.set(w.len * (0.9 + breezeFactor * 0.65), 1.0, 1.0);
+        } else {
+          _vec3B.set(w.len * 2.4, 2.2, 4.5);
+        }
+        _mat4A.compose(_vec3A, _quatA, _vec3B);
+        windMesh.setMatrixAt(i, _mat4A);
+      }
+      windMesh.instanceMatrix.needsUpdate = true;
     }
   };
 

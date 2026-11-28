@@ -3,6 +3,7 @@ import { useEffect, useRef } from 'react';
 import { BIOME_DEFS } from '../game/layerCatalog';
 import { getEffectiveBiome } from '../game/terrariumEngine';
 import { TerrariumIslandState } from '../types/world';
+import { useModalFocusTrap } from './useModalFocusTrap';
 
 interface ExitConfirmDialogProps {
   open: boolean;
@@ -21,23 +22,10 @@ export function ExitConfirmDialog({
   onConfirmExit,
   onCancel,
 }: ExitConfirmDialogProps) {
+  const dialogRef = useRef<HTMLDivElement | null>(null);
   const cancelBtnRef = useRef<HTMLButtonElement | null>(null);
-  const prevFocusRef = useRef<HTMLElement | null>(null);
 
-  useEffect(() => {
-    if (open) {
-      prevFocusRef.current =
-        document.activeElement instanceof HTMLElement ? document.activeElement : null;
-      const id = window.requestAnimationFrame(() => {
-        cancelBtnRef.current?.focus();
-      });
-      return () => window.cancelAnimationFrame(id);
-    }
-    if (prevFocusRef.current && prevFocusRef.current.isConnected) {
-      prevFocusRef.current.focus();
-      prevFocusRef.current = null;
-    }
-  }, [open]);
+  useModalFocusTrap(open, dialogRef, cancelBtnRef);
 
   if (!open) return null;
 
@@ -61,6 +49,8 @@ export function ExitConfirmDialog({
       role="presentation"
     >
       <div
+        ref={dialogRef}
+        tabIndex={-1}
         role="dialog"
         aria-modal="true"
         aria-labelledby="exit-dialog-title"

@@ -1,13 +1,15 @@
-import { ArrowLeft, Check, X } from 'lucide-react';
+import { ArrowLeft, Check, Sparkles, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { BIOME_DEFS, STACK_DEFS } from '../game/layerCatalog';
-import { BiomeId, StackId } from '../types/world';
+import { ArchipelagoPerkDef, BiomeId, StackId } from '../types/world';
+import { useModalFocusTrap } from './useModalFocusTrap';
 
 interface NewIslandModalProps {
   open: boolean;
   returnToIslands?: boolean;
   isDarkSky: boolean;
   currentStackId: StackId;
+  unlockedPerks: ArchipelagoPerkDef[];
   onCreate: (params: { stackId: StackId; preferredBiome: BiomeId | null; name?: string }) => void;
   onClose: () => void;
 }
@@ -25,6 +27,7 @@ export function NewIslandModal({
   returnToIslands = false,
   isDarkSky,
   currentStackId,
+  unlockedPerks,
   onCreate,
   onClose,
 }: NewIslandModalProps) {
@@ -32,26 +35,18 @@ export function NewIslandModal({
   const [stackId, setStackId] = useState<StackId>(altStack);
   const [preferredBiome, setPreferredBiome] = useState<BiomeId | null>(null);
   const [name, setName] = useState('');
+  const dialogRef = useRef<HTMLDivElement | null>(null);
   const nameInputRef = useRef<HTMLInputElement | null>(null);
-  const prevFocusRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
     if (open) {
-      prevFocusRef.current =
-        document.activeElement instanceof HTMLElement ? document.activeElement : null;
       setStackId(currentStackId === 'stillwater' ? 'wildfire' : 'stillwater');
       setPreferredBiome(null);
       setName('');
-      const id = window.requestAnimationFrame(() => {
-        nameInputRef.current?.focus();
-      });
-      return () => window.cancelAnimationFrame(id);
-    }
-    if (prevFocusRef.current && prevFocusRef.current.isConnected) {
-      prevFocusRef.current.focus();
-      prevFocusRef.current = null;
     }
   }, [open, currentStackId]);
+
+  useModalFocusTrap(open, dialogRef, nameInputRef);
 
   if (!open) return null;
 
@@ -75,6 +70,8 @@ export function NewIslandModal({
       role="presentation"
     >
       <div
+        ref={dialogRef}
+        tabIndex={-1}
         role="dialog"
         aria-modal="true"
         aria-labelledby="new-island-title"
@@ -87,7 +84,7 @@ export function NewIslandModal({
               <button
                 type="button"
                 onClick={onClose}
-                className={`mb-1.5 inline-flex items-center gap-1 rounded-lg px-2 py-1 -ml-2 text-xs font-semibold transition-colors ${
+                className={`mb-1.5 min-h-[40px] inline-flex items-center gap-1 rounded-lg px-2.5 py-1 -ml-2 text-xs font-semibold transition-colors ${
                   isDarkSky
                     ? 'text-emerald-300 hover:bg-slate-800'
                     : 'text-emerald-700 hover:bg-slate-100'
@@ -117,6 +114,24 @@ export function NewIslandModal({
         </div>
 
         <div className="flex-1 min-h-0 overflow-y-auto p-5 sm:p-6 space-y-4">
+          {unlockedPerks.length > 0 && (
+            <div
+              className={`rounded-2xl border p-3 ${
+                isDarkSky
+                  ? 'bg-emerald-500/12 border-emerald-400/30 text-emerald-100'
+                  : 'bg-emerald-50 border-emerald-600/25 text-emerald-950'
+              }`}
+            >
+              <div className="text-xs font-semibold flex items-center gap-1.5">
+                <Sparkles className="h-3.5 w-3.5 text-emerald-500 shrink-0" aria-hidden="true" />
+                <span>Active Archipelago Perks ({unlockedPerks.length})</span>
+              </div>
+              <p className="mt-1 text-xs opacity-85 leading-snug">
+                {unlockedPerks.map((p) => p.title).join(' · ')}
+              </p>
+            </div>
+          )}
+
           <div>
             <label htmlFor="island-name-input" className="block text-xs font-semibold mb-1.5">
               Island Name (Optional)
@@ -129,7 +144,7 @@ export function NewIslandModal({
               maxLength={28}
               onChange={(e) => setName(e.target.value)}
               placeholder="Leave blank for a generated name"
-              className={`w-full min-h-[44px] rounded-xl border px-3 text-sm outline-none ${
+              className={`w-full min-h-[44px] rounded-xl border px-3 text-sm ${
                 isDarkSky
                   ? 'bg-slate-800 border-white/12 text-white placeholder:text-slate-400 focus:border-emerald-400'
                   : 'bg-slate-50 border-slate-200 text-slate-900 placeholder:text-slate-500 focus:border-emerald-600'

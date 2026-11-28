@@ -2,7 +2,14 @@ import * as THREE from 'three';
 import { BIOME_DEFS, getOptionById } from '../../game/layerCatalog';
 import { BiomeId, LayerSlot, TendAction } from '../../types/world';
 import {
+  ASHLAND_CLIFF_PRIMARY,
+  ASHLAND_CLIFF_SECONDARY,
+  ASHLAND_GRASS_COLOR,
+  ASHLAND_LEAF_BLOSSOM_COLOR,
+  ASHLAND_LEAF_MINT_COLOR,
+  ASHLAND_LEAF_SAGE_COLOR,
   ASHLAND_SOIL_COLOR,
+  ASHLAND_SPROUT_COLOR,
   AtollMaterialLibrary,
   BARE_SOIL_COLOR,
   DROUGHT_GRASS_COLOR,
@@ -11,14 +18,35 @@ import {
   DROUGHT_LEAF_SAGE_COLOR,
   DROUGHT_SOIL_COLOR,
   DROUGHT_SPROUT_COLOR,
+  FUNGAL_CLIFF_PRIMARY,
+  FUNGAL_CLIFF_SECONDARY,
+  FUNGAL_GRASS_COLOR,
+  FUNGAL_LEAF_BLOSSOM_COLOR,
+  FUNGAL_LEAF_MINT_COLOR,
+  FUNGAL_LEAF_SAGE_COLOR,
   FUNGAL_SOIL_COLOR,
+  FUNGAL_SPROUT_COLOR,
   HEALTHY_GRASS_COLOR,
   HEALTHY_LEAF_BLOSSOM_COLOR,
   HEALTHY_LEAF_MINT_COLOR,
   HEALTHY_LEAF_SAGE_COLOR,
   HEALTHY_SPROUT_COLOR,
+  MARSH_CLIFF_PRIMARY,
+  MARSH_CLIFF_SECONDARY,
+  MARSH_GRASS_COLOR,
+  MARSH_LEAF_MINT_COLOR,
+  MARSH_LEAF_SAGE_COLOR,
   MARSH_SOIL_COLOR,
+  MARSH_SPROUT_COLOR,
+  STEPPE_CLIFF_PRIMARY,
+  STEPPE_CLIFF_SECONDARY,
+  STEPPE_GRASS_COLOR,
+  STEPPE_LEAF_MINT_COLOR,
+  STEPPE_LEAF_SAGE_COLOR,
   STEPPE_SOIL_COLOR,
+  STEPPE_SPROUT_COLOR,
+  TEMPERATE_CLIFF_PRIMARY,
+  TEMPERATE_CLIFF_SECONDARY,
   TEMPERATE_SOIL_COLOR,
 } from '../materials';
 import {
@@ -28,17 +56,24 @@ import {
   _quatA,
   _vec3A,
   _vec3B,
+  createRng,
+  distanceToPond,
   easeOutBack,
   easeOutCubic,
   groundHeightAt,
+  ISLAND_RADIUS,
+  islandRadiusAt,
   POND_CENTER_X,
   POND_CENTER_Z,
+  POND_RADIUS,
+  WATERFALL_EDGE_X,
+  WATERFALL_EDGE_Z,
 } from '../mathUtils';
 import { buildEcologyModules } from './ecologyBuilders';
 import { buildFaunaSettlementModules } from './faunaSettlementBuilders';
 
 export interface TerrariumFeedbackCue {
-  kind: 'emerge' | 'biome' | 'tend' | 'steer';
+  kind: 'emerge' | 'biome' | 'tend' | 'steer' | 'milestone';
   slot?: LayerSlot;
   action?: TendAction;
   biomeId?: BiomeId | null;
@@ -56,8 +91,10 @@ export interface LayersController {
     delta: number,
     nightAmount: number,
     rainFactor: number,
+    breezeFactor: number,
     droughtFactor: number,
     reducedMotion: boolean,
+    vitalityFactor?: number,
   ) => void;
   dispose: () => void;
 }
@@ -109,24 +146,28 @@ function getAnchorForCue(
   cue: TerrariumFeedbackCue,
   outPos: THREE.Vector3,
 ): { radius: number; colorHex: string; priority: number } {
+  if (cue.kind === 'milestone') {
+    outPos.set(0, groundHeightAt(0, 0) + 0.14, 0);
+    return { radius: 4.35, colorHex: '#f5c451', priority: 4 };
+  }
   if (cue.kind === 'biome') {
     const bHex = cue.biomeId ? BIOME_DEFS[cue.biomeId].accentHex : '#7edbb0';
     outPos.set(0.25, groundHeightAt(0.25, 0.25) + 0.08, 0.25);
-    return { radius: 3.15, colorHex: bHex, priority: 4 };
+    return { radius: 4.05, colorHex: bHex, priority: 4 };
   }
 
   if (cue.kind === 'tend') {
     if (cue.action === 'moisture') {
-      outPos.set(POND_CENTER_X * 0.7, groundHeightAt(0.9, 0.5) + 0.08, 0.5);
-      return { radius: 2.3, colorHex: '#8fd3f4', priority: 1 };
+      outPos.set(POND_CENTER_X * 0.75, groundHeightAt(1.1, 0.6) + 0.08, 0.6);
+      return { radius: 2.8, colorHex: '#8fd3f4', priority: 1 };
     }
     if (cue.action === 'shelter') {
       outPos.set(-0.6, groundHeightAt(-0.6, -0.4) + 0.14, -0.4);
-      return { radius: 2.45, colorHex: '#f5cb86', priority: 1 };
+      return { radius: 3.1, colorHex: '#f5cb86', priority: 1 };
     }
     if (cue.action === 'soil') {
       outPos.set(-0.3, groundHeightAt(-0.3, 0.3) + 0.08, 0.3);
-      return { radius: 2.2, colorHex: '#8ed6b5', priority: 1 };
+      return { radius: 2.85, colorHex: '#8ed6b5', priority: 1 };
     }
     // 'nurture' targets the currently developing slot area
     const targetSlot = cue.slot ?? 2;
@@ -149,32 +190,32 @@ function getAnchorForSlot(
     case 1:
     case 2:
       outPos.set(0, groundHeightAt(0, 0) + 0.07, 0);
-      return { radius: 2.4, colorHex, priority };
+      return { radius: 3.05, colorHex, priority };
     case 3:
-      outPos.set(0.5, groundHeightAt(0.5, 0.3) + 0.07, 0.3);
-      return { radius: 2.7, colorHex, priority };
+      outPos.set(0.55, groundHeightAt(0.55, 0.35) + 0.07, 0.35);
+      return { radius: 3.6, colorHex, priority };
     case 4:
       outPos.set(-0.35, groundHeightAt(-0.35, 0.35) + 0.08, 0.35);
-      return { radius: 2.1, colorHex, priority };
+      return { radius: 2.8, colorHex, priority };
     case 5:
       outPos.set(POND_CENTER_X, groundHeightAt(POND_CENTER_X, POND_CENTER_Z) + 0.09, POND_CENTER_Z);
-      return { radius: 1.5, colorHex, priority };
+      return { radius: 1.8, colorHex, priority };
     case 6:
       outPos.set(0.15, groundHeightAt(0.15, 0.15) + 0.42, 0.15);
-      return { radius: 2.1, colorHex, priority };
+      return { radius: 2.85, colorHex, priority };
     case 7:
       outPos.set(-0.4, groundHeightAt(-0.4, -0.3) + 0.35, -0.3);
-      return { radius: 2.85, colorHex, priority };
+      return { radius: 3.8, colorHex, priority };
     case 8:
-      outPos.set(1.55, groundHeightAt(1.55, -0.9) + 0.12, -0.9);
-      return { radius: 1.45, colorHex, priority };
+      outPos.set(1.85, groundHeightAt(1.85, -1.1) + 0.12, -1.1);
+      return { radius: 2.0, colorHex, priority };
     case 9:
       outPos.set(-0.6, groundHeightAt(-0.6, -0.4) + 0.12, -0.4);
-      return { radius: 2.35, colorHex, priority };
+      return { radius: 2.95, colorHex, priority };
     case 10:
     default:
-      outPos.set(-1.65, groundHeightAt(-1.65, -1.1) + 0.2, -1.1);
-      return { radius: 2.1, colorHex, priority };
+      outPos.set(-2.0, groundHeightAt(-2.0, -1.4) + 0.2, -1.4);
+      return { radius: 2.6, colorHex, priority };
   }
 }
 
@@ -307,11 +348,127 @@ export function buildWorldLayers(
     focalGroup.position.copy(cueOrigin);
   };
 
+  // High-density Instanced Ambient Micro-Life (104 animated tiny bugs/fireflies in 2 draw calls)
+  const microRng = createRng(5591);
+  const SKIMMER_COUNT = 48;
+  const skimmerGeo = trackGeo(new THREE.SphereGeometry(0.022, 5, 4));
+  const skimmerMat = new THREE.MeshStandardMaterial({
+    color: '#ffffff',
+    roughness: 0.65,
+    metalness: 0.05,
+    flatShading: true,
+  });
+  localMaterials.push(skimmerMat);
+  const ambientSkimmers = new THREE.InstancedMesh(skimmerGeo, skimmerMat, SKIMMER_COUNT);
+  ambientSkimmers.frustumCulled = false;
+  ambientSkimmers.visible = initialLayer >= 4;
+  slotGroups[3].add(ambientSkimmers);
+
+  const skimmerSpecs: Array<{
+    cx: number;
+    cz: number;
+    rx: number;
+    rz: number;
+    speed: number;
+    phase: number;
+    scale: number;
+  }> = [];
+  for (let i = 0; i < SKIMMER_COUNT; i++) {
+    let sx = 0;
+    let sz = 0;
+    for (let a = 0; a < 20; a++) {
+      const ang = microRng() * Math.PI * 2;
+      const rad = Math.sqrt(microRng()) * (islandRadiusAt(ang) - 0.72);
+      const tx = Math.cos(ang) * rad;
+      const tz = Math.sin(ang) * rad;
+      if (distanceToPond(tx, tz) > POND_RADIUS + 0.28) {
+        sx = tx;
+        sz = tz;
+        break;
+      }
+    }
+    skimmerSpecs.push({
+      cx: sx,
+      cz: sz,
+      rx: 0.14 + microRng() * 0.26,
+      rz: 0.14 + microRng() * 0.24,
+      speed: 0.85 + microRng() * 1.15,
+      phase: microRng() * Math.PI * 2,
+      scale: 0.75 + microRng() * 0.6,
+    });
+  }
+
+  const SWARMER_COUNT = 56;
+  const swarmerGeo = trackGeo(new THREE.OctahedronGeometry(0.02, 0));
+  const swarmerMat = new THREE.MeshBasicMaterial({
+    color: '#ffffff',
+    transparent: true,
+    opacity: 0.85,
+    depthWrite: false,
+  });
+  localMaterials.push(swarmerMat);
+  const ambientSwarmers = new THREE.InstancedMesh(swarmerGeo, swarmerMat, SWARMER_COUNT);
+  ambientSwarmers.frustumCulled = false;
+  ambientSwarmers.visible = initialLayer >= 5;
+  slotGroups[4].add(ambientSwarmers);
+
+  const swarmerSpecs: Array<{
+    cx: number;
+    cz: number;
+    baseH: number;
+    rx: number;
+    rz: number;
+    speed: number;
+    phase: number;
+    scale: number;
+  }> = [];
+  for (let i = 0; i < SWARMER_COUNT; i++) {
+    const ang = microRng() * Math.PI * 2;
+    const rad = Math.sqrt(microRng()) * (islandRadiusAt(ang) - 0.65);
+    const cx = Math.cos(ang) * rad;
+    const cz = Math.sin(ang) * rad;
+    swarmerSpecs.push({
+      cx,
+      cz,
+      baseH: groundHeightAt(cx, cz) + 0.28 + microRng() * 1.15,
+      rx: 0.22 + microRng() * 0.42,
+      rz: 0.22 + microRng() * 0.42,
+      speed: 1.05 + microRng() * 1.15,
+      phase: microRng() * Math.PI * 2,
+      scale: 0.65 + microRng() * 0.65,
+    });
+  }
+
+  let cachedMicroPaletteKey = '';
+  const SKIMMER_PALETTES: Record<BiomeId, [string, string, string]> = {
+    temperate_grove: ['#e6726e', '#f5cb5c', '#53685c'],
+    coastal_marsh: ['#e8c49a', '#6bc2c9', '#f08b78'],
+    volcanic_ashland: ['#ff7d47', '#4f4a52', '#d9915b'],
+    dry_steppe: ['#c79b52', '#708a62', '#d97e48'],
+    fungal_hollow: ['#b39cf2', '#7ce6c8', '#f09cb4'],
+  };
+  const SWARMER_PALETTES_DAY: Record<BiomeId, [string, string]> = {
+    temperate_grove: ['#fff09c', '#ffffff'],
+    coastal_marsh: ['#d8f7ff', '#e8f5c8'],
+    volcanic_ashland: ['#ffa96b', '#e8d7d0'],
+    dry_steppe: ['#ffdf8e', '#f5e8c6'],
+    fungal_hollow: ['#b5ffe0', '#e3c4ff'],
+  };
+  const SWARMER_PALETTES_NIGHT: Record<BiomeId, [string, string]> = {
+    temperate_grove: ['#ffe875', '#b9ff9c'],
+    coastal_marsh: ['#9ff7eb', '#d8f59c'],
+    volcanic_ashland: ['#ff7a42', '#ffd185'],
+    dry_steppe: ['#ffd67a', '#ffad70'],
+    fungal_hollow: ['#85ffd6', '#d89eff'],
+  };
+
   // Cached per-slot selection strings to skip module visibility traversal on unchanged frames
   const prevSelectedBySlot: Array<string | undefined> = new Array(10).fill(undefined);
   const activeVisualSet = new Set<string>();
   const prevTargetFlags = Array.from({ length: 10 }, (_, i) => i + 1 <= initialLayer);
   const pulseRemaining = new Array<number>(10).fill(0);
+  let lastTintKey = '';
+  const tintTmp = new THREE.Color();
 
   const update = (
     targetLayer: number,
@@ -321,11 +478,14 @@ export function buildWorldLayers(
     delta: number,
     nightAmount: number,
     rainFactor: number,
+    breezeFactor: number,
     droughtFactor: number,
     reducedMotion: boolean,
+    vitalityFactor = 1.0,
   ) => {
     const dt = Math.min(delta, 0.08);
     const animAmp = reducedMotion ? 0.15 : 1.0;
+    const clampedVitality = THREE.MathUtils.clamp(vitalityFactor, 0.28, 1.0);
 
     // 1. Dirty-checked module visibility toggle (zero allocations when selectedOptions unchanged)
     let optionsChanged = false;
@@ -436,33 +596,103 @@ export function buildWorldLayers(
       activeCuePriority = 0;
     }
 
-    // 2. Soil & foliage color transitions across Layer 2 living soil + 5 Layer 3 biomes + Drought
+    // 2. Dirty-checked soil, cliff & foliage palette transitions across Layer 2 + 5 Biomes + Drought
     const greenFactor = THREE.MathUtils.clamp(layerProgress[1], 0, 1);
     const biomeFactor = THREE.MathUtils.clamp(layerProgress[2], 0, 1);
+    const tintKey = `${biomeId ?? 'none'}|${Math.round(greenFactor * 240)}|${Math.round(biomeFactor * 240)}|${Math.round(droughtFactor * 240)}`;
+    if (tintKey !== lastTintKey) {
+      lastTintKey = tintKey;
 
-    _colorB.copy(TEMPERATE_SOIL_COLOR);
-    if (biomeId === 'coastal_marsh') {
-      _colorB.lerp(MARSH_SOIL_COLOR, biomeFactor);
-    } else if (biomeId === 'volcanic_ashland') {
-      _colorB.lerp(ASHLAND_SOIL_COLOR, biomeFactor);
-    } else if (biomeId === 'dry_steppe') {
-      _colorB.lerp(STEPPE_SOIL_COLOR, biomeFactor);
-    } else if (biomeId === 'fungal_hollow') {
-      _colorB.lerp(FUNGAL_SOIL_COLOR, biomeFactor);
+      _colorB.copy(TEMPERATE_SOIL_COLOR);
+      if (biomeId === 'coastal_marsh') _colorB.lerp(MARSH_SOIL_COLOR, biomeFactor);
+      else if (biomeId === 'volcanic_ashland') _colorB.lerp(ASHLAND_SOIL_COLOR, biomeFactor);
+      else if (biomeId === 'dry_steppe') _colorB.lerp(STEPPE_SOIL_COLOR, biomeFactor);
+      else if (biomeId === 'fungal_hollow') _colorB.lerp(FUNGAL_SOIL_COLOR, biomeFactor);
+      _colorA.copy(BARE_SOIL_COLOR).lerp(_colorB, greenFactor);
+      _colorA.lerp(DROUGHT_SOIL_COLOR, droughtFactor * greenFactor);
+      mats.soil.color.copy(_colorA);
+
+      _colorA.copy(TEMPERATE_CLIFF_PRIMARY);
+      _colorB.copy(TEMPERATE_CLIFF_SECONDARY);
+      if (biomeId === 'coastal_marsh') {
+        _colorA.lerp(MARSH_CLIFF_PRIMARY, biomeFactor);
+        _colorB.lerp(MARSH_CLIFF_SECONDARY, biomeFactor);
+      } else if (biomeId === 'volcanic_ashland') {
+        _colorA.lerp(ASHLAND_CLIFF_PRIMARY, biomeFactor);
+        _colorB.lerp(ASHLAND_CLIFF_SECONDARY, biomeFactor);
+      } else if (biomeId === 'dry_steppe') {
+        _colorA.lerp(STEPPE_CLIFF_PRIMARY, biomeFactor);
+        _colorB.lerp(STEPPE_CLIFF_SECONDARY, biomeFactor);
+      } else if (biomeId === 'fungal_hollow') {
+        _colorA.lerp(FUNGAL_CLIFF_PRIMARY, biomeFactor);
+        _colorB.lerp(FUNGAL_CLIFF_SECONDARY, biomeFactor);
+      }
+      mats.cliffPrimary.color.copy(_colorA);
+      mats.cliffSecondary.color.copy(_colorB);
+
+      const bGrass =
+        biomeId === 'coastal_marsh'
+          ? MARSH_GRASS_COLOR
+          : biomeId === 'volcanic_ashland'
+            ? ASHLAND_GRASS_COLOR
+            : biomeId === 'dry_steppe'
+              ? STEPPE_GRASS_COLOR
+              : biomeId === 'fungal_hollow'
+                ? FUNGAL_GRASS_COLOR
+                : HEALTHY_GRASS_COLOR;
+      tintTmp.copy(HEALTHY_GRASS_COLOR).lerp(bGrass, biomeFactor);
+      mats.grass.color.copy(tintTmp).lerp(DROUGHT_GRASS_COLOR, droughtFactor);
+
+      const bSprout =
+        biomeId === 'coastal_marsh'
+          ? MARSH_SPROUT_COLOR
+          : biomeId === 'volcanic_ashland'
+            ? ASHLAND_SPROUT_COLOR
+            : biomeId === 'dry_steppe'
+              ? STEPPE_SPROUT_COLOR
+              : biomeId === 'fungal_hollow'
+                ? FUNGAL_SPROUT_COLOR
+                : HEALTHY_SPROUT_COLOR;
+      tintTmp.copy(HEALTHY_SPROUT_COLOR).lerp(bSprout, biomeFactor);
+      mats.sprout.color.copy(tintTmp).lerp(DROUGHT_SPROUT_COLOR, droughtFactor);
+
+      const bMint =
+        biomeId === 'coastal_marsh'
+          ? MARSH_LEAF_MINT_COLOR
+          : biomeId === 'volcanic_ashland'
+            ? ASHLAND_LEAF_MINT_COLOR
+            : biomeId === 'dry_steppe'
+              ? STEPPE_LEAF_MINT_COLOR
+              : biomeId === 'fungal_hollow'
+                ? FUNGAL_LEAF_MINT_COLOR
+                : HEALTHY_LEAF_MINT_COLOR;
+      tintTmp.copy(HEALTHY_LEAF_MINT_COLOR).lerp(bMint, biomeFactor);
+      mats.leafMint.color.copy(tintTmp).lerp(DROUGHT_LEAF_MINT_COLOR, droughtFactor);
+
+      const bSage =
+        biomeId === 'coastal_marsh'
+          ? MARSH_LEAF_SAGE_COLOR
+          : biomeId === 'volcanic_ashland'
+            ? ASHLAND_LEAF_SAGE_COLOR
+            : biomeId === 'dry_steppe'
+              ? STEPPE_LEAF_SAGE_COLOR
+              : biomeId === 'fungal_hollow'
+                ? FUNGAL_LEAF_SAGE_COLOR
+                : HEALTHY_LEAF_SAGE_COLOR;
+      tintTmp.copy(HEALTHY_LEAF_SAGE_COLOR).lerp(bSage, biomeFactor);
+      mats.leafSage.color.copy(tintTmp).lerp(DROUGHT_LEAF_SAGE_COLOR, droughtFactor);
+
+      const bBlossom =
+        biomeId === 'volcanic_ashland'
+          ? ASHLAND_LEAF_BLOSSOM_COLOR
+          : biomeId === 'fungal_hollow'
+            ? FUNGAL_LEAF_BLOSSOM_COLOR
+            : HEALTHY_LEAF_BLOSSOM_COLOR;
+      tintTmp.copy(HEALTHY_LEAF_BLOSSOM_COLOR).lerp(bBlossom, biomeFactor);
+      mats.leafBlossom.color.copy(tintTmp).lerp(DROUGHT_LEAF_BLOSSOM_COLOR, droughtFactor);
     }
-    _colorA.copy(BARE_SOIL_COLOR).lerp(_colorB, greenFactor);
-    _colorA.lerp(DROUGHT_SOIL_COLOR, droughtFactor * greenFactor);
-    mats.soil.color.copy(_colorA);
 
-    mats.grass.color.copy(HEALTHY_GRASS_COLOR).lerp(DROUGHT_GRASS_COLOR, droughtFactor);
-    mats.sprout.color.copy(HEALTHY_SPROUT_COLOR).lerp(DROUGHT_SPROUT_COLOR, droughtFactor);
-    mats.leafMint.color.copy(HEALTHY_LEAF_MINT_COLOR).lerp(DROUGHT_LEAF_MINT_COLOR, droughtFactor);
-    mats.leafSage.color.copy(HEALTHY_LEAF_SAGE_COLOR).lerp(DROUGHT_LEAF_SAGE_COLOR, droughtFactor);
-    mats.leafBlossom.color
-      .copy(HEALTHY_LEAF_BLOSSOM_COLOR)
-      .lerp(DROUGHT_LEAF_BLOSSOM_COLOR, droughtFactor);
-
-    // 3. Water biome animations (Slot 3)
+    // 3. Water & biome animations (Slot 3)
     const pondScale = THREE.MathUtils.lerp(1.0, 0.52, droughtFactor);
     const streamScale = THREE.MathUtils.lerp(
       1.0,
@@ -470,6 +700,8 @@ export function buildWorldLayers(
       THREE.MathUtils.clamp(droughtFactor * 1.4, 0, 1),
     );
     if (slotGroups[2].visible) {
+      mats.cinderGlow.emissiveIntensity =
+        (0.85 + Math.sin(elapsed * 2.6 * animAmp) * 0.25) * (1 + nightAmount * 0.45);
       for (let i = 0; i < eco.waterFeatures.length; i++) {
         const wf = eco.waterFeatures[i];
         const mod = allModules[wf.moduleKey];
@@ -505,9 +737,9 @@ export function buildWorldLayers(
           if (!md.mesh.visible) continue;
           const t = ((elapsed * 0.75 + md.phase / (Math.PI * 2)) % 1 + 1) % 1;
           md.mesh.position.set(
-            3.04 + md.offsetX,
-            groundHeightAt(2.95, 2.45) - 0.1 - t * 2.05,
-            2.52 + md.offsetZ,
+            WATERFALL_EDGE_X + md.offsetX,
+            groundHeightAt(WATERFALL_EDGE_X, WATERFALL_EDGE_Z) - 0.1 - t * 2.15,
+            WATERFALL_EDGE_Z + md.offsetZ,
           );
           md.mesh.scale.setScalar(Math.max(0.05, Math.sin(t * Math.PI) * 1.1 * streamScale));
         }
@@ -516,10 +748,112 @@ export function buildWorldLayers(
           const pulse = 1 + Math.sin(elapsed * 1.9 + f) * 0.03 * animAmp;
           fr.scale.set(pondScale * pulse, 1, pondScale * pulse);
         }
+        for (let p = 0; p < wf.steamPuffs.length; p++) {
+          const sp = wf.steamPuffs[p];
+          if (sp.hoverOnly) {
+            const bob = Math.sin(elapsed * sp.speed * animAmp + sp.phase);
+            sp.mesh.position.set(
+              sp.originX + Math.cos(elapsed * 0.9 + sp.phase) * 0.14,
+              sp.originY + bob * sp.maxRise,
+              sp.originZ + Math.sin(elapsed * 0.8 + sp.phase) * 0.14,
+            );
+            sp.mesh.scale.setScalar(0.75 + 0.3 * Math.sin(elapsed * 2.2 + sp.phase));
+          } else {
+            const t = ((elapsed * sp.speed * animAmp + sp.phase) % 1 + 1) % 1;
+            const driftWind = (breezeFactor * 0.45 + rainFactor * 0.25) * t;
+            sp.mesh.position.set(
+              sp.originX + Math.sin(elapsed * 1.5 + p) * 0.09 * t + driftWind,
+              sp.originY + t * sp.maxRise,
+              sp.originZ + Math.cos(elapsed * 1.2 + p) * 0.07 * t,
+            );
+            sp.mesh.scale.setScalar(Math.max(0.06, Math.sin(t * Math.PI) * (0.75 + t * 0.75)));
+          }
+        }
+        for (let c = 0; c < wf.calderaGlows.length; c++) {
+          const cg = wf.calderaGlows[c];
+          const pulse = 0.94 + Math.sin(elapsed * 2.8 * animAmp + c * 1.3) * 0.08;
+          cg.scale.set(pulse, 1, pulse);
+        }
+        for (let tw = 0; tw < wf.tidalWaves.length; tw++) {
+          const wave = wf.tidalWaves[tw];
+          const t = ((elapsed * 0.42 * animAmp + tw * 0.5) % 1 + 1) % 1;
+          const expand = pondScale * (0.72 + t * 0.68);
+          wave.scale.set(expand, 1, expand);
+          wave.visible = pondScale > 0.45 && t < 0.92;
+        }
       }
     }
 
-    // 4. Small Life animations (Slot 5)
+    // 4. Instanced Ambient Micro-Life Palette Update + Crawling Skimmers (Slot 4+) & Air Swarmers (Slot 5+)
+    const activeBiome: BiomeId = biomeId ?? 'temperate_grove';
+    const isNightMicro = nightAmount > 0.35;
+    const microKey = `${activeBiome}|${isNightMicro ? 'n' : 'd'}`;
+    if (microKey !== cachedMicroPaletteKey) {
+      cachedMicroPaletteKey = microKey;
+      const skCols = SKIMMER_PALETTES[activeBiome];
+      for (let i = 0; i < SKIMMER_COUNT; i++) {
+        _colorA.set(skCols[i % skCols.length]);
+        ambientSkimmers.setColorAt(i, _colorA);
+      }
+      if (ambientSkimmers.instanceColor) ambientSkimmers.instanceColor.needsUpdate = true;
+
+      const swCols = isNightMicro ? SWARMER_PALETTES_NIGHT[activeBiome] : SWARMER_PALETTES_DAY[activeBiome];
+      for (let i = 0; i < SWARMER_COUNT; i++) {
+        _colorA.set(swCols[i % swCols.length]);
+        ambientSwarmers.setColorAt(i, _colorA);
+      }
+      if (ambientSwarmers.instanceColor) ambientSwarmers.instanceColor.needsUpdate = true;
+    }
+
+    ambientSkimmers.visible = slotGroups[3].visible;
+    if (ambientSkimmers.visible) {
+      const activeSkimmerCount = Math.max(10, Math.round(SKIMMER_COUNT * clampedVitality));
+      ambientSkimmers.count = activeSkimmerCount;
+      const rainShrink = 1 - rainFactor * 0.45;
+      const vitScale = 0.85 + clampedVitality * 0.25;
+      _quatA.identity();
+      for (let i = 0; i < activeSkimmerCount; i++) {
+        const sp = skimmerSpecs[i];
+        const t = elapsed * sp.speed * (0.8 + clampedVitality * 0.3) * animAmp + sp.phase;
+        const sx = sp.cx + Math.cos(t) * sp.rx;
+        const sz = sp.cz + Math.sin(t * 1.3) * sp.rz;
+        const sy = groundHeightAt(sx, sz) + 0.018;
+        const s = sp.scale * rainShrink * vitScale;
+        _vec3A.set(sx, sy, sz);
+        _vec3B.set(s, s * 0.72, s * 1.25);
+        _mat4A.compose(_vec3A, _quatA, _vec3B);
+        ambientSkimmers.setMatrixAt(i, _mat4A);
+      }
+      ambientSkimmers.instanceMatrix.needsUpdate = true;
+    }
+
+    ambientSwarmers.visible = slotGroups[4].visible && rainFactor < 0.72;
+    if (ambientSwarmers.visible) {
+      const activeSwarmerCount = Math.max(12, Math.round(SWARMER_COUNT * clampedVitality));
+      ambientSwarmers.count = activeSwarmerCount;
+      const nightBoost = isNightMicro ? 1.25 : 0.92;
+      swarmerMat.opacity =
+        (isNightMicro ? 0.9 : 0.68) * (0.6 + clampedVitality * 0.4) * (1 - rainFactor * 0.85);
+      _quatA.identity();
+      for (let i = 0; i < activeSwarmerCount; i++) {
+        const sw = swarmerSpecs[i];
+        const t = elapsed * sw.speed * (1 + breezeFactor * 0.45) * animAmp + sw.phase;
+        const x = sw.cx + Math.sin(t) * sw.rx + breezeFactor * Math.sin(elapsed * 0.6 + i) * 0.25;
+        const z = sw.cz + Math.cos(t * 1.15) * sw.rz;
+        const y = sw.baseH + Math.sin(t * 1.9) * 0.16;
+        const twinkle =
+          sw.scale *
+          nightBoost *
+          (0.65 + 0.45 * Math.sin(elapsed * 3.4 + sw.phase));
+        _vec3A.set(x, y, z);
+        _vec3B.set(twinkle, twinkle, twinkle);
+        _mat4A.compose(_vec3A, _quatA, _vec3B);
+        ambientSwarmers.setMatrixAt(i, _mat4A);
+      }
+      ambientSwarmers.instanceMatrix.needsUpdate = true;
+    }
+
+    // 5. Small Life animations (Slot 5)
     if (slotGroups[4].visible) {
       for (let i = 0; i < eco.smallCreatures.length; i++) {
         const sc = eco.smallCreatures[i];
@@ -533,6 +867,19 @@ export function buildWorldLayers(
           sc.group.position.set(fx, sc.baseY - droughtFactor * 0.02, fz);
           sc.group.rotation.y = Math.atan2(-Math.sin(t), Math.cos(t));
           if (sc.limbA) sc.limbA.rotation.y = Math.sin(elapsed * 9 * animAmp + sc.phase) * 0.42;
+        } else if (sc.kind === 'strider') {
+          const r = sc.orbitRadius * pondScale;
+          const sx = sc.centerX + Math.sin(t) * r;
+          const sz = sc.centerZ + Math.sin(t * 2) * r * 0.6;
+          sc.group.position.set(sx, sc.baseY - droughtFactor * 0.022, sz);
+          sc.group.rotation.y = Math.atan2(Math.cos(t), Math.cos(t * 2) * 1.2);
+          sc.group.visible = pondScale > 0.55;
+        } else if (sc.kind === 'frog') {
+          const hx = sc.centerX + Math.cos(t * 0.65) * sc.orbitRadius;
+          const hz = sc.centerZ + Math.sin(t * 0.65) * sc.orbitRadius;
+          const hop = Math.pow(Math.max(0, Math.sin(elapsed * 2.4 * animAmp + sc.phase)), 4) * 0.075;
+          sc.group.position.set(hx, groundHeightAt(hx, hz) + 0.036 + hop, hz);
+          sc.group.rotation.y = Math.atan2(-Math.sin(t * 0.65), Math.cos(t * 0.65));
         } else if (sc.kind === 'crab') {
           const cx = sc.centerX + Math.sin(t) * sc.orbitRadius;
           const cz = sc.centerZ + Math.cos(t * 0.7) * sc.orbitRadius * 0.5;
@@ -548,18 +895,24 @@ export function buildWorldLayers(
       }
     }
 
-    // 5. Pollinators (Slot 6)
+    // 6. Pollinators (Slot 6)
     if (slotGroups[5].visible) {
-      mats.fireflyGlow.emissiveIntensity = THREE.MathUtils.lerp(0.6, 2.2, nightAmount);
+      mats.fireflyGlow.emissiveIntensity = THREE.MathUtils.lerp(0.6, 2.35, nightAmount);
       for (let i = 0; i < eco.wingedPollinators.length; i++) {
         const p = eco.wingedPollinators[i];
         const mod = allModules[p.moduleKey];
         if (!mod || !mod.visible) continue;
-        p.group.visible = rainFactor < 0.65;
+        // Rain tucks away pollinators; nocturnal moths thrive dusk->night; butterflies taper slightly at midnight
+        const visibleByTime = p.nocturnal ? true : nightAmount < 0.88;
+        p.group.visible = rainFactor < 0.65 && visibleByTime;
         if (!p.group.visible) continue;
-        const t = elapsed * p.speed * animAmp + p.phase;
-        const nx = p.centerX + Math.sin(t) * p.radiusX;
-        const nz = p.centerZ + Math.sin(t * 2) * p.radiusZ * 0.6;
+        const windBoost = 1 + breezeFactor * 0.32;
+        const t = elapsed * p.speed * windBoost * animAmp + p.phase;
+        const radContract = 1 - droughtFactor * 0.25;
+        const targetCx = THREE.MathUtils.lerp(p.centerX, POND_CENTER_X, droughtFactor * 0.35);
+        const targetCz = THREE.MathUtils.lerp(p.centerZ, POND_CENTER_Z, droughtFactor * 0.35);
+        const nx = targetCx + Math.sin(t) * p.radiusX * radContract;
+        const nz = targetCz + Math.sin(t * 2) * p.radiusZ * 0.6 * radContract;
         const ny = p.baseY + Math.sin(t * 2.4) * 0.14;
         const dx = Math.cos(t) * p.radiusX * p.speed;
         const dz = Math.cos(t * 2) * p.radiusZ * 1.2 * p.speed;
@@ -569,20 +922,25 @@ export function buildWorldLayers(
         const flap = Math.sin(elapsed * p.flapSpeed * animAmp + p.phase) * 0.68;
         p.wingL.rotation.z = flap;
         p.wingR.rotation.z = -flap;
+        if (p.glowMesh) {
+          const glowPulse = (0.55 + 0.55 * nightAmount) * (0.8 + 0.25 * Math.sin(elapsed * 4.5 + p.phase));
+          p.glowMesh.scale.setScalar(glowPulse);
+        }
       }
     }
 
-    // 6. Trees & Birds (Slot 7)
+    // 7. Trees & Birds (Slot 7)
     if (slotGroups[6].visible) {
+      const totalWind = Math.min(1.2, rainFactor * 0.9 + breezeFactor * 0.72);
       for (let i = 0; i < fauna.trees.length; i++) {
         const tr = fauna.trees[i];
         const mod = allModules[tr.moduleKey];
         if (!mod || !mod.visible) continue;
         const windSway =
-          Math.sin(elapsed * (2.0 + rainFactor * 2.5) + tr.phase) *
-          (0.015 + rainFactor * 0.065) *
+          Math.sin(elapsed * (1.85 + totalWind * 2.4) + tr.phase) *
+          (0.014 + totalWind * 0.062) *
           animAmp;
-        tr.group.rotation.z = windSway + droughtFactor * 0.05;
+        tr.group.rotation.z = windSway + droughtFactor * 0.05 + breezeFactor * 0.03;
         tr.group.rotation.x = droughtFactor * 0.04;
         tr.crown.position.y = tr.baseCrownY - droughtFactor * 0.12;
         tr.crown.rotation.x = droughtFactor * 0.22;
@@ -597,11 +955,16 @@ export function buildWorldLayers(
         const bird = fauna.birds[i];
         const mod = allModules[bird.moduleKey];
         if (!mod || !mod.visible) continue;
+        if (bird.isWading && bird.neckGroup) {
+          const dip = Math.pow(Math.max(0, Math.sin(elapsed * bird.speed * animAmp + bird.phase)), 3);
+          bird.neckGroup.rotation.x = dip * 0.55;
+          continue;
+        }
         if (bird.isPerched) {
           bird.group.rotation.z = Math.sin(elapsed * 2.1 + bird.phase) * 0.06 * animAmp;
           continue;
         }
-        const t = elapsed * bird.speed * animAmp + bird.phase;
+        const t = elapsed * bird.speed * (1 + breezeFactor * 0.25) * animAmp + bird.phase;
         const bx = Math.cos(t) * bird.orbitRadius;
         const bz = Math.sin(t) * bird.orbitRadius * 0.85;
         const by = bird.baseY + Math.sin(t * 2.0) * 0.22;
@@ -701,7 +1064,8 @@ export function buildWorldLayers(
 
     if (slotGroups[9].visible) {
       for (let i = 0; i < fauna.windmillRotors.length; i++) {
-        fauna.windmillRotors[i].rotation.z -= dt * (0.95 + rainFactor * 1.2) * animAmp;
+        fauna.windmillRotors[i].rotation.z -=
+          dt * (0.95 + rainFactor * 1.2 + breezeFactor * 1.5) * animAmp;
       }
       for (let i = 0; i < fauna.armillaryRings.length; i++) {
         fauna.armillaryRings[i].rotation.y += dt * 0.45 * animAmp;
@@ -712,8 +1076,8 @@ export function buildWorldLayers(
     for (let i = 0; i < fauna.floatingBoats.length; i++) {
       const fb = fauna.floatingBoats[i];
       if (fb.orbit) {
-        const t = elapsed * 0.28 * animAmp + fb.phase;
-        const r = 5.15;
+        const t = elapsed * 0.24 * animAmp + fb.phase;
+        const r = ISLAND_RADIUS + 1.45;
         fb.mesh.position.set(
           Math.cos(t) * r,
           fb.baseY + Math.sin(elapsed * 1.6) * 0.06,

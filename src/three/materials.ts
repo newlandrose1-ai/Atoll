@@ -2,6 +2,8 @@ import * as THREE from 'three';
 
 export interface AtollMaterialLibrary {
   soil: THREE.MeshStandardMaterial;
+  cliffPrimary: THREE.MeshStandardMaterial;
+  cliffSecondary: THREE.MeshStandardMaterial;
   rockPrimary: THREE.MeshStandardMaterial;
   rockSecondary: THREE.MeshStandardMaterial;
   rockPebble: THREE.MeshStandardMaterial;
@@ -72,6 +74,7 @@ export interface AtollMaterialLibrary {
   villagerSkin: THREE.MeshStandardMaterial;
   villagerTunics: THREE.MeshStandardMaterial[];
   villagerHair: THREE.MeshStandardMaterial;
+  updateWaterTime: (elapsed: number) => void;
   dispose: () => void;
 }
 
@@ -83,32 +86,143 @@ export const STEPPE_SOIL_COLOR = new THREE.Color('#d1b88a');
 export const FUNGAL_SOIL_COLOR = new THREE.Color('#7d9e94');
 export const DROUGHT_SOIL_COLOR = new THREE.Color('#c4aa7e');
 
+export const TEMPERATE_CLIFF_PRIMARY = new THREE.Color('#848a96');
+export const MARSH_CLIFF_PRIMARY = new THREE.Color('#9ea9b0');
+export const ASHLAND_CLIFF_PRIMARY = new THREE.Color('#534f59');
+export const STEPPE_CLIFF_PRIMARY = new THREE.Color('#b88966');
+export const FUNGAL_CLIFF_PRIMARY = new THREE.Color('#70728c');
+
+export const TEMPERATE_CLIFF_SECONDARY = new THREE.Color('#9ea5b2');
+export const MARSH_CLIFF_SECONDARY = new THREE.Color('#b9c4ca');
+export const ASHLAND_CLIFF_SECONDARY = new THREE.Color('#6f6873');
+export const STEPPE_CLIFF_SECONDARY = new THREE.Color('#cfa47e');
+export const FUNGAL_CLIFF_SECONDARY = new THREE.Color('#8e8ea8');
+
 export const HEALTHY_GRASS_COLOR = new THREE.Color('#7dc48d');
+export const MARSH_GRASS_COLOR = new THREE.Color('#86ccaa');
+export const ASHLAND_GRASS_COLOR = new THREE.Color('#758a7e');
+export const STEPPE_GRASS_COLOR = new THREE.Color('#b3ad68');
+export const FUNGAL_GRASS_COLOR = new THREE.Color('#6db89e');
 export const DROUGHT_GRASS_COLOR = new THREE.Color('#b59862');
 
 export const HEALTHY_SPROUT_COLOR = new THREE.Color('#a6deb0');
+export const MARSH_SPROUT_COLOR = new THREE.Color('#a8e3c7');
+export const ASHLAND_SPROUT_COLOR = new THREE.Color('#92a699');
+export const STEPPE_SPROUT_COLOR = new THREE.Color('#ccb972');
+export const FUNGAL_SPROUT_COLOR = new THREE.Color('#90dfc4');
 export const DROUGHT_SPROUT_COLOR = new THREE.Color('#c9ae74');
 
 export const HEALTHY_LEAF_MINT_COLOR = new THREE.Color('#98d8aa');
+export const MARSH_LEAF_MINT_COLOR = new THREE.Color('#9cdbc4');
+export const ASHLAND_LEAF_MINT_COLOR = new THREE.Color('#8aa192');
+export const STEPPE_LEAF_MINT_COLOR = new THREE.Color('#b0ba7c');
+export const FUNGAL_LEAF_MINT_COLOR = new THREE.Color('#84d6c4');
 export const DROUGHT_LEAF_MINT_COLOR = new THREE.Color('#ab9b67');
 
 export const HEALTHY_LEAF_SAGE_COLOR = new THREE.Color('#78bc8e');
+export const MARSH_LEAF_SAGE_COLOR = new THREE.Color('#76b8a4');
+export const ASHLAND_LEAF_SAGE_COLOR = new THREE.Color('#6b8278');
+export const STEPPE_LEAF_SAGE_COLOR = new THREE.Color('#94a66a');
+export const FUNGAL_LEAF_SAGE_COLOR = new THREE.Color('#5ea696');
 export const DROUGHT_LEAF_SAGE_COLOR = new THREE.Color('#968356');
 
 export const HEALTHY_LEAF_BLOSSOM_COLOR = new THREE.Color('#f3b8c8');
+export const ASHLAND_LEAF_BLOSSOM_COLOR = new THREE.Color('#eba494');
+export const FUNGAL_LEAF_BLOSSOM_COLOR = new THREE.Color('#d9afe8');
 export const DROUGHT_LEAF_BLOSSOM_COLOR = new THREE.Color('#c99d88');
 
 export const CLOUD_DAY_COLOR = new THREE.Color('#fbfaf7');
 export const CLOUD_RAIN_COLOR = new THREE.Color('#6f7e94');
 export const CLOUD_DROUGHT_COLOR = new THREE.Color('#dfd3be');
+export const CLOUD_ASHLAND_COLOR = new THREE.Color('#dcd1d4');
+export const CLOUD_FUNGAL_COLOR = new THREE.Color('#ebe4fa');
+
+function createTileableGrainDataTexture(
+  size: number,
+  minVal: number,
+  maxVal: number,
+  seed: number,
+  repeatX = 4,
+  repeatY = 4,
+  srgb = false,
+): THREE.DataTexture {
+  const data = new Uint8Array(size * size * 4);
+  const grid = 16;
+  const lattice = new Float32Array(grid * grid);
+  let s = seed >>> 0;
+  for (let i = 0; i < lattice.length; i++) {
+    s = (s * 1664525 + 1013904223) >>> 0;
+    lattice[i] = s / 4294967296;
+  }
+
+  const samplePeriodic = (u: number, v: number, freq: number): number => {
+    const gx = u * freq;
+    const gy = v * freq;
+    const x0 = Math.floor(gx) % grid;
+    const y0 = Math.floor(gy) % grid;
+    const x1 = (x0 + 1) % grid;
+    const y1 = (y0 + 1) % grid;
+    const fx = gx - Math.floor(gx);
+    const fy = gy - Math.floor(gy);
+    const sx = fx * fx * (3 - 2 * fx);
+    const sy = fy * fy * (3 - 2 * fy);
+    const n00 = lattice[y0 * grid + x0];
+    const n10 = lattice[y0 * grid + x1];
+    const n01 = lattice[y1 * grid + x0];
+    const n11 = lattice[y1 * grid + x1];
+    const nx0 = n00 + (n10 - n00) * sx;
+    const nx1 = n01 + (n11 - n01) * sx;
+    return nx0 + (nx1 - nx0) * sy;
+  };
+
+  for (let y = 0; y < size; y++) {
+    const v = y / size;
+    for (let x = 0; x < size; x++) {
+      const u = x / size;
+      const n1 = samplePeriodic(u, v, grid);
+      const n2 = samplePeriodic((u * 2) % 1, (v * 2) % 1, grid);
+      const n = n1 * 0.68 + n2 * 0.32;
+      const byteVal = Math.max(0, Math.min(255, Math.round(minVal + n * (maxVal - minVal))));
+      const idx = (y * size + x) * 4;
+      data[idx] = byteVal;
+      data[idx + 1] = byteVal;
+      data[idx + 2] = byteVal;
+      data[idx + 3] = 255;
+    }
+  }
+
+  const tex = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
+  tex.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(repeatX, repeatY);
+  tex.magFilter = THREE.LinearFilter;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.generateMipmaps = true;
+  tex.needsUpdate = true;
+  return tex;
+}
 
 export function createMaterialLibrary(isSoftwareGl: boolean): AtollMaterialLibrary {
   const allMaterials: THREE.Material[] = [];
+  const allTextures: THREE.Texture[] = [];
+  const waterTimeUniform = { value: 0 };
 
   const track = <T extends THREE.Material>(mat: T): T => {
     allMaterials.push(mat);
     return mat;
   };
+
+  const trackTex = <T extends THREE.Texture>(tex: T): T => {
+    allTextures.push(tex);
+    return tex;
+  };
+
+  // Subtle procedural micro-grain textures for richer close-up surface definition
+  const soilGrainRoughness = trackTex(createTileableGrainDataTexture(64, 185, 245, 1931, 5, 5, false));
+  const soilMicroBump = trackTex(createTileableGrainDataTexture(64, 95, 185, 4817, 6, 6, false));
+  const stoneRoughness = trackTex(createTileableGrainDataTexture(64, 175, 248, 7213, 4, 4, false));
+  const plasterRoughness = trackTex(createTileableGrainDataTexture(64, 200, 242, 9103, 3, 3, false));
 
   const std = (
     color: number | string,
@@ -126,14 +240,62 @@ export function createMaterialLibrary(isSoftwareGl: boolean): AtollMaterialLibra
       }),
     );
 
-  const soil = std(BARE_SOIL_COLOR.getHex(), 0.92, 0.0);
-  const rockPrimary = std('#858b96', 0.94, 0.04);
-  const rockSecondary = std('#9ea5b0', 0.88, 0.04);
+  const attachWaterShader = (mat: THREE.MeshPhysicalMaterial, waveAmp: number, causticBoost: number) => {
+    mat.customProgramCacheKey = () => `atoll_water_${waveAmp.toFixed(3)}`;
+    mat.onBeforeCompile = (shader) => {
+      shader.uniforms.uWaterTime = waterTimeUniform;
+      shader.uniforms.uWaveAmp = { value: waveAmp };
+      shader.uniforms.uCausticBoost = { value: causticBoost };
+      shader.vertexShader =
+        'uniform float uWaterTime;\nuniform float uWaveAmp;\nvarying vec3 vAtollWaterPos;\n' +
+        shader.vertexShader.replace(
+          '#include <begin_vertex>',
+          `
+          #include <begin_vertex>
+          float wRipple = sin(position.x * 6.8 + uWaterTime * 2.15) * cos(position.z * 6.4 - uWaterTime * 1.75)
+                        + 0.45 * sin((position.x + position.z) * 10.5 - uWaterTime * 2.8);
+          transformed.y += wRipple * uWaveAmp;
+          vAtollWaterPos = transformed;
+          `,
+        );
+      shader.fragmentShader =
+        'uniform float uWaterTime;\nuniform float uCausticBoost;\nvarying vec3 vAtollWaterPos;\n' +
+        shader.fragmentShader.replace(
+          '#include <color_fragment>',
+          `
+          #include <color_fragment>
+          float cBand = sin(vAtollWaterPos.x * 8.2 + uWaterTime * 1.8) * cos(vAtollWaterPos.z * 7.8 - uWaterTime * 1.45);
+          float shimmer = smoothstep(0.35, 0.95, abs(cBand)) * uCausticBoost;
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.92, 0.99, 1.0), shimmer);
+          `,
+        );
+    };
+    return mat;
+  };
+
+  const soil = std(BARE_SOIL_COLOR.getHex(), 0.92, 0.0, {
+    vertexColors: true,
+    roughnessMap: soilGrainRoughness,
+    bumpMap: soilMicroBump,
+    bumpScale: isSoftwareGl ? 0.01 : 0.018,
+  });
+  const cliffPrimary = std('#848a96', 0.94, 0.04, {
+    vertexColors: true,
+    roughnessMap: stoneRoughness,
+    bumpMap: soilMicroBump,
+    bumpScale: isSoftwareGl ? 0.012 : 0.024,
+  });
+  const cliffSecondary = std('#9ea5b2', 0.88, 0.04, {
+    vertexColors: true,
+    roughnessMap: stoneRoughness,
+  });
+  const rockPrimary = std('#858b96', 0.94, 0.04, { roughnessMap: stoneRoughness });
+  const rockSecondary = std('#9ea5b0', 0.88, 0.04, { roughnessMap: stoneRoughness });
   const rockPebble = std('#b5bcc4', 0.78, 0.06);
-  const sandLight = std('#eadbbd', 0.92, 0.0);
-  const sandstoneOchre = std('#d7a875', 0.92, 0.02);
-  const slateStone = std('#7c8696', 0.9, 0.05);
-  const ashDark = std('#5c575c', 0.96, 0.04);
+  const sandLight = std('#eadbbd', 0.92, 0.0, { roughnessMap: soilGrainRoughness });
+  const sandstoneOchre = std('#d7a875', 0.92, 0.02, { roughnessMap: stoneRoughness });
+  const slateStone = std('#7c8696', 0.9, 0.05, { roughnessMap: stoneRoughness });
+  const ashDark = std('#5c575c', 0.96, 0.04, { roughnessMap: stoneRoughness });
   const cinderGlow = std('#ff824a', 0.5, 0.0, {
     emissive: new THREE.Color('#ff5e2b'),
     emissiveIntensity: 0.9,
@@ -143,7 +305,7 @@ export function createMaterialLibrary(isSoftwareGl: boolean): AtollMaterialLibra
   const sprout = std('#a6deb0', 0.76, 0.0);
   const steppeGold = std('#dec17a', 0.88, 0.0);
 
-  const trunk = std('#9c7b67', 0.92, 0.02);
+  const trunk = std('#9c7b67', 0.92, 0.02, { roughnessMap: stoneRoughness });
   const palmTrunk = std('#b38f72', 0.9, 0.02);
   const charredBark = std('#594b46', 0.94, 0.02);
   const leafMint = std('#98d8aa', 0.82, 0.0);
@@ -169,43 +331,55 @@ export function createMaterialLibrary(isSoftwareGl: boolean): AtollMaterialLibra
   ];
   const flowerCenter = std('#f7d06b', 0.65, 0.05);
 
-  const water = track(
-    new THREE.MeshPhysicalMaterial({
-      color: '#7cd4dc',
-      roughness: 0.16,
-      metalness: 0.06,
-      transparent: true,
-      opacity: isSoftwareGl ? 0.82 : 0.78,
-      clearcoat: 0.7,
-      clearcoatRoughness: 0.15,
-      flatShading: true,
-    }),
+  const water = attachWaterShader(
+    track(
+      new THREE.MeshPhysicalMaterial({
+        color: '#7cd4dc',
+        roughness: 0.14,
+        metalness: 0.06,
+        transparent: true,
+        opacity: isSoftwareGl ? 0.82 : 0.76,
+        clearcoat: 0.8,
+        clearcoatRoughness: 0.12,
+        flatShading: true,
+      }),
+    ),
+    0.007,
+    0.11,
   );
 
-  const waterLagoon = track(
-    new THREE.MeshPhysicalMaterial({
-      color: '#6ce2df',
-      roughness: 0.14,
-      metalness: 0.05,
-      transparent: true,
-      opacity: isSoftwareGl ? 0.84 : 0.76,
-      clearcoat: 0.75,
-      clearcoatRoughness: 0.14,
-      flatShading: true,
-    }),
+  const waterLagoon = attachWaterShader(
+    track(
+      new THREE.MeshPhysicalMaterial({
+        color: '#6ce2df',
+        roughness: 0.12,
+        metalness: 0.05,
+        transparent: true,
+        opacity: isSoftwareGl ? 0.84 : 0.75,
+        clearcoat: 0.85,
+        clearcoatRoughness: 0.12,
+        flatShading: true,
+      }),
+    ),
+    0.008,
+    0.13,
   );
 
-  const waterThermal = track(
-    new THREE.MeshPhysicalMaterial({
-      color: '#88d9c8',
-      roughness: 0.18,
-      metalness: 0.06,
-      transparent: true,
-      opacity: isSoftwareGl ? 0.84 : 0.78,
-      clearcoat: 0.65,
-      clearcoatRoughness: 0.16,
-      flatShading: true,
-    }),
+  const waterThermal = attachWaterShader(
+    track(
+      new THREE.MeshPhysicalMaterial({
+        color: '#88d9c8',
+        roughness: 0.16,
+        metalness: 0.06,
+        transparent: true,
+        opacity: isSoftwareGl ? 0.84 : 0.77,
+        clearcoat: 0.72,
+        clearcoatRoughness: 0.14,
+        flatShading: true,
+      }),
+    ),
+    0.005,
+    0.09,
   );
 
   const waterFoam = std('#e6f9fb', 0.65, 0.0, {
@@ -240,13 +414,13 @@ export function createMaterialLibrary(isSoftwareGl: boolean): AtollMaterialLibra
   const tentPeach = std('#f0a894', 0.88, 0.0);
   const tentCream = std('#f5ebd9', 0.9, 0.0);
 
-  const cottageWallCream = std('#f7efe2', 0.88, 0.02);
-  const cottageWallBlush = std('#f4ded8', 0.88, 0.02);
+  const cottageWallCream = std('#f7efe2', 0.88, 0.02, { roughnessMap: plasterRoughness });
+  const cottageWallBlush = std('#f4ded8', 0.88, 0.02, { roughnessMap: plasterRoughness });
   const roofTerracotta = std('#df9682', 0.78, 0.04);
   const roofLavender = std('#9ea0c7', 0.78, 0.04);
   const roofRose = std('#d98d99', 0.78, 0.04);
-  const roofThatch = std('#d9c28e', 0.92, 0.0);
-  const pathStone = std('#d8cfc4', 0.92, 0.02);
+  const roofThatch = std('#d9c28e', 0.92, 0.0, { roughnessMap: soilGrainRoughness });
+  const pathStone = std('#d8cfc4', 0.92, 0.02, { roughnessMap: stoneRoughness });
 
   const windowLit = std('#5c6678', 0.35, 0.15, {
     emissive: new THREE.Color('#ffcf75'),
@@ -258,7 +432,7 @@ export function createMaterialLibrary(isSoftwareGl: boolean): AtollMaterialLibra
     emissiveIntensity: 0.25,
   });
   const lanternTrim = std('#6b5b53', 0.65, 0.28);
-  const brassMetal = std('#d9b468', 0.35, 0.75);
+  const brassMetal = std('#d9b468', 0.28, 0.78);
   const sailCloth = std('#fcf7ed', 0.84, 0.0);
 
   const buntingColors = [
@@ -322,6 +496,8 @@ export function createMaterialLibrary(isSoftwareGl: boolean): AtollMaterialLibra
 
   return {
     soil,
+    cliffPrimary,
+    cliffSecondary,
     rockPrimary,
     rockSecondary,
     rockPebble,
@@ -392,8 +568,12 @@ export function createMaterialLibrary(isSoftwareGl: boolean): AtollMaterialLibra
     villagerSkin,
     villagerTunics,
     villagerHair,
+    updateWaterTime: (elapsed: number) => {
+      waterTimeUniform.value = elapsed;
+    },
     dispose: () => {
       allMaterials.forEach((m) => m.dispose());
+      allTextures.forEach((t) => t.dispose());
     },
   };
 }

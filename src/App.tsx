@@ -14,6 +14,7 @@ import {
   getOptionById,
   LAYER_SLOTS,
   MAX_LAYER,
+  MILESTONE_CATALOG,
   resolveOptionForSlot,
 } from './game/layerCatalog';
 import {
@@ -23,6 +24,10 @@ import {
   deleteIslandInApp,
   getActiveIsland,
   getEffectiveBiome,
+  getLayerGateStatus,
+  getNextChargeWaitSeconds,
+  getUnlockedPerks,
+  getVitalityFactor,
   setBranchChoice,
   setPreferredBiome,
   startNewIslandInApp,
@@ -65,6 +70,7 @@ export default function App() {
   const [overrideWeather, setOverrideWeather] = useState<WeatherState | null>(null);
   const [resetCameraSignal, setResetCameraSignal] = useState<number>(0);
   const [timeInfo, setTimeInfo] = useState<TimeInfo>(() => getTimeInfo(null));
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [hudCue, setHudCue] = useState<HudFeedbackCue | null>(null);
   const [canvasFeedback, setCanvasFeedback] = useState<CanvasFeedbackSignal | null>(null);
   const [reducedMotion, setReducedMotion] = useState<boolean>(() =>
@@ -72,6 +78,9 @@ export default function App() {
       ? window.matchMedia('(prefers-reduced-motion: reduce)').matches
       : false,
   );
+
+  const overrideHoursRef = useRef(overrideHours);
+  overrideHoursRef.current = overrideHours;
 
   const debugOpen = activeOverlay === 'preview';
   const ecologyOpen = activeOverlay === 'ecology';
@@ -136,44 +145,65 @@ export default function App() {
     };
   }, []);
 
-  const announceLayerAdvance = useCallback(
+  const announceMilestoneOrAdvance = useCallback(
     (prevIsle: TerrariumIslandState, nextIsle: TerrariumIslandState): boolean => {
-      if (nextIsle.unlockedLayer <= prevIsle.unlockedLayer) return false;
-      const slot = nextIsle.unlockedLayer;
-      const opt = getOptionById(nextIsle.selectedOptions[slot]);
-      if (slot === 3 && nextIsle.biomeId) {
-        const biomeName = BIOME_DEFS[nextIsle.biomeId].name;
-        emitFeedback(
-          {
-            kind: 'biome',
-            icon: 'biome',
-            title: `Layer 3 Biome · ${biomeName}`,
-            detail: opt?.subtitle ?? 'Biome fork established',
-          },
-          { kind: 'biome', slot: 3, biomeId: nextIsle.biomeId },
-        );
-      } else {
-        const slotMeta = LAYER_SLOTS[slot - 1];
-        emitFeedback(
-          {
-            kind: 'emerge',
-            icon: 'emerge',
-            title: `Layer ${slot} Emerged · ${opt?.title ?? slotMeta.name}`,
-            detail: slotMeta.visualSign,
-          },
-          { kind: 'emerge', slot },
-        );
+      if (nextIsle.unlockedLayer > prevIsle.unlockedLayer) {
+        const slot = nextIsle.unlockedLayer;
+        const opt = getOptionById(nextIsle.selectedOptions[slot]);
+        if (slot === 3 && nextIsle.biomeId) {
+          const biomeName = BIOME_DEFS[nextIsle.biomeId].name;
+          emitFeedback(
+            {
+              kind: 'biome',
+              icon: 'biome',
+              title: `Layer 3 Biome · ${biomeName}`,
+              detail: opt?.subtitle ?? 'Biome fork established',
+            },
+            { kind: 'biome', slot: 3, biomeId: nextIsle.biomeId },
+          );
+        } else {
+          const slotMeta = LAYER_SLOTS[slot - 1];
+          emitFeedback(
+            {
+              kind: 'emerge',
+              icon: 'emerge',
+              title: `Layer ${slot} Emerged · ${opt?.title ?? slotMeta.name}`,
+              detail: slotMeta.visualSign,
+            },
+            { kind: 'emerge', slot },
+          );
+        }
+        return true;
       }
-      return true;
+
+      if (nextIsle.discoveredMilestones.length > prevIsle.discoveredMilestones.length) {
+        const prevSet = new Set(prevIsle.discoveredMilestones);
+        const newId = nextIsle.discoveredMilestones.find((id) => !prevSet.has(id));
+        const def = MILESTONE_CATALOG.find((m) => m.id === newId);
+        if (def) {
+          emitFeedback(
+            {
+              kind: 'milestone',
+              icon: 'milestone',
+              title: `Discovery · ${def.title}`,
+              detail: def.subtitle,
+            },
+            { kind: 'milestone', biomeId: def.biomeId },
+          );
+          return true;
+        }
+      }
+      return false;
     },
     [emitFeedback],
   );
 
   const handleConfirmExit = useCallback(() => {
     const now = Date.now();
-    const next = advanceAppState(appStateRef.current, now);
+    const next = advanceAppState(appStateRef.current, now, overrideHoursRef.current);
     saveTerrariumState(next);
     setAppState(next);
+    setNowMs(now);
     setHudCue(null);
     setActiveOverlay('none');
     setExitedAtMs(now);
@@ -182,9 +212,10 @@ export default function App() {
   const handleResume = useCallback(() => {
     const now = Date.now();
     const prev = appStateRef.current;
-    const next = advanceAppState(prev, now);
+    const next = advanceAppState(prev, now, overrideHours);
     saveTerrariumState(next);
     setAppState(next);
+    setNowMs(now);
     setExitedAtMs(null);
     setTimeInfo(getTimeInfo(overrideHours));
   }, [overrideHours]);
@@ -195,24 +226,25 @@ export default function App() {
     const syncTime = () => {
       if (typeof document !== 'undefined' && document.hidden) return;
       const now = Date.now();
+      setNowMs(now);
       const prev = appStateRef.current;
-      const next = advanceAppState(prev, now);
+      const next = advanceAppState(prev, now, overrideHoursRef.current);
       if (next !== prev) {
         const prevIsle = getActiveIsland(prev);
         const nextIsle = getActiveIsland(next);
         saveTerrariumState(next);
         setAppState(next);
-        announceLayerAdvance(prevIsle, nextIsle);
+        announceMilestoneOrAdvance(prevIsle, nextIsle);
       }
     };
 
-    const interval = window.setInterval(syncTime, 4000);
+    const interval = window.setInterval(syncTime, 1500);
     document.addEventListener('visibilitychange', syncTime);
     return () => {
       window.clearInterval(interval);
       document.removeEventListener('visibilitychange', syncTime);
     };
-  }, [announceLayerAdvance, exitedAtMs]);
+  }, [announceMilestoneOrAdvance, exitedAtMs]);
 
   useEffect(() => {
     const flushState = () => {
@@ -276,20 +308,48 @@ export default function App() {
   const handleTend = useCallback(
     (action: TendAction) => {
       const now = Date.now();
+      setNowMs(now);
       const prev = appStateRef.current;
       const prevIsle = getActiveIsland(prev);
-      const next = updateActiveIsland(prev, (isle) => tendIsland(isle, action, now));
+      const next = updateActiveIsland(prev, (isle) =>
+        tendIsland(isle, action, now, prev.archipelagoMilestones, overrideHoursRef.current),
+      );
       const nextIsle = getActiveIsland(next);
 
       saveTerrariumState(next);
       setAppState(next);
       setPreviewLayer(null);
 
-      if (!announceLayerAdvance(prevIsle, nextIsle)) {
+      if (nextIsle.totalTends === prevIsle.totalTends) {
+        const waitSec = getNextChargeWaitSeconds(nextIsle, now, next.archipelagoMilestones);
+        emitFeedback({
+          kind: 'tend',
+          icon: 'steer',
+          title: 'Tending Recharging',
+          detail: `Next tend charge ready in ${waitSec}s`,
+        });
+        return;
+      }
+
+      if (!announceMilestoneOrAdvance(prevIsle, nextIsle)) {
+        const gate = getLayerGateStatus(nextIsle, now);
         const developingSlot = (
           nextIsle.unlockedLayer < MAX_LAYER ? nextIsle.unlockedLayer + 1 : MAX_LAYER
         ) as LayerSlot;
         const nextSlotName = LAYER_SLOTS[developingSlot - 1].name;
+
+        if (gate.blockedByThreshold && action === 'nurture') {
+          emitFeedback(
+            {
+              kind: 'tend',
+              icon: 'nurture',
+              title: `Layer ${developingSlot} Gate Needed`,
+              detail: gate.summaryText,
+            },
+            { kind: 'tend', action: 'nurture', slot: developingSlot },
+          );
+          return;
+        }
 
         if (action === 'moisture') {
           emitFeedback(
@@ -337,7 +397,7 @@ export default function App() {
         }
       }
     },
-    [announceLayerAdvance, emitFeedback],
+    [announceMilestoneOrAdvance, emitFeedback],
   );
 
   const handleChooseBranch = useCallback(
@@ -402,6 +462,7 @@ export default function App() {
     setPreviewLayer(null);
     setPreviewStack(null);
     setPreviewBiome(null);
+    setOverrideWeather(null);
     setHudCue(null);
   }, []);
 
@@ -471,23 +532,38 @@ export default function App() {
   const handleSimulateHours = useCallback(
     (hours: number) => {
       const now = Date.now();
+      setNowMs(now);
       const prev = appStateRef.current;
       const prevIsle = getActiveIsland(prev);
-      const next = updateActiveIsland(prev, (isle) => debugAdvanceHours(isle, hours, now));
+      const next = updateActiveIsland(prev, (isle) =>
+        debugAdvanceHours(isle, hours, now, prev.archipelagoMilestones, overrideHoursRef.current),
+      );
       const nextIsle = getActiveIsland(next);
       saveTerrariumState(next);
       setAppState(next);
       setPreviewLayer(null);
-      announceLayerAdvance(prevIsle, nextIsle);
+      if (!announceMilestoneOrAdvance(prevIsle, nextIsle)) {
+        const gate = getLayerGateStatus(nextIsle, now);
+        if (gate.blockedByThreshold) {
+          emitFeedback({
+            kind: 'tend',
+            icon: 'steer',
+            title: `Layer ${gate.nextSlot} Gate Waiting`,
+            detail: gate.summaryText,
+          });
+        }
+      }
     },
-    [announceLayerAdvance],
+    [announceMilestoneOrAdvance, emitFeedback],
   );
 
   const handleResetAll = useCallback(() => {
     clearTerrariumState();
-    const fresh = createInitialAppState(Date.now());
+    const now = Date.now();
+    const fresh = createInitialAppState(now);
     saveTerrariumState(fresh);
     setAppState(fresh);
+    setNowMs(now);
     setPreviewLayer(null);
     setPreviewStack(null);
     setPreviewBiome(null);
@@ -544,6 +620,9 @@ export default function App() {
   const activeWeather = overrideWeather ?? activeIsland.weather;
   const isDarkSky =
     timeInfo.nightAmount > 0.42 || activeWeather === 'rain' || activeWeather === 'ash_wind';
+  const gateStatus = getLayerGateStatus(activeIsland, nowMs);
+  const vitalityFactor = getVitalityFactor(activeIsland, nowMs, appState.archipelagoMilestones);
+  const unlockedPerks = getUnlockedPerks(appState.archipelagoMilestones);
 
   return (
     <main className="relative w-full h-full overflow-hidden bg-slate-200">
@@ -562,6 +641,7 @@ export default function App() {
             selectedOptions={displayOptions}
             biomeId={displayBiomeId}
             weather={activeWeather}
+            vitalityFactor={vitalityFactor}
             overrideHours={overrideHours}
             reducedMotion={reducedMotion}
             resetCameraSignal={resetCameraSignal}
@@ -570,6 +650,11 @@ export default function App() {
           />
           <AtollHud
             island={activeIsland}
+            islandCount={appState.islands.length}
+            archipelagoMilestones={appState.archipelagoMilestones}
+            gateStatus={gateStatus}
+            nowMs={nowMs}
+            hasOpenModal={activeOverlay !== 'none' && activeOverlay !== 'preview'}
             displayLayer={displayLayer}
             displayBiomeId={displayBiomeId}
             displayOptions={displayOptions}
@@ -605,6 +690,9 @@ export default function App() {
             isDarkSky={isDarkSky}
             island={activeIsland}
             allIslands={appState.islands}
+            archipelagoMilestones={appState.archipelagoMilestones}
+            nowMs={nowMs}
+            overrideHours={overrideHours}
             onSwitchIsland={handleSwitchIsland}
             onDeleteIsland={handleDeleteIsland}
             onSetPreferredBiome={handleSetPreferredBiome}
@@ -617,6 +705,7 @@ export default function App() {
             returnToIslands={newIslandOrigin === 'islands'}
             isDarkSky={isDarkSky}
             currentStackId={activeIsland.stackId}
+            unlockedPerks={unlockedPerks}
             onCreate={(params) => {
               handleCreateIsland(params);
               setActiveOverlay('none');
