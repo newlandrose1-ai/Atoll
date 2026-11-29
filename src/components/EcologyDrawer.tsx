@@ -5,6 +5,7 @@ import {
   BIOME_DEFS,
   getCompatibleOptionsForSlot,
   getOptionById,
+  getStartingRelicDef,
   LAYER_CATALOG,
   LAYER_SLOTS,
   MAX_SUB_ISLANDS,
@@ -125,6 +126,7 @@ export function EcologyDrawer({
   const harmonyRank = getIslandHarmonyRank(island);
   const gateStatus = getLayerGateStatus(island, nowMs);
   const subIslandStatus = getSubIslandUnlockStatus(island, nowMs);
+  const relicDef = getStartingRelicDef(island.startingRelic);
 
   const accentTitleClass = isDarkSky ? 'text-emerald-300' : 'text-emerald-700';
 
@@ -152,7 +154,7 @@ export function EcologyDrawer({
               {island.islandName}
             </h2>
             <p className="text-xs opacity-80 mt-0.5 leading-snug tabular-nums">
-              {stackDef.name} · {island.biomeId ? biomeDef.name : `Shaping toward ${biomeDef.name}`} · {harmonyRank} · {health.label} ({health.score}%)
+              {relicDef.shortName} · {island.biomeId ? biomeDef.name : `Growing toward ${biomeDef.name}`} · {health.label} ({health.score}%)
             </p>
           </div>
           <button
@@ -180,8 +182,8 @@ export function EcologyDrawer({
             {(
               [
                 { id: 'layers', label: 'Layers' },
-                { id: 'journal', label: `Journal (${archipelagoMilestones.length}/${MILESTONE_CATALOG.length})` },
-                { id: 'chronicle', label: 'Chronicle' },
+                { id: 'journal', label: `Discoveries (${archipelagoMilestones.length}/${MILESTONE_CATALOG.length})` },
+                { id: 'chronicle', label: 'History' },
                 { id: 'islands', label: `Islands (${allIslands.length})` },
               ] as const
             ).map((item, idx) => {
@@ -232,9 +234,9 @@ export function EcologyDrawer({
             <>
               <div className={`rounded-2xl border p-3.5 ${rowSurface}`}>
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-xs font-semibold">{stackDef.name} Route</span>
+                  <span className="text-xs font-semibold">{stackDef.name}</span>
                   <span className="text-xs opacity-75 tabular-nums">
-                    {island.unlockedLayer}/10 Layers · Provisional Route
+                    {island.unlockedLayer}/10 Layers · {harmonyRank}
                   </span>
                 </div>
                 <div
@@ -541,11 +543,11 @@ export function EcologyDrawer({
               {island.unlockedLayer < 3 && (
                 <div className={`rounded-2xl border p-3.5 ${rowSurface}`}>
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-xs font-semibold">Layer 3 Biome Fork</span>
-                    <span className="text-xs opacity-70">5 Provisional Biomes</span>
+                    <span className="text-xs font-semibold">Biome Direction</span>
+                    <span className="text-xs opacity-70">Unlocks at Layer 3</span>
                   </div>
                   <p className="text-xs opacity-80 mt-0.5 leading-snug">
-                    Pick a provisional biome route or leave it to emerge from moisture and shelter:
+                    Pick a biome style or let it grow naturally from water and shelter:
                   </p>
                   <div className="mt-2.5 grid grid-cols-1 sm:grid-cols-2 gap-1.5">
                     <button
@@ -630,8 +632,8 @@ export function EcologyDrawer({
                             ? 'Medieval Craft'
                             : 'Living'
                           : isDeveloping
-                            ? 'Developing Next'
-                            : 'Upcoming'}
+                            ? 'Next Up'
+                            : 'Later'}
                       </span>
                     </div>
 
@@ -654,7 +656,7 @@ export function EcologyDrawer({
                         {isDeveloping && gateStatus.requirements.length > 0 && (
                           <div className="mt-2 pt-2 border-t border-current/10">
                             <div className="text-xs font-semibold opacity-80 mb-1">
-                              Emergence Thresholds
+                              Requirements
                             </div>
                             <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs">
                               {gateStatus.requirements.map((req) => (
@@ -700,7 +702,7 @@ export function EcologyDrawer({
                                 }`}
                               >
                                 {queuedId === opt.id && <Check className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />}
-                                <span>Steer: {opt.title}</span>
+                                <span>Choose: {opt.title}</span>
                               </button>
                             ))}
                           </div>
@@ -898,6 +900,7 @@ export function EcologyDrawer({
                 const bName = isle.biomeId
                   ? BIOME_DEFS[isle.biomeId].name
                   : `Shaping ${BIOME_DEFS[getEffectiveBiome(isle)].name}`;
+                const isleRelic = getStartingRelicDef(isle.startingRelic);
                 const isleHealth = getIslandHealthSummary(isle);
                 return (
                   <div
@@ -937,7 +940,7 @@ export function EcologyDrawer({
                           </span>
                         </div>
                         <div className="mt-0.5 text-xs opacity-80 leading-snug break-words">
-                          {STACK_DEFS[isle.stackId].name} · {bName}
+                          {isleRelic.shortName} · {bName} · {STACK_DEFS[isle.stackId].name}
                         </div>
                       </button>
 
@@ -1021,7 +1024,7 @@ export function EcologyDrawer({
                     : 'bg-slate-900 text-white hover:bg-slate-800'
                 }`}
               >
-                Start Another Island Route
+                Start New Island
               </button>
             </div>
           )}

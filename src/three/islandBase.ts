@@ -30,6 +30,7 @@ import {
 export interface IslandBase {
   islandGroup: THREE.Group;
   cloudsGroup: THREE.Group;
+  getSurfaceMesh: () => THREE.Mesh;
   triggerImpulse: (strength: number, tiltX?: number, tiltZ?: number) => void;
   update: (
     elapsed: number,
@@ -547,5 +548,12 @@ export function createIslandBase(
     scene.remove(cloudsGroup);
   };
 
-  return { islandGroup, cloudsGroup, triggerImpulse, update, dispose };
+  return {
+    islandGroup,
+    cloudsGroup,
+    getSurfaceMesh: () => soilCap,
+    triggerImpulse,
+    update,
+    dispose,
+  };
 }

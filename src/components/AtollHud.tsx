@@ -1,20 +1,16 @@
 import {
   BookOpen,
   Check,
-  ChevronDown,
-  ChevronUp,
   Circle,
   Clock,
   CloudFog,
   CloudRain,
   Compass,
   Droplets,
-  Eye,
-  EyeOff,
   Focus,
+  History,
   Layers,
   LogOut,
-  Menu,
   Plus,
   RotateCcw,
   Shield,
@@ -31,6 +27,7 @@ import type { EcologyTab } from './EcologyDrawer';
 import {
   BIOME_DEFS,
   getOptionById,
+  getStartingRelicDef,
   LAYER_SLOTS,
   MAX_LAYER,
   MILESTONE_CATALOG,
@@ -44,7 +41,6 @@ import {
   getIslandHealthSummary,
   getNextChargeWaitSeconds,
   getSubIslandUnlockStatus,
-  isHarmonicEquilibrium,
   MAX_TEND_CHARGES,
   nextThresholdForLayer,
 } from '../game/terrariumEngine';
@@ -88,6 +84,11 @@ interface AtollHudProps {
   gateStatus: LayerGateStatus;
   nowMs: number;
   hasOpenModal: boolean;
+  relicMenuOpen: boolean;
+  movingRelic?: boolean;
+  showRelicHint: boolean;
+  onOpenRelicMenu: () => void;
+  onCloseRelicMenu: () => void;
   displayLayer: LayerSlot;
   displayBiomeId: BiomeId | null;
   displayOptions: Partial<Record<LayerSlot, string>>;
@@ -148,6 +149,11 @@ export function AtollHud({
   gateStatus,
   nowMs,
   hasOpenModal,
+  relicMenuOpen,
+  movingRelic = false,
+  showRelicHint,
+  onOpenRelicMenu,
+  onCloseRelicMenu,
   displayLayer,
   displayBiomeId,
   displayOptions,
@@ -208,11 +214,11 @@ export function AtollHud({
   const biomeLabel =
     island.unlockedLayer >= 3 || previewBiome !== null
       ? BIOME_DEFS[effectiveBiome].name
-      : `Shaping ${BIOME_DEFS[effectiveBiome].name}`;
+      : `Growing toward ${BIOME_DEFS[effectiveBiome].name}`;
 
+  const relicDef = getStartingRelicDef(island.startingRelic);
   const health = getIslandHealthSummary(island, nowMs);
   const harmonyRank = getIslandHarmonyRank(island);
-  const inHarmony = isHarmonicEquilibrium(island, nowMs);
   const subIslandStatus = getSubIslandUnlockStatus(island, nowMs);
   const focusedSubDef = focusSubIslandId
     ? SUB_ISLAND_CATALOG.find((s) => s.id === focusSubIslandId) ?? null
@@ -229,74 +235,13 @@ export function AtollHud({
     overrideHours !== null ||
     overrideWeather !== null;
 
-  const [dockExpanded, setDockExpanded] = useState(false);
-  const [menuOpen, setMenuOpen] = useState(false);
-  const [zenMode, setZenMode] = useState(false);
   const [confirmResetAll, setConfirmResetAll] = useState(false);
-
-  const menuContainerRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (!debugOpen) {
       setConfirmResetAll(false);
-    } else {
-      setDockExpanded(false);
-      setMenuOpen(false);
-      setZenMode(false);
     }
   }, [debugOpen]);
-
-  useEffect(() => {
-    if (hasOpenModal) {
-      setMenuOpen(false);
-    }
-  }, [hasOpenModal]);
-
-  useEffect(() => {
-    if (!menuOpen) return;
-    const handlePointerDown = (e: PointerEvent) => {
-      if (menuContainerRef.current && !menuContainerRef.current.contains(e.target as Node)) {
-        setMenuOpen(false);
-      }
-    };
-    window.addEventListener('pointerdown', handlePointerDown);
-    return () => window.removeEventListener('pointerdown', handlePointerDown);
-  }, [menuOpen]);
-
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (hasOpenModal) return;
-
-      if (e.key === 'Escape') {
-        if (menuOpen) {
-          e.preventDefault();
-          e.stopPropagation();
-          setMenuOpen(false);
-        } else if (zenMode) {
-          e.preventDefault();
-          e.stopPropagation();
-          setZenMode(false);
-        } else if (dockExpanded) {
-          e.preventDefault();
-          e.stopPropagation();
-          setDockExpanded(false);
-        }
-        return;
-      }
-
-      const target = e.target as HTMLElement | null;
-      const inInput =
-        target?.tagName === 'INPUT' ||
-        target?.tagName === 'TEXTAREA' ||
-        target?.tagName === 'SELECT';
-      if (!inInput && !debugOpen && (e.key === 'h' || e.key === 'H')) {
-        setMenuOpen(false);
-        setZenMode((prev) => !prev);
-      }
-    };
-    window.addEventListener('keydown', onKeyDown, true);
-    return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [debugOpen, dockExpanded, hasOpenModal, menuOpen, zenMode]);
 
   const tapCountRef = useRef(0);
   const lastTapTimeRef = useRef(0);
@@ -314,7 +259,7 @@ export function AtollHud({
     }
   };
 
-  // Calibrated translucent rgba scrims (avoid CSS backdrop-filter over active WebGL canvas per performance guidelines)
+  // Calibrated translucent rgba scrims (no CSS backdrop-filter over active WebGL canvas)
   const glassBarClass = isDarkSky
     ? 'bg-slate-950/86 text-slate-100 border-white/16 shadow-sm shadow-black/30'
     : 'bg-white/90 text-slate-900 border-slate-900/12 shadow-sm shadow-slate-900/8';
@@ -327,11 +272,23 @@ export function AtollHud({
     ? 'hover:bg-white/10 text-slate-100'
     : 'hover:bg-slate-900/6 text-slate-800';
 
+  const secondaryBtnClass = isDarkSky
+    ? 'bg-slate-900/75 border-white/12 text-slate-200 hover:bg-slate-800'
+    : 'bg-slate-100/90 border-slate-900/10 text-slate-800 hover:bg-slate-200/80';
+
   const accentLinkClass = isDarkSky
     ? 'text-emerald-300 hover:text-emerald-200'
     : 'text-emerald-700 hover:text-emerald-800';
 
   const textMutedClass = isDarkSky ? 'text-slate-300' : 'text-slate-600';
+
+  const heroTitleClass = isDarkSky
+    ? 'text-white drop-shadow-[0_1px_6px_rgba(0,0,0,0.65)]'
+    : 'text-slate-950 drop-shadow-[0_1px_4px_rgba(255,255,255,0.85)]';
+
+  const heroSubClass = isDarkSky
+    ? 'text-slate-200/90 drop-shadow-[0_1px_4px_rgba(0,0,0,0.65)]'
+    : 'text-slate-800/85 drop-shadow-[0_1px_3px_rgba(255,255,255,0.85)]';
 
   const resolvedWeatherLabel = weatherLabel ?? formatWeatherCycleLabel(weather);
 
@@ -346,16 +303,6 @@ export function AtollHud({
     { value: 'spores', label: 'Spores' },
   ];
 
-  const compactLayerSummary =
-    previewLayer !== null
-      ? `Preview ${displayLayer}/10 · ${activeOption?.title ?? activeSlotMeta.name}`
-      : nextSlotMeta
-        ? `${nextSlotMeta.slot}/10 · ${nextSlotMeta.name}`
-        : `10/10 · ${activeOption?.title ?? activeSlotMeta.name}`;
-
-  const hasPendingChoice =
-    previewLayer === null && developing.slot !== null && developing.options.length > 1;
-
   const needsMoistureGate =
     previewLayer === null &&
     gateStatus.requirements.some((req) => !req.met && req.id === 'moisture');
@@ -366,298 +313,147 @@ export function AtollHud({
     previewLayer === null &&
     gateStatus.requirements.some((req) => !req.met && req.id === 'fertility');
 
-  if (zenMode && !debugOpen) {
-    return (
-      <div className="pointer-events-none fixed inset-0 z-10 flex items-end justify-end p-4 sm:p-6 pb-[max(1rem,env(safe-area-inset-bottom))]">
-        <button
-          type="button"
-          onClick={() => setZenMode(false)}
-          aria-label="Show island controls"
-          className={`pointer-events-auto min-h-[44px] px-4 inline-flex items-center gap-2 rounded-2xl border text-xs font-semibold transition-transform duration-150 active:scale-95 motion-reduce:active:scale-100 ${glassBarClass}`}
-        >
-          <Eye className="h-4 w-4 shrink-0" aria-hidden="true" />
-          <span className="whitespace-nowrap">Show Controls</span>
-        </button>
-      </div>
-    );
-  }
+  const showExpandedRelicMenu = relicMenuOpen && !debugOpen && !hasOpenModal;
 
   return (
     <div className="pointer-events-none fixed inset-0 z-10 flex flex-col justify-between gap-2 px-3 pt-[max(0.75rem,env(safe-area-inset-top))] pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:p-6">
-      {/* Minimal Single-Row Top Bar */}
-      <header className="flex items-center justify-between gap-2 sm:gap-4 shrink-0">
-        {/* Top-Left Compact Brand & Active Island Switcher */}
-        <div
-          className={`pointer-events-auto min-w-0 shrink inline-flex items-center gap-0.5 sm:gap-1 rounded-2xl border px-1.5 sm:px-2 py-1 ${glassBarClass}`}
-        >
+      {/* Minimized Hero Corner Header */}
+      <header className="flex items-start justify-between gap-3 shrink-0">
+        <div className="pointer-events-auto min-w-0">
           <button
             type="button"
             onClick={handleTitleTap}
-            aria-label="Atoll"
-            className="min-h-[38px] px-1.5 sm:px-2 font-display text-base sm:text-xl font-semibold tracking-tight leading-none whitespace-nowrap shrink-0 rounded-xl focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600"
+            aria-label={island.islandName}
+            className={`min-h-[44px] px-1 -ml-1 text-left rounded-xl focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600 ${heroTitleClass}`}
           >
-            Atoll
-          </button>
-          <span className="h-4 w-px bg-current/15 shrink-0" aria-hidden="true" />
-          <button
-            type="button"
-            onClick={() => onOpenEcology('islands')}
-            aria-label={`Switch island (${island.islandName}, Layer ${island.unlockedLayer} of 10)`}
-            className={`min-h-[38px] min-w-0 flex-1 px-1.5 sm:px-2 inline-flex items-center gap-1 sm:gap-1.5 rounded-xl text-xs font-medium transition-colors ${subtleHoverClass}`}
-          >
-            <span className="truncate font-semibold">
+            <span className="block font-display text-lg sm:text-2xl font-semibold tracking-tight leading-none truncate">
               {island.islandName}
             </span>
-            <span className={`shrink-0 tabular-nums ${textMutedClass}`}>
-              {displayLayer}/10
+            <span className={`mt-1 block text-xs font-medium tabular-nums ${heroSubClass}`}>
+              {previewLayer !== null ? 'Preview · ' : ''}
+              Layer {displayLayer}/10 · {resolvedWeatherLabel}
             </span>
-            <ChevronDown className="h-3.5 w-3.5 opacity-70 shrink-0" aria-hidden="true" />
           </button>
         </div>
 
-        {/* Top-Right Compact Controls & Expandable Menu */}
-        <div ref={menuContainerRef} className="pointer-events-auto relative shrink-0">
-          <div className={`inline-flex items-center gap-0.5 sm:gap-1 rounded-2xl border p-1 ${glassBarClass}`}>
-            {hasPreviewOverrides && !debugOpen && (
-              <button
-                type="button"
-                onClick={onToggleDebug}
-                aria-label="Open active preview controls"
-                className={`min-h-[38px] px-2 sm:px-2.5 inline-flex items-center gap-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition-colors ${
-                  isDarkSky
-                    ? 'bg-emerald-500/20 text-emerald-200 hover:bg-emerald-500/30'
-                    : 'bg-emerald-700 text-white hover:bg-emerald-800'
-                }`}
-              >
-                <SlidersHorizontal className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                <span className="hidden sm:inline">Previewing</span>
-              </button>
-            )}
-
+        {/* Top-Right: Sound Toggle + Contextual Return Controls Only */}
+        <div className="pointer-events-auto flex items-center gap-2 shrink-0">
+          {focusedSubDef && !debugOpen && (
             <button
               type="button"
-              onClick={onToggleSoundMuted}
-              aria-label={soundMuted ? 'Unmute ambient sound' : 'Mute ambient sound'}
-              aria-pressed={soundMuted}
-              title={soundMuted ? 'Unmute sound (V)' : 'Mute sound (V)'}
-              className={`min-h-[38px] min-w-[38px] px-2 inline-flex items-center justify-center rounded-xl text-xs font-semibold transition-colors ${subtleHoverClass}`}
+              onClick={() => onFocusSubIsland(null)}
+              aria-label={`Return from ${focusedSubDef.name} to main island`}
+              className={`min-h-[44px] px-3.5 inline-flex items-center gap-1.5 rounded-2xl border text-xs font-semibold transition-colors ${glassBarClass}`}
             >
-              {soundMuted ? (
-                <VolumeX className="h-3.5 w-3.5 shrink-0 opacity-75" aria-hidden="true" />
-              ) : (
-                <Volume2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              )}
+              <RotateCcw className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>Main Island</span>
             </button>
+          )}
 
+          {hasPreviewOverrides && !debugOpen && (
             <button
               type="button"
-              onClick={() => {
-                setMenuOpen(false);
-                onOpenEcology('layers');
-              }}
-              aria-label="Open 10-layer guide and chronicle"
-              className={`min-h-[38px] px-2 sm:px-3 inline-flex items-center gap-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition-colors ${subtleHoverClass}`}
-            >
-              <Layers className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              <span>Guide</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setMenuOpen((prev) => !prev)}
-              aria-label={menuOpen ? 'Close menu' : 'Open menu'}
-              aria-expanded={menuOpen}
-              aria-haspopup="menu"
-              className={`min-h-[38px] px-2 sm:px-3 inline-flex items-center gap-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition-colors ${
-                menuOpen
-                  ? isDarkSky
-                    ? 'bg-white/15 text-white'
-                    : 'bg-slate-900/10 text-slate-950'
-                  : subtleHoverClass
+              onClick={onToggleDebug}
+              aria-label="Open Time & Weather preview"
+              className={`min-h-[44px] px-3 inline-flex items-center gap-1.5 rounded-2xl border text-xs font-semibold transition-colors ${
+                isDarkSky
+                  ? 'bg-emerald-950/90 border-emerald-400/40 text-emerald-200 hover:bg-emerald-900'
+                  : 'bg-emerald-700 border-emerald-800 text-white hover:bg-emerald-800'
               }`}
             >
-              {menuOpen ? (
-                <X className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              ) : (
-                <Menu className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              )}
-              <span>Menu</span>
+              <SlidersHorizontal className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>Preview On</span>
             </button>
-          </div>
-
-          {menuOpen && (
-            <div
-              role="menu"
-              aria-label="Atoll navigation menu"
-              className={`atoll-enter absolute right-0 mt-2 w-60 rounded-2xl border p-1.5 z-20 ${panelSurfaceClass}`}
-            >
-              <div className="px-2.5 py-1.5 text-xs border-b border-current/10 mb-1">
-                <div className="font-medium truncate">
-                  {biomeLabel} · {harmonyRank}
-                </div>
-                <div className={`tabular-nums ${textMutedClass}`}>
-                  {timeInfo.formattedTime} · {resolvedWeatherLabel} · {health.label} ({health.score}%)
-                </div>
-              </div>
-
-              <button
-                role="menuitem"
-                type="button"
-                onClick={() => {
-                  setMenuOpen(false);
-                  onOpenEcology('journal');
-                }}
-                className={`w-full min-h-[42px] px-2.5 flex items-center justify-between gap-2 rounded-xl text-xs font-medium whitespace-nowrap transition-colors ${subtleHoverClass}`}
-              >
-                <span className="inline-flex items-center gap-2">
-                  <BookOpen className="h-4 w-4 opacity-80 shrink-0" aria-hidden="true" />
-                  <span>Field Journal</span>
-                </span>
-                <span className={`tabular-nums ${textMutedClass}`}>
-                  {archipelagoMilestones.length}/{MILESTONE_CATALOG.length}
-                </span>
-              </button>
-
-              <button
-                role="menuitem"
-                type="button"
-                onClick={() => {
-                  setMenuOpen(false);
-                  onOpenEcology('islands');
-                }}
-                className={`w-full min-h-[42px] px-2.5 flex items-center justify-between gap-2 rounded-xl text-xs font-medium whitespace-nowrap transition-colors ${subtleHoverClass}`}
-              >
-                <span className="inline-flex items-center gap-2">
-                  <Compass className="h-4 w-4 opacity-80 shrink-0" aria-hidden="true" />
-                  <span>Saved Islands</span>
-                </span>
-                <span className={`tabular-nums ${textMutedClass}`}>{islandCount}</span>
-              </button>
-
-              <button
-                role="menuitem"
-                type="button"
-                onClick={() => {
-                  setMenuOpen(false);
-                  onOpenNewIsland();
-                }}
-                className={`w-full min-h-[42px] px-2.5 flex items-center gap-2 rounded-xl text-xs font-medium whitespace-nowrap transition-colors ${subtleHoverClass}`}
-              >
-                <Plus className="h-4 w-4 opacity-80 shrink-0" aria-hidden="true" />
-                <span>New Island</span>
-              </button>
-
-              <button
-                role="menuitem"
-                type="button"
-                onClick={() => {
-                  setMenuOpen(false);
-                  onToggleDebug();
-                }}
-                className={`w-full min-h-[42px] px-2.5 flex items-center justify-between gap-2 rounded-xl text-xs font-medium whitespace-nowrap transition-colors ${subtleHoverClass}`}
-              >
-                <span className="inline-flex items-center gap-2">
-                  <SlidersHorizontal className="h-4 w-4 opacity-80 shrink-0" aria-hidden="true" />
-                  <span>Preview &amp; Time</span>
-                </span>
-                {debugOpen && <Check className="h-3.5 w-3.5 text-emerald-500 shrink-0" aria-hidden="true" />}
-              </button>
-
-              <button
-                role="menuitem"
-                type="button"
-                onClick={() => {
-                  setMenuOpen(false);
-                  onResetCamera();
-                }}
-                className={`w-full min-h-[42px] px-2.5 flex items-center gap-2 rounded-xl text-xs font-medium whitespace-nowrap transition-colors ${subtleHoverClass}`}
-              >
-                <RotateCcw className="h-4 w-4 opacity-80 shrink-0" aria-hidden="true" />
-                <span>Reset View</span>
-              </button>
-
-              <button
-                role="menuitem"
-                type="button"
-                onClick={onToggleSoundMuted}
-                className={`w-full min-h-[42px] px-2.5 flex items-center justify-between gap-2 rounded-xl text-xs font-medium whitespace-nowrap transition-colors ${subtleHoverClass}`}
-              >
-                <span className="inline-flex items-center gap-2">
-                  {soundMuted ? (
-                    <VolumeX className="h-4 w-4 opacity-80 shrink-0" aria-hidden="true" />
-                  ) : (
-                    <Volume2 className="h-4 w-4 opacity-80 shrink-0" aria-hidden="true" />
-                  )}
-                  <span>{soundMuted ? 'Sound: Muted' : 'Sound: On'}</span>
-                </span>
-                <span className={`text-[11px] ${textMutedClass}`}>V</span>
-              </button>
-
-              <button
-                role="menuitem"
-                type="button"
-                onClick={() => {
-                  setMenuOpen(false);
-                  setZenMode(true);
-                }}
-                className={`w-full min-h-[42px] px-2.5 flex items-center justify-between gap-2 rounded-xl text-xs font-medium whitespace-nowrap transition-colors ${subtleHoverClass}`}
-              >
-                <span className="inline-flex items-center gap-2">
-                  <EyeOff className="h-4 w-4 opacity-80 shrink-0" aria-hidden="true" />
-                  <span>Hide Controls</span>
-                </span>
-                <span className={`text-[11px] ${textMutedClass}`}>H</span>
-              </button>
-
-              <div className="my-1 border-t border-current/10" />
-
-              <button
-                role="menuitem"
-                type="button"
-                onClick={() => {
-                  setMenuOpen(false);
-                  onRequestExit();
-                }}
-                className={`w-full min-h-[42px] px-2.5 flex items-center gap-2 rounded-xl text-xs font-semibold whitespace-nowrap transition-colors ${subtleHoverClass}`}
-              >
-                <LogOut className="h-4 w-4 opacity-80 shrink-0" aria-hidden="true" />
-                <span>Save &amp; Exit</span>
-              </button>
-            </div>
           )}
+
+          <button
+            type="button"
+            onClick={onToggleSoundMuted}
+            aria-label={soundMuted ? 'Unmute sound' : 'Mute sound'}
+            aria-pressed={soundMuted}
+            title={soundMuted ? 'Unmute sound (V)' : 'Mute sound (V)'}
+            className={`min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-2xl border transition-colors ${glassBarClass}`}
+          >
+            {soundMuted ? (
+              <VolumeX className="h-4 w-4 shrink-0 opacity-75" aria-hidden="true" />
+            ) : (
+              <Volume2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+            )}
+          </button>
         </div>
       </header>
 
-      {/* Bottom Area: Expandable Preview Drawer OR Minimalist Collapsible Terrarium Bar */}
+      {/* Bottom Area: Transient Cues + Whisper Hint (Minimized) OR Simple Relic Menu OR Time & Weather Drawer */}
       <div className="min-h-0 flex-1 flex flex-col items-center justify-end gap-2">
+        {/* Non-blocking Action, Gate, Weather & Discovery Cue */}
+        {hudCue && !debugOpen && (
+          <div
+            role="status"
+            aria-live="polite"
+            className={`pointer-events-none max-w-full sm:max-w-lg flex flex-wrap items-center justify-center gap-x-2 gap-y-0.5 rounded-2xl border px-3.5 py-2 text-xs font-medium shadow-sm text-center ${
+              reducedMotion ? '' : 'transition-opacity duration-200'
+            } ${
+              hudCue.kind === 'milestone'
+                ? isDarkSky
+                  ? 'bg-amber-950/94 text-amber-100 border-amber-400/45'
+                  : 'bg-amber-50/96 text-amber-950 border-amber-500/35'
+                : hudCue.kind === 'emerge' || hudCue.kind === 'biome'
+                  ? isDarkSky
+                    ? 'bg-emerald-950/94 text-emerald-100 border-emerald-400/40'
+                    : 'bg-emerald-50/96 text-emerald-950 border-emerald-600/30'
+                  : glassBarClass
+            }`}
+          >
+            <span className="inline-flex items-center gap-1.5 font-semibold">
+              {hudCue.icon === 'moisture' && <Droplets className="h-3.5 w-3.5 text-sky-500 shrink-0" />}
+              {hudCue.icon === 'shelter' && <Shield className="h-3.5 w-3.5 text-amber-500 shrink-0" />}
+              {hudCue.icon === 'soil' && <Sprout className="h-3.5 w-3.5 text-teal-500 shrink-0" />}
+              {hudCue.icon === 'steer' && <Compass className="h-3.5 w-3.5 text-emerald-500 shrink-0" />}
+              {hudCue.icon === 'milestone' && <BookOpen className="h-3.5 w-3.5 text-amber-500 shrink-0" />}
+              {hudCue.icon === 'weather_sun' && <Sun className="h-3.5 w-3.5 text-amber-400 shrink-0" />}
+              {hudCue.icon === 'weather_mist' && <CloudFog className="h-3.5 w-3.5 text-sky-400 shrink-0" />}
+              {hudCue.icon === 'weather_rain' && <CloudRain className="h-3.5 w-3.5 text-sky-500 shrink-0" />}
+              {(hudCue.icon === 'nurture' ||
+                hudCue.icon === 'emerge' ||
+                hudCue.icon === 'biome') && (
+                <Sparkles className="h-3.5 w-3.5 text-emerald-500 shrink-0" />
+              )}
+              <span>{hudCue.title}</span>
+            </span>
+            <span className="opacity-60 hidden sm:inline" aria-hidden="true">·</span>
+            <span className="opacity-85">{hudCue.detail}</span>
+          </div>
+        )}
+
+        {/* Preview & Time Drawer */}
         {debugOpen && (
           <section
-            aria-label="Terrarium Simulation and Preview"
-            className={`atoll-enter pointer-events-auto min-h-0 w-full max-w-md md:max-w-xl lg:max-w-2xl overflow-y-auto rounded-3xl border p-4 sm:p-5 transition-all select-text ${panelSurfaceClass}`}
+            aria-label="Time and Weather Preview"
+            className={`atoll-enter pointer-events-auto min-h-0 w-full max-w-md md:max-w-xl overflow-y-auto rounded-3xl border p-4 sm:p-5 transition-all select-text ${panelSurfaceClass}`}
           >
             <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-current/10">
               <div>
-                <h2 className="font-display text-sm font-semibold">Route &amp; Time Preview</h2>
+                <h2 className="font-display text-base font-semibold">Time &amp; Weather</h2>
                 <p className={`text-xs ${textMutedClass}`}>
-                  {STACK_DEFS[previewStack ?? island.stackId].name} (Provisional)
+                  {STACK_DEFS[previewStack ?? island.stackId].name} · {timeInfo.formattedTime}
                 </p>
               </div>
               <button
                 type="button"
                 onClick={onToggleDebug}
-                aria-label="Close Route & Time Preview"
+                aria-label="Close Time and Weather"
                 className={`min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl transition-colors ${subtleHoverClass}`}
               >
                 <X className="h-4 w-4" aria-hidden="true" />
               </button>
             </div>
 
-            {/* Elapsed Time Simulation */}
+            {/* Skip Time */}
             <div className="mt-3">
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs mb-1.5">
                 <span className="font-semibold flex items-center gap-1.5">
                   <Clock className="h-3.5 w-3.5" aria-hidden="true" />
-                  Advance Time
+                  Skip Time Forward
                 </span>
                 <span className={`tabular-nums ${textMutedClass}`}>
                   Layer {island.unlockedLayer}/10
@@ -680,7 +476,7 @@ export function AtollHud({
                     key={step.label}
                     type="button"
                     onClick={() => onSimulateHours(step.hrs)}
-                    className={`min-h-[40px] px-2 rounded-xl text-xs font-semibold transition-colors active:scale-95 motion-reduce:active:scale-100 ${
+                    className={`min-h-[44px] px-2 rounded-xl text-xs font-semibold transition-colors active:scale-95 motion-reduce:active:scale-100 ${
                       isDarkSky
                         ? 'bg-emerald-500/20 text-emerald-200 hover:bg-emerald-500/30'
                         : 'bg-emerald-100 text-emerald-950 hover:bg-emerald-200/80'
@@ -692,134 +488,10 @@ export function AtollHud({
               </div>
             </div>
 
-            {/* Layer Preview Slider 1-10 */}
+            {/* Weather */}
             <div className="mt-3.5 pt-3 border-t border-current/10">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <label htmlFor="debug-layer-slider" className="text-xs font-semibold">
-                  Layer Preview (1–10)
-                </label>
-                <div className="flex items-center gap-2">
-                  <span className={`text-xs tabular-nums ${textMutedClass}`}>
-                    {previewLayer === null
-                      ? `Live (${island.unlockedLayer})`
-                      : `Preview (${previewLayer})`}
-                  </span>
-                  {previewLayer !== null && (
-                    <button
-                      type="button"
-                      onClick={() => onChangePreviewLayer(null)}
-                      className={`min-h-[40px] px-3 rounded-lg text-xs font-medium ${
-                        isDarkSky
-                          ? 'bg-slate-800 text-emerald-300'
-                          : 'bg-slate-100 text-emerald-800'
-                      }`}
-                    >
-                      Auto
-                    </button>
-                  )}
-                </div>
-              </div>
-              <input
-                id="debug-layer-slider"
-                type="range"
-                min={1}
-                max={MAX_LAYER}
-                step={1}
-                value={displayLayer}
-                onChange={(e) => onChangePreviewLayer(Number(e.target.value) as LayerSlot)}
-                className={`atoll-slider mt-1 w-full ${
-                  isDarkSky
-                    ? '[&::-webkit-slider-runnable-track]:bg-slate-700 [&::-moz-range-track]:bg-slate-700'
-                    : '[&::-webkit-slider-runnable-track]:bg-slate-200 [&::-moz-range-track]:bg-slate-200'
-                }`}
-              />
-            </div>
-
-            {/* Provisional Stack & 5-Biome Preview */}
-            <div className="mt-3 pt-3 border-t border-current/10 space-y-2.5">
-              <div>
-                <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
-                  <span className="text-xs font-semibold">Stack Preview (Provisional)</span>
-                  {previewStack !== null && (
-                    <button
-                      type="button"
-                      onClick={() => onChangePreviewStack(null)}
-                      className={`min-h-[40px] px-2.5 rounded-lg text-xs font-medium ${accentLinkClass}`}
-                    >
-                      Reset
-                    </button>
-                  )}
-                </div>
-                <div className="grid grid-cols-2 gap-1.5">
-                  {(['stillwater', 'wildfire'] as StackId[]).map((sid) => {
-                    const active = (previewStack ?? island.stackId) === sid;
-                    return (
-                      <button
-                        key={sid}
-                        type="button"
-                        aria-pressed={active}
-                        onClick={() => onChangePreviewStack(sid === island.stackId ? null : sid)}
-                        className={`min-h-[40px] px-2.5 py-1.5 rounded-xl text-xs font-medium transition-colors ${
-                          active
-                            ? isDarkSky
-                              ? 'bg-emerald-500 text-slate-950 font-semibold'
-                              : 'bg-emerald-700 text-white font-semibold'
-                            : isDarkSky
-                              ? 'bg-slate-800 text-slate-200 hover:bg-slate-700'
-                              : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-                        }`}
-                      >
-                        {STACK_DEFS[sid].name}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <div>
-                <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
-                  <span className="text-xs font-semibold">Biome Preview (5 Provisional)</span>
-                  {previewBiome !== null && (
-                    <button
-                      type="button"
-                      onClick={() => onChangePreviewBiome(null)}
-                      className={`min-h-[40px] px-2.5 rounded-lg text-xs font-medium ${accentLinkClass}`}
-                    >
-                      Reset
-                    </button>
-                  )}
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-1.5">
-                  {ALL_BIOME_IDS.map((bid) => {
-                    const active = effectiveBiome === bid;
-                    return (
-                      <button
-                        key={bid}
-                        type="button"
-                        aria-pressed={active}
-                        onClick={() => onChangePreviewBiome(bid)}
-                        className={`min-h-[40px] px-2.5 py-1.5 rounded-xl text-xs font-medium transition-colors ${
-                          active
-                            ? isDarkSky
-                              ? 'bg-emerald-500 text-slate-950 font-semibold'
-                              : 'bg-emerald-700 text-white font-semibold'
-                            : isDarkSky
-                              ? 'bg-slate-800 text-slate-200 hover:bg-slate-700'
-                              : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-                        }`}
-                      >
-                        {BIOME_DEFS[bid].name}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            </div>
-
-            {/* Weather Preview */}
-            <div className="mt-3 pt-3 border-t border-current/10">
               <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
-                <span className="text-xs font-semibold">Weather Preview</span>
+                <span className="text-xs font-semibold">Weather</span>
                 <span className={`text-xs ${textMutedClass}`}>
                   {overrideWeather === null
                     ? `Auto (${resolvedWeatherLabel})`
@@ -835,7 +507,7 @@ export function AtollHud({
                       type="button"
                       aria-pressed={active}
                       onClick={() => onChangeOverrideWeather(opt.value)}
-                      className={`min-h-[38px] px-2 py-1 rounded-xl text-xs font-medium transition-colors ${
+                      className={`min-h-[40px] px-2 py-1 rounded-xl text-xs font-medium transition-colors ${
                         active
                           ? isDarkSky
                             ? 'bg-emerald-500 text-slate-950 font-semibold'
@@ -852,11 +524,11 @@ export function AtollHud({
               </div>
             </div>
 
-            {/* Day/Night Lighting Preview */}
-            <div className="mt-3 pt-3 border-t border-current/10">
+            {/* Time of Day */}
+            <div className="mt-3.5 pt-3 border-t border-current/10">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <label htmlFor="debug-time-slider" className="text-xs font-semibold">
-                  Day / Night Lighting
+                  Sky &amp; Sunlight
                 </label>
                 <div className="flex items-center gap-2">
                   <span className={`text-xs tabular-nums ${textMutedClass}`}>
@@ -908,7 +580,7 @@ export function AtollHud({
                       type="button"
                       aria-pressed={active}
                       onClick={() => onChangeOverrideHours(preset.hrs)}
-                      className={`min-h-[38px] px-2 rounded-xl text-xs font-medium transition-colors ${
+                      className={`min-h-[40px] px-2 rounded-xl text-xs font-medium transition-colors ${
                         active
                           ? isDarkSky
                             ? 'bg-emerald-500 text-slate-950 font-semibold'
@@ -925,6 +597,130 @@ export function AtollHud({
               </div>
             </div>
 
+            {/* Layer Preview 1-10 */}
+            <div className="mt-3.5 pt-3 border-t border-current/10">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label htmlFor="debug-layer-slider" className="text-xs font-semibold">
+                  Preview Layer (1–10)
+                </label>
+                <div className="flex items-center gap-2">
+                  <span className={`text-xs tabular-nums ${textMutedClass}`}>
+                    {previewLayer === null
+                      ? `Live (${island.unlockedLayer})`
+                      : `Preview (${previewLayer})`}
+                  </span>
+                  {previewLayer !== null && (
+                    <button
+                      type="button"
+                      onClick={() => onChangePreviewLayer(null)}
+                      className={`min-h-[40px] px-3 rounded-lg text-xs font-medium ${
+                        isDarkSky
+                          ? 'bg-slate-800 text-emerald-300'
+                          : 'bg-slate-100 text-emerald-800'
+                      }`}
+                    >
+                      Auto
+                    </button>
+                  )}
+                </div>
+              </div>
+              <input
+                id="debug-layer-slider"
+                type="range"
+                min={1}
+                max={MAX_LAYER}
+                step={1}
+                value={displayLayer}
+                onChange={(e) => onChangePreviewLayer(Number(e.target.value) as LayerSlot)}
+                className={`atoll-slider mt-1 w-full ${
+                  isDarkSky
+                    ? '[&::-webkit-slider-runnable-track]:bg-slate-700 [&::-moz-range-track]:bg-slate-700'
+                    : '[&::-webkit-slider-runnable-track]:bg-slate-200 [&::-moz-range-track]:bg-slate-200'
+                }`}
+              />
+            </div>
+
+            {/* Growth Style & Biome Preview */}
+            <div className="mt-3 pt-3 border-t border-current/10 space-y-2.5">
+              <div>
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+                  <span className="text-xs font-semibold">Preview Style</span>
+                  {previewStack !== null && (
+                    <button
+                      type="button"
+                      onClick={() => onChangePreviewStack(null)}
+                      className={`min-h-[40px] px-2.5 rounded-lg text-xs font-medium ${accentLinkClass}`}
+                    >
+                      Reset
+                    </button>
+                  )}
+                </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {(['stillwater', 'wildfire'] as StackId[]).map((sid) => {
+                    const active = (previewStack ?? island.stackId) === sid;
+                    return (
+                      <button
+                        key={sid}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => onChangePreviewStack(sid === island.stackId ? null : sid)}
+                        className={`min-h-[40px] px-2.5 py-1.5 rounded-xl text-xs font-medium transition-colors ${
+                          active
+                            ? isDarkSky
+                              ? 'bg-emerald-500 text-slate-950 font-semibold'
+                              : 'bg-emerald-700 text-white font-semibold'
+                            : isDarkSky
+                              ? 'bg-slate-800 text-slate-200 hover:bg-slate-700'
+                              : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                        }`}
+                      >
+                        {STACK_DEFS[sid].name}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div>
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+                  <span className="text-xs font-semibold">Preview Biome</span>
+                  {previewBiome !== null && (
+                    <button
+                      type="button"
+                      onClick={() => onChangePreviewBiome(null)}
+                      className={`min-h-[40px] px-2.5 rounded-lg text-xs font-medium ${accentLinkClass}`}
+                    >
+                      Reset
+                    </button>
+                  )}
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-1.5">
+                  {ALL_BIOME_IDS.map((bid) => {
+                    const active = effectiveBiome === bid;
+                    return (
+                      <button
+                        key={bid}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => onChangePreviewBiome(bid)}
+                        className={`min-h-[40px] px-2.5 py-1.5 rounded-xl text-xs font-medium transition-colors ${
+                          active
+                            ? isDarkSky
+                              ? 'bg-emerald-500 text-slate-950 font-semibold'
+                              : 'bg-emerald-700 text-white font-semibold'
+                            : isDarkSky
+                              ? 'bg-slate-800 text-slate-200 hover:bg-slate-700'
+                              : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                        }`}
+                      >
+                        {BIOME_DEFS[bid].name}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+
             {confirmResetAll ? (
               <div
                 className={`mt-3 rounded-2xl border p-3 ${
@@ -934,10 +730,10 @@ export function AtollHud({
                 }`}
               >
                 <p className="text-xs font-semibold leading-snug">
-                  Reset all saved worlds?
+                  Reset all saved islands?
                 </p>
                 <p className="mt-0.5 text-xs opacity-80 leading-snug">
-                  This permanently deletes every saved island and starts a fresh archipelago.
+                  This deletes every saved island and starts a fresh one.
                 </p>
                 <div className="mt-2.5 flex flex-wrap justify-end gap-2">
                   <button
@@ -977,258 +773,128 @@ export function AtollHud({
                     : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
                 }`}
               >
-                Reset Archipelago
+                Reset All Saved Islands
               </button>
             )}
           </section>
         )}
 
-        {/* Non-blocking Action, Gate & Discovery Cue */}
-        {hudCue && !debugOpen && (
+        {/* Live Relic Reposition Whisper */}
+        {movingRelic && !debugOpen && !hasOpenModal && (
           <div
             role="status"
             aria-live="polite"
-            className={`pointer-events-none max-w-full sm:max-w-lg flex flex-wrap items-center justify-center gap-x-2 gap-y-0.5 rounded-2xl border px-3.5 py-2 text-xs font-medium shadow-sm text-center ${
-              reducedMotion ? '' : 'transition-opacity duration-200'
-            } ${
-              hudCue.kind === 'milestone'
-                ? isDarkSky
-                  ? 'bg-amber-950/94 text-amber-100 border-amber-400/45'
-                  : 'bg-amber-50/96 text-amber-950 border-amber-500/35'
-                : hudCue.kind === 'emerge' || hudCue.kind === 'biome'
-                  ? isDarkSky
-                    ? 'bg-emerald-950/94 text-emerald-100 border-emerald-400/40'
-                    : 'bg-emerald-50/96 text-emerald-950 border-emerald-600/30'
-                  : glassBarClass
-            }`}
+            className={`pointer-events-none px-3.5 py-2 rounded-2xl border text-xs font-semibold inline-flex items-center gap-1.5 ${glassBarClass}`}
           >
-            <span className="inline-flex items-center gap-1.5 font-semibold">
-              {hudCue.icon === 'moisture' && <Droplets className="h-3.5 w-3.5 text-sky-500 shrink-0" />}
-              {hudCue.icon === 'shelter' && <Shield className="h-3.5 w-3.5 text-amber-500 shrink-0" />}
-              {hudCue.icon === 'soil' && <Sprout className="h-3.5 w-3.5 text-teal-500 shrink-0" />}
-              {hudCue.icon === 'steer' && <Compass className="h-3.5 w-3.5 text-emerald-500 shrink-0" />}
-              {hudCue.icon === 'milestone' && <BookOpen className="h-3.5 w-3.5 text-amber-500 shrink-0" />}
-              {hudCue.icon === 'weather_sun' && <Sun className="h-3.5 w-3.5 text-amber-400 shrink-0" />}
-              {hudCue.icon === 'weather_mist' && <CloudFog className="h-3.5 w-3.5 text-sky-400 shrink-0" />}
-              {hudCue.icon === 'weather_rain' && <CloudRain className="h-3.5 w-3.5 text-sky-500 shrink-0" />}
-              {(hudCue.icon === 'nurture' ||
-                hudCue.icon === 'emerge' ||
-                hudCue.icon === 'biome') && (
-                <Sparkles className="h-3.5 w-3.5 text-emerald-500 shrink-0" />
-              )}
-              <span>{hudCue.title}</span>
-            </span>
-            <span className="opacity-60 hidden sm:inline" aria-hidden="true">·</span>
-            <span className="opacity-85">{hudCue.detail}</span>
+            <Compass className="h-3.5 w-3.5 text-emerald-500 shrink-0" aria-hidden="true" />
+            <span>Drag across the island · Release to snap</span>
           </div>
         )}
 
-        {/* Sub-Island Focus Return Bar (only visible when zoomed onto a Sub-Island) */}
-        {focusedSubDef && !debugOpen && (
-          <div
-            className={`pointer-events-auto flex items-center gap-2 rounded-2xl border px-3 py-1.5 text-xs font-medium ${glassBarClass}`}
+        {/* Severely Minimized Idle Hero Whisper (shown only until Relic is opened once) */}
+        {!movingRelic && !relicMenuOpen && !debugOpen && !hasOpenModal && showRelicHint && (
+          <button
+            type="button"
+            onClick={onOpenRelicMenu}
+            aria-label={`Tap the glowing ${relicDef.name} on the island to open controls, or hold to move it`}
+            className={`pointer-events-auto min-h-[44px] px-4 inline-flex items-center gap-2 text-xs sm:text-sm font-medium tracking-tight transition-opacity hover:opacity-100 ${heroSubClass}`}
           >
-            <Focus className="h-3.5 w-3.5 text-emerald-500 shrink-0" aria-hidden="true" />
-            <span className="font-semibold truncate">{focusedSubDef.name}</span>
-            <button
-              type="button"
-              onClick={() => onFocusSubIsland(null)}
-              className={`min-h-[36px] px-2.5 inline-flex items-center gap-1 rounded-xl text-xs font-semibold transition-colors ${
-                isDarkSky
-                  ? 'bg-emerald-500/22 text-emerald-200 hover:bg-emerald-500/32'
-                  : 'bg-emerald-700 text-white hover:bg-emerald-800'
-              }`}
-            >
-              <RotateCcw className="h-3 w-3 shrink-0" aria-hidden="true" />
-              <span>Main Island</span>
-            </button>
-          </div>
+            <Sparkles className="h-3.5 w-3.5 text-amber-400 shrink-0" aria-hidden="true" />
+            <span>Tap relic for controls · Hold to move</span>
+          </button>
         )}
 
-        {/* Collapsible Minimalist Terrarium Dock */}
-        {!dockExpanded ? (
+        {/* Relic Menu: Clean, Simple, Plain-Language Control Hub */}
+        {showExpandedRelicMenu && (
           <nav
-            aria-label="Terrarium summary and quick actions"
-            className={`pointer-events-auto shrink-0 w-full max-w-md sm:w-auto sm:min-w-[400px] sm:max-w-xl rounded-2xl border px-2.5 py-1.5 flex items-center justify-between gap-2 transition-shadow duration-200 motion-reduce:transition-none ${glassBarClass} ${
+            aria-label="Island Relic Menu"
+            className={`atoll-enter pointer-events-auto shrink-0 w-full max-w-md md:max-w-xl max-h-[76dvh] overflow-y-auto rounded-3xl border px-4 py-3.5 sm:px-5 sm:py-4 space-y-3 ${panelSurfaceClass} ${
               hudCue && (hudCue.kind === 'emerge' || hudCue.kind === 'biome' || hudCue.kind === 'milestone')
                 ? 'ring-2 ring-emerald-500/40'
                 : ''
             }`}
           >
-            <button
-              type="button"
-              onClick={() => setDockExpanded(true)}
-              aria-label="Expand tending controls"
-              aria-expanded={false}
-              className={`flex-1 min-w-0 min-h-[42px] px-2 py-1 rounded-xl text-left transition-colors ${subtleHoverClass}`}
-            >
-              <div className="flex items-baseline justify-between gap-2">
-                <span className="font-display text-xs sm:text-sm font-semibold tracking-tight truncate">
-                  {compactLayerSummary}
-                </span>
-                <span
-                  className={`text-xs shrink-0 tabular-nums ${
-                    previewLayer === null && gateStatus.blockedByThreshold
-                      ? isDarkSky
-                        ? 'text-amber-300 font-semibold'
-                        : 'text-amber-700 font-semibold'
-                      : textMutedClass
-                  }`}
-                >
-                  {previewLayer !== null
-                    ? 'Preview'
-                    : gateStatus.blockedByThreshold
-                      ? 'Gate Needed'
-                      : nextSlotMeta
-                        ? `${Math.round(progressPct)}%`
-                        : `${harmonyRank} · ${island.discoveredMilestones.length}/3`}
-                  {hasPendingChoice && !gateStatus.blockedByThreshold ? ' · Choice' : ''}
-                </span>
-              </div>
-              <div
-                className={`mt-1 h-1 w-full rounded-full overflow-hidden ${
-                  isDarkSky ? 'bg-white/12' : 'bg-slate-900/10'
-                }`}
-              >
-                <div
-                  className={`h-full w-full origin-left rounded-full transition-transform duration-300 motion-reduce:transition-none ${
-                    previewLayer === null && gateStatus.blockedByThreshold
-                      ? 'bg-amber-500'
-                      : 'bg-emerald-500'
-                  }`}
-                  style={{ transform: `scaleX(${progressPct / 100})` }}
-                />
-              </div>
-            </button>
-
-            <div className="flex items-center gap-1.5 shrink-0">
-              <button
-                type="button"
-                onClick={() => onTend('nurture')}
-                aria-label={
-                  isRechargingAll
-                    ? `Tending recharging, ready in ${nextChargeWait} seconds`
-                    : `Nurture the developing layer (${island.tendCharges} of ${MAX_TEND_CHARGES} tends remaining)`
-                }
-                className={`min-h-[42px] px-3 sm:px-3.5 inline-flex items-center gap-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition-transform duration-150 active:scale-95 motion-reduce:active:scale-100 ${
-                  isRechargingAll
-                    ? isDarkSky
-                      ? 'bg-slate-800 text-slate-300 hover:bg-slate-700'
-                      : 'bg-slate-200 text-slate-700 hover:bg-slate-300'
-                    : isDarkSky
-                      ? 'bg-emerald-500 text-slate-950 hover:bg-emerald-400'
-                      : 'bg-slate-900 text-white hover:bg-slate-800'
-                }`}
-              >
-                <Sparkles className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                <span className="tabular-nums">
-                  {isRechargingAll
-                    ? `Wait ${nextChargeWait}s`
-                    : island.tendCharges < MAX_TEND_CHARGES
-                      ? `Nurture · ${island.tendCharges}/${MAX_TEND_CHARGES}`
-                      : 'Nurture'}
-                </span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setDockExpanded(true)}
-                aria-label="Expand tending drawer"
-                aria-expanded={false}
-                className={`min-h-[42px] px-2.5 sm:px-3 inline-flex items-center gap-1 rounded-xl border text-xs font-semibold whitespace-nowrap transition-colors ${
-                  isDarkSky
-                    ? 'border-white/15 bg-white/6 hover:bg-white/12 text-slate-100'
-                    : 'border-slate-900/12 bg-slate-900/4 hover:bg-slate-900/8 text-slate-800'
-                }`}
-              >
-                <span>Tend</span>
-                <ChevronUp className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              </button>
-            </div>
-          </nav>
-        ) : (
-          <nav
-            aria-label="Terrarium tending controls"
-            className={`pointer-events-auto shrink-0 w-full max-w-md md:max-w-xl lg:max-w-2xl rounded-3xl border px-3.5 py-3 space-y-2.5 transition-shadow duration-300 motion-reduce:transition-none ${panelSurfaceClass} ${
-              hudCue && (hudCue.kind === 'emerge' || hudCue.kind === 'biome' || hudCue.kind === 'milestone')
-                ? 'ring-2 ring-emerald-500/40'
-                : ''
-            }`}
-          >
-            {/* Island Context + Habitat Conditions + Collapse Header */}
+            {/* Simple Header */}
             <div className="flex items-start justify-between gap-2">
               <div className="min-w-0">
-                <p className={`text-xs font-medium leading-snug ${textMutedClass} tabular-nums`}>
-                  {biomeLabel} · {timeInfo.formattedTime} · {resolvedWeatherLabel} · {health.label} ({health.score}%)
-                  {inHarmony && (
-                    <span
-                      className={`font-semibold ${
-                        isDarkSky ? 'text-emerald-300' : 'text-emerald-700'
-                      }`}
-                    >
-                      {' · +15% Harmony'}
-                    </span>
-                  )}
-                </p>
-                <p className="text-xs opacity-85 leading-snug tabular-nums mt-0.5">
-                  Moisture {Math.round(island.conditions.moisture)}% · Shelter {Math.round(island.conditions.shelter)}% · Fertility {Math.round(island.conditions.fertility)}% · Tends {island.tendCharges}/{MAX_TEND_CHARGES}
-                  {island.tendCharges < MAX_TEND_CHARGES && nextChargeWait > 0
-                    ? ` (+1 in ${nextChargeWait}s)`
-                    : ''}
+                <h2 className="font-display text-base sm:text-lg font-semibold leading-tight truncate">
+                  {island.islandName}
+                </h2>
+                <p className={`mt-0.5 text-xs leading-snug ${textMutedClass}`}>
+                  {relicDef.name} · {biomeLabel} · {health.label}
                 </p>
               </div>
-              <div className="flex items-center gap-1 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => onOpenEcology('journal')}
-                  aria-label="Open Biome Field Journal"
-                  className={`min-h-[38px] px-2.5 inline-flex items-center gap-1 rounded-xl text-xs font-semibold whitespace-nowrap transition-colors ${accentLinkClass}`}
-                >
-                  <BookOpen className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                  <span className="tabular-nums">
-                    Journal {island.discoveredMilestones.length}/3
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setDockExpanded(false)}
-                  aria-label="Collapse tending controls"
-                  aria-expanded={true}
-                  className={`min-h-[38px] px-2 inline-flex items-center gap-1 rounded-xl text-xs font-semibold whitespace-nowrap transition-colors ${subtleHoverClass}`}
-                >
-                  <span className="hidden sm:inline">Minimize</span>
-                  <ChevronDown className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                </button>
+              <button
+                type="button"
+                onClick={onCloseRelicMenu}
+                aria-label="Hide menu and view island"
+                className={`min-h-[44px] min-w-[44px] -mr-1.5 -mt-1 flex items-center justify-center rounded-2xl shrink-0 transition-colors ${subtleHoverClass}`}
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+
+            {/* 4 Clear Readouts */}
+            <div
+              className={`grid grid-cols-4 gap-1.5 rounded-2xl border px-2.5 py-2 text-center tabular-nums ${
+                isDarkSky ? 'bg-slate-900/70 border-white/10' : 'bg-slate-50 border-slate-900/8'
+              }`}
+            >
+              <div>
+                <div className={`text-[11px] ${textMutedClass}`}>Water</div>
+                <div className="text-xs sm:text-sm font-semibold">
+                  {Math.round(island.conditions.moisture)}%
+                </div>
+              </div>
+              <div>
+                <div className={`text-[11px] ${textMutedClass}`}>Shelter</div>
+                <div className="text-xs sm:text-sm font-semibold">
+                  {Math.round(island.conditions.shelter)}%
+                </div>
+              </div>
+              <div>
+                <div className={`text-[11px] ${textMutedClass}`}>Soil</div>
+                <div className="text-xs sm:text-sm font-semibold">
+                  {Math.round(island.conditions.fertility)}%
+                </div>
+              </div>
+              <div>
+                <div className={`text-[11px] ${textMutedClass}`}>Tends</div>
+                <div className="text-xs sm:text-sm font-semibold">
+                  {island.tendCharges}/{MAX_TEND_CHARGES}
+                  {island.tendCharges < MAX_TEND_CHARGES && nextChargeWait > 0 && (
+                    <span className={`block text-[10px] font-normal ${textMutedClass}`}>
+                      +1 in {nextChargeWait}s
+                    </span>
+                  )}
+                </div>
               </div>
             </div>
 
-            {/* Developing Layer Indicator + Living Gate Requirements */}
+            {/* Next Layer Goal */}
             <div className="space-y-1.5">
               <button
                 type="button"
                 onClick={() => onOpenEcology('layers')}
-                aria-label="Open 10-layer guide"
-                className="w-full text-left rounded-xl px-2 py-1.5 transition-colors hover:bg-current/5 active:scale-[0.99] motion-reduce:active:scale-100"
+                aria-label="Open Layers and Builds"
+                className="w-full text-left rounded-xl px-1.5 py-1 transition-colors hover:bg-current/5"
               >
-                <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
-                  <div className="font-display text-sm font-semibold tracking-tight leading-snug">
+                <div className="flex flex-wrap items-baseline justify-between gap-2">
+                  <span className="font-display text-sm font-semibold">
                     {previewLayer !== null
-                      ? `Preview ${displayLayer}/10 · ${activeOption?.title ?? activeSlotMeta.name}`
+                      ? `Preview · Layer ${displayLayer}/10 (${activeOption?.title ?? activeSlotMeta.name})`
                       : nextSlotMeta
-                        ? `Developing ${nextSlotMeta.slot}/10 · ${nextSlotMeta.name}`
-                        : `Layer 10/10 · ${activeOption?.title ?? activeSlotMeta.name}`}
-                  </div>
-                  <span className={`inline-flex items-center gap-1 text-xs shrink-0 tabular-nums ${accentLinkClass}`}>
-                    <span>
-                      {previewLayer !== null
-                        ? activeSlotMeta.name
-                        : gateStatus.blockedByThreshold
-                          ? 'Gate Needed'
-                          : nextSlotMeta
-                            ? `${Math.round(progressPct)}%`
-                            : harmonyRank}
-                    </span>
-                    <span>· Guide</span>
+                        ? `Next: ${nextSlotMeta.name} (${nextSlotMeta.slot}/10)`
+                        : `Max Layer 10/10 · ${harmonyRank}`}
+                  </span>
+                  <span className={`text-xs font-semibold tabular-nums ${accentLinkClass}`}>
+                    {previewLayer !== null
+                      ? 'Preview'
+                      : gateStatus.blockedByThreshold
+                        ? 'Needs Care'
+                        : nextSlotMeta
+                          ? `${Math.round(progressPct)}%`
+                          : 'See All'}
                   </span>
                 </div>
                 <div
@@ -1248,10 +914,8 @@ export function AtollHud({
               </button>
 
               {previewLayer === null && gateStatus.requirements.length > 0 && (
-                <div className="px-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs leading-snug">
-                  <span className={`font-semibold ${textMutedClass}`}>
-                    Gate {gateStatus.nextSlot}/10:
-                  </span>
+                <div className="px-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+                  <span className={`font-semibold ${textMutedClass}`}>Needs:</span>
                   {gateStatus.requirements.map((req) => (
                     <span
                       key={req.id}
@@ -1277,11 +941,11 @@ export function AtollHud({
               )}
             </div>
 
-            {/* Branch Option Selector */}
+            {/* Optional Layer Choice */}
             {previewLayer === null && developing.slot && developing.options.length > 1 && (
-              <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-                <span className="text-xs font-medium opacity-75 shrink-0 mr-0.5">
-                  {developing.slot === 3 ? 'Biome fork:' : 'Steer:'}
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className={`text-xs font-medium mr-0.5 ${textMutedClass}`}>
+                  {developing.slot === 3 ? 'Biome:' : 'Choose:'}
                 </span>
                 {developing.options.map((opt) => {
                   const chosen = developing.selectedId === opt.id;
@@ -1291,7 +955,7 @@ export function AtollHud({
                       type="button"
                       aria-pressed={chosen}
                       onClick={() => onChooseBranch(developing.slot!, opt.id)}
-                      className={`min-h-[44px] sm:min-h-[40px] px-3 py-1.5 flex items-center gap-1 rounded-xl text-xs font-medium leading-tight whitespace-nowrap transition-transform duration-150 active:scale-[0.96] motion-reduce:active:scale-100 ${
+                      className={`min-h-[44px] px-3 py-1.5 flex items-center gap-1 rounded-xl text-xs font-medium whitespace-nowrap transition-transform duration-150 active:scale-[0.96] motion-reduce:active:scale-100 ${
                         chosen
                           ? isDarkSky
                             ? 'bg-emerald-500 text-slate-950 font-semibold'
@@ -1309,22 +973,16 @@ export function AtollHud({
               </div>
             )}
 
-            {/* Late-game Village Plot, Unique Landmark & Sub-Islands Shortcut */}
+            {/* Late-Game Quick Extras (only appear once unlocked at Layer 9–10) */}
             {previewLayer === null && displayLayer >= 9 && (
-              <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+              <div className="flex flex-wrap items-center gap-1.5">
                 <button
                   type="button"
                   onClick={() => onOpenEcology('layers')}
-                  className={`min-h-[42px] px-3 py-1.5 inline-flex items-center gap-1.5 rounded-xl border text-xs font-semibold transition-colors ${
-                    isDarkSky
-                      ? 'bg-slate-800/80 border-white/12 text-slate-100 hover:bg-slate-800'
-                      : 'bg-slate-100 border-slate-200 text-slate-800 hover:bg-slate-200/80'
-                  }`}
+                  className={`min-h-[44px] px-3 py-1.5 inline-flex items-center gap-1.5 rounded-xl border text-xs font-semibold transition-colors ${secondaryBtnClass}`}
                 >
                   <Layers className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                  <span className="tabular-nums">
-                    Village {villageBuilds.length}/3 &amp; Landmark
-                  </span>
+                  <span className="tabular-nums">Village ({villageBuilds.length}/3)</span>
                 </button>
 
                 {displayLayer >= 10 && displayOptions[10] === 'legacy_stone_observatory' && (
@@ -1332,7 +990,7 @@ export function AtollHud({
                     type="button"
                     aria-pressed={starryNightFx}
                     onClick={onToggleStarryNightFx}
-                    className={`min-h-[42px] px-3 py-1.5 inline-flex items-center gap-1.5 rounded-xl text-xs font-semibold transition-colors ${
+                    className={`min-h-[44px] px-3 py-1.5 inline-flex items-center gap-1.5 rounded-xl text-xs font-semibold transition-colors ${
                       starryNightFx
                         ? isDarkSky
                           ? 'bg-indigo-400 text-slate-950 hover:bg-indigo-300'
@@ -1351,7 +1009,7 @@ export function AtollHud({
                   <button
                     type="button"
                     onClick={() => onOpenEcology('layers')}
-                    className={`min-h-[42px] px-3 py-1.5 inline-flex items-center gap-1.5 rounded-xl text-xs font-semibold transition-colors ${
+                    className={`min-h-[44px] px-3 py-1.5 inline-flex items-center gap-1.5 rounded-xl text-xs font-semibold transition-colors ${
                       isDarkSky
                         ? 'bg-emerald-500/20 text-emerald-200 hover:bg-emerald-500/30'
                         : 'bg-emerald-100 text-emerald-950 hover:bg-emerald-200/80'
@@ -1363,31 +1021,9 @@ export function AtollHud({
                     </span>
                   </button>
                 )}
-              </div>
-            )}
 
-            {/* Quick Camera Focus Chips for Grown Sub-Islands */}
-            {previewLayer === null &&
-              displayLayer >= 10 &&
-              island.grownSubIslands.length > 0 && (
-                <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-                  <button
-                    type="button"
-                    aria-pressed={focusSubIslandId === null}
-                    onClick={() => onFocusSubIsland(null)}
-                    className={`min-h-[38px] px-2.5 py-1 rounded-xl text-xs font-semibold transition-colors ${
-                      focusSubIslandId === null
-                        ? isDarkSky
-                          ? 'bg-emerald-500 text-slate-950'
-                          : 'bg-emerald-700 text-white'
-                        : isDarkSky
-                          ? 'bg-slate-800 text-slate-200 hover:bg-slate-700'
-                          : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-                    }`}
-                  >
-                    Main Isle
-                  </button>
-                  {island.grownSubIslands.map((subId) => {
+                {displayLayer >= 10 &&
+                  island.grownSubIslands.map((subId) => {
                     const def = SUB_ISLAND_CATALOG.find((s) => s.id === subId);
                     if (!def) return null;
                     const focused = focusSubIslandId === subId;
@@ -1397,7 +1033,7 @@ export function AtollHud({
                         type="button"
                         aria-pressed={focused}
                         onClick={() => onFocusSubIsland(focused ? null : subId)}
-                        className={`min-h-[38px] px-2.5 py-1 inline-flex items-center gap-1.5 rounded-xl text-xs font-semibold transition-colors ${
+                        className={`min-h-[44px] px-3 py-1.5 inline-flex items-center gap-1.5 rounded-xl text-xs font-semibold transition-colors ${
                           focused
                             ? isDarkSky
                               ? 'bg-emerald-500 text-slate-950'
@@ -1407,25 +1043,25 @@ export function AtollHud({
                               : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
                         }`}
                       >
-                        <Focus className="h-3 w-3 shrink-0" aria-hidden="true" />
+                        <Focus className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                         <span>{def.name}</span>
                       </button>
                     );
                   })}
-                </div>
-              )}
+              </div>
+            )}
 
-            {/* Terrarium Actions */}
+            {/* 4 Big Simple Tend Buttons */}
             <div className="grid grid-cols-4 gap-1.5">
               <button
                 type="button"
                 onClick={() => onTend('moisture')}
                 aria-label={
                   needsMoistureGate
-                    ? 'Mist island to adjust moisture (needed for next Living Gate)'
-                    : 'Mist island to adjust moisture'
+                    ? 'Add mist to raise water (needed for next layer)'
+                    : 'Add mist to adjust water'
                 }
-                className={`min-h-[48px] px-1.5 sm:px-2.5 py-1.5 flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 rounded-2xl text-[11px] sm:text-xs font-semibold leading-tight transition-transform duration-150 active:scale-95 motion-reduce:active:scale-100 ${
+                className={`min-h-[48px] px-2 py-1.5 flex items-center justify-center gap-1.5 rounded-2xl text-xs font-semibold transition-transform duration-150 active:scale-95 motion-reduce:active:scale-100 ${
                   isDarkSky
                     ? 'bg-sky-400/20 text-sky-200 hover:bg-sky-400/30'
                     : 'bg-sky-100 text-sky-950 hover:bg-sky-200/80'
@@ -1437,9 +1073,8 @@ export function AtollHud({
                     : ''
                 } ${isRechargingAll ? 'opacity-70' : ''}`}
               >
-                <Droplets className="h-3.5 w-3.5 shrink-0" />
+                <Droplets className="h-4 w-4 shrink-0" aria-hidden="true" />
                 <span>Mist</span>
-                <span className="hidden sm:inline text-[10px] opacity-55 font-normal">M</span>
               </button>
 
               <button
@@ -1447,10 +1082,10 @@ export function AtollHud({
                 onClick={() => onTend('shelter')}
                 aria-label={
                   needsShelterGate
-                    ? 'Add shelter and steady canopy windbreak (needed for next Living Gate)'
-                    : 'Add shelter and steady canopy windbreak'
+                    ? 'Add shelter (needed for next layer)'
+                    : 'Add shelter'
                 }
-                className={`min-h-[48px] px-1.5 sm:px-2.5 py-1.5 flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 rounded-2xl text-[11px] sm:text-xs font-semibold leading-tight transition-transform duration-150 active:scale-95 motion-reduce:active:scale-100 ${
+                className={`min-h-[48px] px-2 py-1.5 flex items-center justify-center gap-1.5 rounded-2xl text-xs font-semibold transition-transform duration-150 active:scale-95 motion-reduce:active:scale-100 ${
                   isDarkSky
                     ? 'bg-amber-400/20 text-amber-200 hover:bg-amber-400/30'
                     : 'bg-amber-100 text-amber-950 hover:bg-amber-200/80'
@@ -1462,9 +1097,8 @@ export function AtollHud({
                     : ''
                 } ${isRechargingAll ? 'opacity-70' : ''}`}
               >
-                <Shield className="h-3.5 w-3.5 shrink-0" />
+                <Shield className="h-4 w-4 shrink-0" aria-hidden="true" />
                 <span>Shelter</span>
-                <span className="hidden sm:inline text-[10px] opacity-55 font-normal">S</span>
               </button>
 
               <button
@@ -1472,10 +1106,10 @@ export function AtollHud({
                 onClick={() => onTend('soil')}
                 aria-label={
                   needsFertilityGate
-                    ? 'Enrich living soil (needed for next Living Gate)'
-                    : 'Enrich living soil'
+                    ? 'Enrich soil (needed for next layer)'
+                    : 'Enrich soil'
                 }
-                className={`min-h-[48px] px-1.5 sm:px-2.5 py-1.5 flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 rounded-2xl text-[11px] sm:text-xs font-semibold leading-tight transition-transform duration-150 active:scale-95 motion-reduce:active:scale-100 ${
+                className={`min-h-[48px] px-2 py-1.5 flex items-center justify-center gap-1.5 rounded-2xl text-xs font-semibold transition-transform duration-150 active:scale-95 motion-reduce:active:scale-100 ${
                   isDarkSky
                     ? 'bg-teal-400/20 text-teal-200 hover:bg-teal-400/30'
                     : 'bg-teal-100 text-teal-950 hover:bg-teal-200/80'
@@ -1487,9 +1121,8 @@ export function AtollHud({
                     : ''
                 } ${isRechargingAll ? 'opacity-70' : ''}`}
               >
-                <Sprout className="h-3.5 w-3.5 shrink-0" />
+                <Sprout className="h-4 w-4 shrink-0" aria-hidden="true" />
                 <span>Soil</span>
-                <span className="hidden sm:inline text-[10px] opacity-55 font-normal">F</span>
               </button>
 
               <button
@@ -1497,10 +1130,10 @@ export function AtollHud({
                 onClick={() => onTend('nurture')}
                 aria-label={
                   isRechargingAll
-                    ? `Tending recharging, ready in ${nextChargeWait} seconds`
-                    : `Encourage the developing layer (${island.tendCharges} of ${MAX_TEND_CHARGES} tends remaining)`
+                    ? `Tends recharging, ready in ${nextChargeWait} seconds`
+                    : `Grow the next layer (${island.tendCharges} of ${MAX_TEND_CHARGES} tends left)`
                 }
-                className={`min-h-[48px] px-1.5 sm:px-2.5 py-1.5 flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 rounded-2xl text-[11px] sm:text-xs font-semibold leading-tight transition-transform duration-150 active:scale-95 motion-reduce:active:scale-100 ${
+                className={`min-h-[48px] px-2 py-1.5 flex items-center justify-center gap-1.5 rounded-2xl text-xs font-semibold transition-transform duration-150 active:scale-95 motion-reduce:active:scale-100 ${
                   isRechargingAll
                     ? isDarkSky
                       ? 'bg-slate-800 text-slate-300 hover:bg-slate-700'
@@ -1510,13 +1143,87 @@ export function AtollHud({
                       : 'bg-slate-900 text-white hover:bg-slate-800'
                 }`}
               >
-                <Sparkles className="h-3.5 w-3.5 shrink-0" />
+                <Sparkles className="h-4 w-4 shrink-0" aria-hidden="true" />
                 <span className="tabular-nums">
-                  {isRechargingAll ? `Wait ${nextChargeWait}s` : 'Nurture'}
+                  {isRechargingAll ? `Wait ${nextChargeWait}s` : 'Grow'}
                 </span>
-                {!isRechargingAll && (
-                  <span className="hidden sm:inline text-[10px] opacity-60 font-normal">N</span>
-                )}
+              </button>
+            </div>
+
+            {/* Clean Plain-Language Navigation Grid */}
+            <div className="pt-2 border-t border-current/10 flex flex-wrap gap-1.5">
+              <button
+                type="button"
+                onClick={() => onOpenEcology('layers')}
+                className={`min-h-[44px] px-3 inline-flex items-center gap-1.5 rounded-xl border text-xs font-medium transition-colors ${secondaryBtnClass}`}
+              >
+                <Layers className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>Layers &amp; Builds</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => onOpenEcology('journal')}
+                className={`min-h-[44px] px-3 inline-flex items-center gap-1.5 rounded-xl border text-xs font-medium transition-colors ${secondaryBtnClass}`}
+              >
+                <BookOpen className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span className="tabular-nums">
+                  Discoveries ({archipelagoMilestones.length}/{MILESTONE_CATALOG.length})
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => onOpenEcology('chronicle')}
+                className={`min-h-[44px] px-3 inline-flex items-center gap-1.5 rounded-xl border text-xs font-medium transition-colors ${secondaryBtnClass}`}
+              >
+                <History className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>History</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => onOpenEcology('islands')}
+                className={`min-h-[44px] px-3 inline-flex items-center gap-1.5 rounded-xl border text-xs font-medium transition-colors ${secondaryBtnClass}`}
+              >
+                <Compass className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span className="tabular-nums">Islands ({islandCount})</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={onOpenNewIsland}
+                className={`min-h-[44px] px-3 inline-flex items-center gap-1.5 rounded-xl border text-xs font-medium transition-colors ${secondaryBtnClass}`}
+              >
+                <Plus className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>New Island</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={onToggleDebug}
+                className={`min-h-[44px] px-3 inline-flex items-center gap-1.5 rounded-xl border text-xs font-medium transition-colors ${secondaryBtnClass}`}
+              >
+                <SlidersHorizontal className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>Time &amp; Weather</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={onResetCamera}
+                className={`min-h-[44px] px-3 inline-flex items-center gap-1.5 rounded-xl border text-xs font-medium transition-colors ${secondaryBtnClass}`}
+              >
+                <RotateCcw className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>Reset View</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={onRequestExit}
+                className={`min-h-[44px] px-3 inline-flex items-center gap-1.5 rounded-xl border text-xs font-medium transition-colors ${secondaryBtnClass}`}
+              >
+                <LogOut className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>Save &amp; Exit</span>
               </button>
             </div>
           </nav>

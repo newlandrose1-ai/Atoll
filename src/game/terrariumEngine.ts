@@ -12,6 +12,7 @@ import {
   MAX_SUB_ISLANDS,
   MILESTONE_CATALOG,
   MIN_LAYER,
+  pickRandomStartingRelic,
   resolveOptionForSlot,
   STACK_DEFS,
   SUB_ISLAND_CATALOG,
@@ -19,6 +20,11 @@ import {
   VILLAGE_BUILD_CATALOG,
   VILLAGE_BUILD_LIMIT,
 } from './layerCatalog';
+import {
+  DEFAULT_RELIC_POSITION,
+  getRelicPlacementContextForIsland,
+  resolveRelicPosition,
+} from './relicPlacement';
 import { evaluateWeatherCycle } from './weatherCycle';
 import {
   ArchipelagoPerkDef,
@@ -34,6 +40,7 @@ import {
   MilestoneDef,
   StabilityPhase,
   StackId,
+  StartingRelicId,
   SubIslandId,
   TendAction,
   TerrariumAppState,
@@ -617,6 +624,7 @@ export function getVitalityFactor(
 export function createIsland(options?: {
   stackId?: StackId;
   preferredBiome?: BiomeId | null;
+  startingRelic?: StartingRelicId;
   name?: string;
   seed?: number;
   nowMs?: number;
@@ -628,6 +636,7 @@ export function createIsland(options?: {
     options?.seed ?? Math.floor((nowMs % 100000) + Math.random() * 90000);
   const stackId: StackId = options?.stackId ?? 'stillwater';
   const preferredBiome: BiomeId | null = options?.preferredBiome ?? null;
+  const startingRelic: StartingRelicId = options?.startingRelic ?? pickRandomStartingRelic();
   const idx = (options?.indexHint ?? Math.abs(seed)) % ISLAND_NAMES.length;
   const islandName = options?.name?.trim() || ISLAND_NAMES[idx];
   const perks = options?.archipelagoMilestones ?? [];
@@ -665,6 +674,8 @@ export function createIsland(options?: {
     islandId: `isle_${nowMs.toString(36)}_${(seed % 9973).toString(36)}`,
     islandName,
     seed,
+    startingRelic,
+    relicPosition: { ...DEFAULT_RELIC_POSITION },
     stackId,
     preferredBiome,
     biomeId: null,
@@ -778,7 +789,7 @@ function unlockGatedLayers(
     };
   }
 
-  return current;
+  return current !== island ? ensureValidRelicPosition(current) : current;
 }
 
 /**
@@ -1077,10 +1088,10 @@ export function toggleVillageBuild(
   }
 
   return {
-    island: {
+    island: ensureValidRelicPosition({
       ...island,
       villageBuilds: [...current, buildId],
-    },
+    }),
     status: 'added',
   };
 }
@@ -1097,7 +1108,7 @@ export function applySettlementPreset(
   if (island.unlockedLayer < 9) {
     return setBranchChoice(island, 9, settlementOptionId);
   }
-  return {
+  return ensureValidRelicPosition({
     ...island,
     selectedOptions: {
       ...island.selectedOptions,
@@ -1107,7 +1118,7 @@ export function applySettlementPreset(
       0,
       VILLAGE_BUILD_LIMIT,
     ),
-  };
+  });
 }
 
 /**
@@ -1128,13 +1139,48 @@ export function selectUniqueMonument(
     return island;
   }
 
-  return {
+  return ensureValidRelicPosition({
     ...island,
     selectedOptions: {
       ...island.selectedOptions,
       10: optionId,
     },
     starryNightFx: optionId === 'legacy_stone_observatory' ? island.starryNightFx : false,
+  });
+}
+
+function ensureValidRelicPosition(island: TerrariumIslandState): TerrariumIslandState {
+  const cur = island.relicPosition ?? DEFAULT_RELIC_POSITION;
+  const resolved = resolveRelicPosition(
+    cur.x,
+    cur.z,
+    getRelicPlacementContextForIsland(island),
+  );
+  if (Math.abs(resolved.x - cur.x) < 1e-4 && Math.abs(resolved.z - cur.z) < 1e-4) {
+    return island;
+  }
+  return {
+    ...island,
+    relicPosition: resolved,
+  };
+}
+
+/**
+ * Repositions the Starting Relic on the island map while enforcing perimeter and obstacle clearance.
+ */
+export function setStartingRelicPosition(
+  island: TerrariumIslandState,
+  x: number,
+  z: number,
+): TerrariumIslandState {
+  const resolved = resolveRelicPosition(x, z, getRelicPlacementContextForIsland(island));
+  const cur = island.relicPosition ?? DEFAULT_RELIC_POSITION;
+  if (Math.abs(resolved.x - cur.x) < 1e-4 && Math.abs(resolved.z - cur.z) < 1e-4) {
+    return island;
+  }
+  return {
+    ...island,
+    relicPosition: resolved,
   };
 }
 
@@ -1534,7 +1580,7 @@ export function debugSetLayer(
       trimmedSelected[slot] = island.selectedOptions[slot];
     }
   }
-  return {
+  return ensureValidRelicPosition({
     ...island,
     unlockedLayer: targetLayer,
     biomeId: targetLayer < 3 ? null : island.biomeId,
@@ -1544,7 +1590,7 @@ export function debugSetLayer(
     maxLayerThrivingMs: targetLayer < 10 ? 0 : island.maxLayerThrivingMs,
     grownSubIslands: targetLayer < 10 ? [] : island.grownSubIslands,
     lastSimulatedAt: nowMs,
-  };
+  });
 }
 
 function mergeArchipelagoMilestones(

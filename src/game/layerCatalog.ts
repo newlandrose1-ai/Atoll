@@ -9,6 +9,8 @@ import {
   MilestoneDef,
   StackDef,
   StackId,
+  StartingRelicDef,
+  StartingRelicId,
   SubIslandDef,
   VillageBuildDef,
   VillageBuildId,
@@ -70,6 +72,39 @@ export const SUB_ISLAND_CATALOG: readonly SubIslandDef[] = [
     },
   },
 ];
+
+export const STARTING_RELIC_CATALOG: readonly StartingRelicDef[] = [
+  {
+    id: 'golden_crescent',
+    name: 'Golden Crescent & Altar',
+    shortName: 'Golden Crescent',
+    subtitle: 'Sunlit golden crescent moon poised above a carved stone altar',
+    accentHex: '#f4c563',
+  },
+  {
+    id: 'crystal_geode',
+    name: 'Geode & Crystal Structure',
+    shortName: 'Crystal Geode',
+    subtitle: 'Split mineral geode housing luminous faceted quartz spires',
+    accentHex: '#7de8dc',
+  },
+  {
+    id: 'copper_monolith',
+    name: 'Primeval Copper Relic',
+    shortName: 'Copper Relic',
+    subtitle: 'Ancient humming bronze-copper rings with warm rune resonance',
+    accentHex: '#e3905a',
+  },
+];
+
+export function getStartingRelicDef(id: StartingRelicId): StartingRelicDef {
+  return STARTING_RELIC_CATALOG.find((r) => r.id === id) ?? STARTING_RELIC_CATALOG[0];
+}
+
+export function pickRandomStartingRelic(): StartingRelicId {
+  const idx = Math.floor(Math.random() * STARTING_RELIC_CATALOG.length);
+  return STARTING_RELIC_CATALOG[idx].id;
+}
 
 export const VILLAGE_BUILD_CATALOG: readonly VillageBuildDef[] = [
   {

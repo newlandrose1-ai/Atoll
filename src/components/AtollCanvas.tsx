@@ -2,7 +2,17 @@ import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { pauseWeatherAmbientAudio, updateWeatherAmbientAudio } from '../audio/soundscape';
+import {
+  pauseRelicHumAudio,
+  pauseWeatherAmbientAudio,
+  playRelicMoveSound,
+  updateRelicHumAudio,
+  updateWeatherAmbientAudio,
+} from '../audio/soundscape';
+import {
+  RelicPlacementContext,
+  resolveRelicPosition,
+} from '../game/relicPlacement';
 import { evaluateWeatherCycle } from '../game/weatherCycle';
 import { createIslandBase } from '../three/islandBase';
 import {
@@ -12,11 +22,17 @@ import {
 } from '../three/layers/buildLayers';
 import { createMaterialLibrary } from '../three/materials';
 import { createSkySystem, getHoursFloat, getNightAmount, getTimeInfo } from '../three/sky';
+import {
+  createStartingRelicSystem,
+  StartingRelicController,
+} from '../three/startingRelic';
 import { createSubIslandsSystem, SubIslandsController } from '../three/subIslands';
 import {
   BiomeId,
   ConditionSnapshot,
   LayerSlot,
+  RelicPosition,
+  StartingRelicId,
   SubIslandId,
   TimeInfo,
   VillageBuildId,
@@ -29,6 +45,9 @@ export type CanvasFeedbackSignal = TerrariumFeedbackCue & { seq: number };
 interface AtollCanvasProps {
   layer: number;
   selectedOptions: Partial<Record<LayerSlot, string>>;
+  startingRelic: StartingRelicId;
+  relicPosition: RelicPosition;
+  relicMenuOpen: boolean;
   villageBuilds: readonly VillageBuildId[];
   starryNightFx: boolean;
   grownSubIslands?: readonly SubIslandId[];
@@ -47,6 +66,9 @@ interface AtollCanvasProps {
   resetCameraSignal: number;
   feedbackSignal?: CanvasFeedbackSignal | null;
   onTimeUpdate: (info: TimeInfo) => void;
+  onTapRelic?: () => void;
+  onMoveRelic?: (pos: RelicPosition) => void;
+  onRelicDragStateChange?: (dragging: boolean) => void;
   onTapObservatory?: () => void;
   onInteractSubIsland?: (id: SubIslandId) => void;
 }
@@ -74,6 +96,9 @@ function computeInitialCameraPos(aspect: number): THREE.Vector3 {
 export function AtollCanvas({
   layer,
   selectedOptions,
+  startingRelic,
+  relicPosition,
+  relicMenuOpen,
   villageBuilds,
   starryNightFx,
   grownSubIslands = [],
@@ -92,6 +117,9 @@ export function AtollCanvas({
   resetCameraSignal,
   feedbackSignal,
   onTimeUpdate,
+  onTapRelic,
+  onMoveRelic,
+  onRelicDragStateChange,
   onTapObservatory,
   onInteractSubIsland,
 }: AtollCanvasProps) {
@@ -107,6 +135,15 @@ export function AtollCanvas({
 
   const selectedOptionsRef = useRef(selectedOptions);
   selectedOptionsRef.current = selectedOptions;
+
+  const startingRelicRef = useRef(startingRelic);
+  startingRelicRef.current = startingRelic;
+
+  const relicPositionRef = useRef(relicPosition);
+  relicPositionRef.current = relicPosition;
+
+  const relicMenuOpenRef = useRef(relicMenuOpen);
+  relicMenuOpenRef.current = relicMenuOpen;
 
   const villageBuildsRef = useRef(villageBuilds);
   villageBuildsRef.current = villageBuilds;
@@ -156,6 +193,15 @@ export function AtollCanvas({
   const onTimeUpdateRef = useRef(onTimeUpdate);
   onTimeUpdateRef.current = onTimeUpdate;
 
+  const onTapRelicRef = useRef(onTapRelic);
+  onTapRelicRef.current = onTapRelic;
+
+  const onMoveRelicRef = useRef(onMoveRelic);
+  onMoveRelicRef.current = onMoveRelic;
+
+  const onRelicDragStateChangeRef = useRef(onRelicDragStateChange);
+  onRelicDragStateChangeRef.current = onRelicDragStateChange;
+
   const onTapObservatoryRef = useRef(onTapObservatory);
   onTapObservatoryRef.current = onTapObservatory;
 
@@ -166,14 +212,29 @@ export function AtollCanvas({
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
   const layersCtrlRef = useRef<LayersController | null>(null);
   const subIslandsCtrlRef = useRef<SubIslandsController | null>(null);
+  const relicCtrlRef = useRef<StartingRelicController | null>(null);
   const resetAnimRef = useRef(false);
   const prevFocusRef = useRef<SubIslandId | null>(focusSubIslandId);
+  const prevRelicSeedRef = useRef<number>(islandSeed);
 
   useEffect(() => {
     if (resetCameraSignal > 0) {
       resetAnimRef.current = true;
     }
   }, [resetCameraSignal]);
+
+  useEffect(() => {
+    if (relicCtrlRef.current) {
+      relicCtrlRef.current.triggerTap();
+    }
+  }, [islandSeed, startingRelic]);
+
+  useEffect(() => {
+    if (!relicCtrlRef.current) return;
+    const seedChanged = prevRelicSeedRef.current !== islandSeed;
+    prevRelicSeedRef.current = islandSeed;
+    relicCtrlRef.current.setTargetPosition(relicPosition.x, relicPosition.z, seedChanged);
+  }, [islandSeed, relicPosition.x, relicPosition.z]);
 
   useEffect(() => {
     if (prevFocusRef.current !== focusSubIslandId) {
@@ -273,6 +334,17 @@ export function AtollCanvas({
       island.triggerImpulse,
     );
     layersCtrlRef.current = layers;
+    const startingRelicCtrl = createStartingRelicSystem(
+      island.islandGroup,
+      mats,
+      isSoftwareGl,
+    );
+    startingRelicCtrl.setTargetPosition(
+      relicPositionRef.current.x,
+      relicPositionRef.current.z,
+      true,
+    );
+    relicCtrlRef.current = startingRelicCtrl;
     const subIslands = createSubIslandsSystem(scene, mats);
     subIslandsCtrlRef.current = subIslands;
 
@@ -290,14 +362,36 @@ export function AtollCanvas({
     renderer.domElement.addEventListener('webglcontextlost', handleContextLost);
     renderer.domElement.addEventListener('webglcontextrestored', handleContextRestored);
 
-    // Raycast tap detection on Observatory + Sub-Islands (distinguishes crisp tap <6px from orbit drag)
+    // Raycast tap + 300ms tap-and-hold drag on Starting Relic, Observatory & Sub-Islands
+    const HOLD_DELAY_MS = 300;
+    const HOLD_MOVE_TOLERANCE_PX = 10;
+    const TAP_MOVE_TOLERANCE_PX = 8;
+
     const raycaster = new THREE.Raycaster();
     const pointerNdc = new THREE.Vector2();
+    const dragHorizonPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -0.42);
+    const dragHitPoint = new THREE.Vector3();
+    const dragLocalPoint = new THREE.Vector3();
+    const dragPosVec = new THREE.Vector3();
+
     let downPointerId: number | null = null;
     let downX = 0;
     let downY = 0;
+    let lastClientX = 0;
+    let lastClientY = 0;
     let cursorIsPointer = false;
+    let relicHovered = false;
     let lastHoverCheckMs = 0;
+    let draggingRelicPointerId: number | null = null;
+    let lastLiveSnapPos: RelicPosition | null = null;
+    let holdCandidate: { pointerId: number; startMs: number; timerId: number } | null = null;
+
+    const getPlacementCtx = (): RelicPlacementContext => ({
+      layer: layerRef.current,
+      biomeId: biomeIdRef.current,
+      villageBuilds: villageBuildsRef.current,
+      monumentOptionId: selectedOptionsRef.current[10],
+    });
 
     const updatePointerNdc = (clientX: number, clientY: number) => {
       const rect = renderer.domElement.getBoundingClientRect();
@@ -309,19 +403,145 @@ export function AtollCanvas({
       return true;
     };
 
+    const projectPointerToIsland = (clientX: number, clientY: number): RelicPosition | null => {
+      if (!updatePointerNdc(clientX, clientY)) return null;
+      raycaster.setFromCamera(pointerNdc, camera);
+      const surfaceHits = raycaster.intersectObject(island.getSurfaceMesh(), false);
+      if (surfaceHits.length > 0) {
+        dragLocalPoint.copy(surfaceHits[0].point);
+        island.islandGroup.worldToLocal(dragLocalPoint);
+        return { x: dragLocalPoint.x, z: dragLocalPoint.z };
+      }
+      dragHorizonPlane.constant = -(0.42 + island.islandGroup.position.y);
+      if (raycaster.ray.intersectPlane(dragHorizonPlane, dragHitPoint)) {
+        dragLocalPoint.copy(dragHitPoint);
+        island.islandGroup.worldToLocal(dragLocalPoint);
+        return { x: dragLocalPoint.x, z: dragLocalPoint.z };
+      }
+      return null;
+    };
+
+    const clearHoldCandidate = () => {
+      if (holdCandidate !== null) {
+        window.clearTimeout(holdCandidate.timerId);
+        holdCandidate = null;
+        startingRelicCtrl.setHoldProgress(0);
+      }
+    };
+
+    const engageRelicDrag = (pointerId: number, clientX: number, clientY: number) => {
+      clearHoldCandidate();
+      draggingRelicPointerId = pointerId;
+      controls.enabled = false;
+      try {
+        renderer.domElement.setPointerCapture(pointerId);
+      } catch {
+        // Ignore synthetic pointer events that cannot capture
+      }
+      startingRelicCtrl.setHoldProgress(0);
+      startingRelicCtrl.setDragging(true);
+      startingRelicCtrl.setHovered(true);
+      relicHovered = true;
+      renderer.domElement.style.cursor = 'grabbing';
+      cursorIsPointer = true;
+      playRelicMoveSound(startingRelicRef.current, 'pickup');
+      onRelicDragStateChangeRef.current?.(true);
+
+      const projected = projectPointerToIsland(clientX, clientY);
+      if (projected) {
+        const snapped = resolveRelicPosition(projected.x, projected.z, getPlacementCtx());
+        lastLiveSnapPos = snapped;
+        startingRelicCtrl.setTargetPosition(snapped.x, snapped.z, false);
+      }
+    };
+
+    const finishRelicDrag = (commit: boolean) => {
+      if (draggingRelicPointerId === null) return;
+      const pid = draggingRelicPointerId;
+      draggingRelicPointerId = null;
+      try {
+        if (renderer.domElement.hasPointerCapture(pid)) {
+          renderer.domElement.releasePointerCapture(pid);
+        }
+      } catch {
+        // Ignore release errors
+      }
+      controls.enabled = true;
+      startingRelicCtrl.setDragging(false);
+      onRelicDragStateChangeRef.current?.(false);
+      renderer.domElement.style.cursor = relicHovered ? 'pointer' : '';
+      cursorIsPointer = relicHovered;
+
+      startingRelicCtrl.getCurrentPosition(dragPosVec);
+      const finalPos =
+        lastLiveSnapPos ??
+        resolveRelicPosition(dragPosVec.x, dragPosVec.z, getPlacementCtx());
+      lastLiveSnapPos = null;
+
+      startingRelicCtrl.setTargetPosition(finalPos.x, finalPos.z, false);
+      startingRelicCtrl.triggerTap();
+      island.triggerImpulse(0.2);
+      playRelicMoveSound(startingRelicRef.current, 'place');
+      if (commit) {
+        onMoveRelicRef.current?.(finalPos);
+      }
+    };
+
     const handlePointerDown = (e: PointerEvent) => {
       if (e.button !== 0 && e.pointerType === 'mouse') return;
+      if (draggingRelicPointerId !== null) return;
+
+      // Cancel active single-touch hold if a second finger pinches/rotates
+      if (holdCandidate !== null && holdCandidate.pointerId !== e.pointerId) {
+        clearHoldCandidate();
+      }
+
       downPointerId = e.pointerId;
       downX = e.clientX;
       downY = e.clientY;
+      lastClientX = e.clientX;
+      lastClientY = e.clientY;
+
+      if (updatePointerNdc(e.clientX, e.clientY)) {
+        raycaster.setFromCamera(pointerNdc, camera);
+        const relicTarget = startingRelicCtrl.getTapTarget();
+        if (raycaster.intersectObject(relicTarget, false).length > 0) {
+          const pid = e.pointerId;
+          const startMs = performance.now();
+          const timerId = window.setTimeout(() => {
+            if (holdCandidate && holdCandidate.pointerId === pid && !disposed) {
+              engageRelicDrag(pid, lastClientX, lastClientY);
+            }
+          }, HOLD_DELAY_MS);
+          holdCandidate = { pointerId: pid, startMs, timerId };
+        }
+      }
     };
 
     const handlePointerUp = (e: PointerEvent) => {
+      if (draggingRelicPointerId === e.pointerId) {
+        downPointerId = null;
+        finishRelicDrag(true);
+        return;
+      }
+
+      if (holdCandidate && holdCandidate.pointerId === e.pointerId) {
+        clearHoldCandidate();
+      }
+
       if (downPointerId !== e.pointerId) return;
       downPointerId = null;
-      if (Math.hypot(e.clientX - downX, e.clientY - downY) >= 6) return;
+      if (Math.hypot(e.clientX - downX, e.clientY - downY) >= TAP_MOVE_TOLERANCE_PX) return;
       if (!updatePointerNdc(e.clientX, e.clientY)) return;
       raycaster.setFromCamera(pointerNdc, camera);
+
+      const relicTarget = startingRelicCtrl.getTapTarget();
+      if (raycaster.intersectObject(relicTarget, false).length > 0) {
+        startingRelicCtrl.triggerTap();
+        island.triggerImpulse(0.22);
+        onTapRelicRef.current?.();
+        return;
+      }
 
       const subTargets = subIslands.getInteractiveTargets();
       if (subTargets.length > 0) {
@@ -346,6 +566,24 @@ export function AtollCanvas({
     };
 
     const handlePointerMove = (e: PointerEvent) => {
+      if (holdCandidate && holdCandidate.pointerId === e.pointerId) {
+        lastClientX = e.clientX;
+        lastClientY = e.clientY;
+        if (Math.hypot(e.clientX - downX, e.clientY - downY) > HOLD_MOVE_TOLERANCE_PX) {
+          clearHoldCandidate();
+        }
+      }
+
+      if (draggingRelicPointerId === e.pointerId) {
+        const projected = projectPointerToIsland(e.clientX, e.clientY);
+        if (projected) {
+          const snapped = resolveRelicPosition(projected.x, projected.z, getPlacementCtx());
+          lastLiveSnapPos = snapped;
+          startingRelicCtrl.setTargetPosition(snapped.x, snapped.z, false);
+        }
+        return;
+      }
+
       if (e.pointerType !== 'mouse') return;
       const now = performance.now();
       if (now - lastHoverCheckMs < 50) return;
@@ -353,32 +591,57 @@ export function AtollCanvas({
       if (!updatePointerNdc(e.clientX, e.clientY)) return;
       raycaster.setFromCamera(pointerNdc, camera);
 
+      const relicTarget = startingRelicCtrl.getTapTarget();
+      const hitRelic = raycaster.intersectObject(relicTarget, false).length > 0;
+      relicHovered = hitRelic;
+      startingRelicCtrl.setHovered(hitRelic);
+
       let hoveredSub: SubIslandId | null = null;
-      const subTargets = subIslands.getInteractiveTargets();
-      if (subTargets.length > 0) {
-        const subHits = raycaster.intersectObjects(subTargets, false);
-        if (subHits.length > 0) {
-          hoveredSub = (subHits[0].object.userData?.subIslandId as SubIslandId | undefined) ?? null;
+      if (!hitRelic) {
+        const subTargets = subIslands.getInteractiveTargets();
+        if (subTargets.length > 0) {
+          const subHits = raycaster.intersectObjects(subTargets, false);
+          if (subHits.length > 0) {
+            hoveredSub = (subHits[0].object.userData?.subIslandId as SubIslandId | undefined) ?? null;
+          }
         }
       }
       subIslands.setHovered(hoveredSub);
 
       let obsHover = false;
-      if (!hoveredSub) {
+      if (!hitRelic && !hoveredSub) {
         const tapTarget = layers.getObservatoryTapTarget();
         if (tapTarget) {
           obsHover = raycaster.intersectObject(tapTarget, false).length > 0;
         }
       }
 
-      const nextPointer = hoveredSub !== null || obsHover;
+      const nextPointer = hitRelic || hoveredSub !== null || obsHover;
       if (nextPointer !== cursorIsPointer) {
         renderer.domElement.style.cursor = nextPointer ? 'pointer' : '';
         cursorIsPointer = nextPointer;
       }
     };
 
+    const handlePointerCancel = (e: PointerEvent) => {
+      if (draggingRelicPointerId === e.pointerId) {
+        downPointerId = null;
+        finishRelicDrag(true);
+        return;
+      }
+      if (holdCandidate && holdCandidate.pointerId === e.pointerId) {
+        clearHoldCandidate();
+      }
+      if (downPointerId === e.pointerId) {
+        downPointerId = null;
+      }
+    };
+
     const handlePointerLeave = () => {
+      if (draggingRelicPointerId !== null) return;
+      clearHoldCandidate();
+      relicHovered = false;
+      startingRelicCtrl.setHovered(false);
       subIslands.setHovered(null);
       if (cursorIsPointer) {
         renderer.domElement.style.cursor = '';
@@ -389,6 +652,7 @@ export function AtollCanvas({
     renderer.domElement.addEventListener('pointerdown', handlePointerDown);
     renderer.domElement.addEventListener('pointerup', handlePointerUp);
     renderer.domElement.addEventListener('pointermove', handlePointerMove);
+    renderer.domElement.addEventListener('pointercancel', handlePointerCancel);
     renderer.domElement.addEventListener('pointerleave', handlePointerLeave);
 
     const handleResize = () => {
@@ -606,6 +870,23 @@ export function AtollCanvas({
         vitalityRef.current,
         starryNightFactor,
       );
+      if (holdCandidate !== null && draggingRelicPointerId === null) {
+        const progress = THREE.MathUtils.clamp(
+          (performance.now() - holdCandidate.startMs) / HOLD_DELAY_MS,
+          0,
+          1,
+        );
+        startingRelicCtrl.setHoldProgress(progress);
+      }
+
+      startingRelicCtrl.update(
+        startingRelicRef.current,
+        elapsed,
+        delta,
+        nightAmount,
+        relicMenuOpenRef.current,
+        reducedMotionRef.current,
+      );
       island.update(
         elapsed,
         delta,
@@ -656,6 +937,12 @@ export function AtollCanvas({
       if (elapsed - lastAudioPushElapsed >= 0.2 || lastAudioPushElapsed < 0) {
         lastAudioPushElapsed = elapsed;
         updateWeatherAmbientAudio(mistFactor, rainFactor, true);
+        updateRelicHumAudio(
+          startingRelicRef.current,
+          relicHovered,
+          relicMenuOpenRef.current,
+          true,
+        );
       }
 
       renderer.toneMappingExposure = THREE.MathUtils.lerp(
@@ -677,6 +964,7 @@ export function AtollCanvas({
       if (document.hidden) {
         paused = true;
         pauseWeatherAmbientAudio();
+        pauseRelicHumAudio();
         cancelAnimationFrame(frameId);
         clearTimeout(frameId);
       } else if (paused) {
@@ -696,23 +984,28 @@ export function AtollCanvas({
     return () => {
       disposed = true;
       pauseWeatherAmbientAudio();
+      pauseRelicHumAudio();
       layersCtrlRef.current = null;
       subIslandsCtrlRef.current = null;
+      relicCtrlRef.current = null;
       cancelAnimationFrame(frameId);
       clearTimeout(frameId);
       document.removeEventListener('visibilitychange', handleVisibility);
       window.removeEventListener('resize', handleResize);
       resizeObserver?.disconnect();
       controls.removeEventListener('start', cancelReset);
+      clearHoldCandidate();
       controls.dispose();
       renderer.domElement.removeEventListener('pointerdown', handlePointerDown);
       renderer.domElement.removeEventListener('pointerup', handlePointerUp);
       renderer.domElement.removeEventListener('pointermove', handlePointerMove);
+      renderer.domElement.removeEventListener('pointercancel', handlePointerCancel);
       renderer.domElement.removeEventListener('pointerleave', handlePointerLeave);
       renderer.domElement.removeEventListener('webglcontextlost', handleContextLost);
       renderer.domElement.removeEventListener('webglcontextrestored', handleContextRestored);
 
       subIslands.dispose();
+      startingRelicCtrl.dispose();
       layers.dispose();
       island.dispose();
       sky.dispose();

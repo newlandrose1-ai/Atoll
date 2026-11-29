@@ -12,6 +12,7 @@ import {
   playMilestoneChime,
   playObservatoryToggleSound,
   playRechargeTapSound,
+  playRelicTapSound,
   playSubIslandSound,
   playTendSound,
   playUiSteerSound,
@@ -53,6 +54,7 @@ import {
   selectUniqueMonument,
   setBranchChoice,
   setPreferredBiome,
+  setStartingRelicPosition,
   startNewIslandInApp,
   switchActiveIsland,
   tendIsland,
@@ -71,6 +73,7 @@ import { getTimeInfo } from './three/sky';
 import {
   BiomeId,
   LayerSlot,
+  RelicPosition,
   StackId,
   SubIslandId,
   TendAction,
@@ -93,6 +96,9 @@ export default function App() {
   const [previewStack, setPreviewStack] = useState<StackId | null>(null);
   const [previewBiome, setPreviewBiome] = useState<BiomeId | null>(null);
   const [activeOverlay, setActiveOverlay] = useState<ActiveOverlay>('none');
+  const [relicMenuOpen, setRelicMenuOpen] = useState<boolean>(false);
+  const [hasOpenedRelicOnce, setHasOpenedRelicOnce] = useState<boolean>(false);
+  const [isMovingRelic, setIsMovingRelic] = useState<boolean>(false);
   const [ecologyTab, setEcologyTab] = useState<EcologyTab>('layers');
   const [newIslandOrigin, setNewIslandOrigin] = useState<'hud' | 'islands'>('hud');
   const [exitedAtMs, setExitedAtMs] = useState<number | null>(null);
@@ -150,8 +156,38 @@ export default function App() {
   const cueTimerRef = useRef<number | null>(null);
   const appStateRef = useRef(appState);
   appStateRef.current = appState;
+  const activeOverlayRef = useRef(activeOverlay);
+  activeOverlayRef.current = activeOverlay;
+  const relicMenuOpenRef = useRef(relicMenuOpen);
+  relicMenuOpenRef.current = relicMenuOpen;
 
   const activeIsland = getActiveIsland(appState);
+  const activeIslandRef = useRef(activeIsland);
+  activeIslandRef.current = activeIsland;
+
+  const handleTapRelic = useCallback(() => {
+    const relicId = activeIslandRef.current.startingRelic;
+    setHasOpenedRelicOnce(true);
+    if (activeOverlayRef.current !== 'none') {
+      setActiveOverlay('none');
+      setRelicMenuOpen(true);
+      playRelicTapSound(relicId, true);
+      return;
+    }
+    const nextOpen = !relicMenuOpenRef.current;
+    setRelicMenuOpen(nextOpen);
+    playRelicTapSound(relicId, nextOpen);
+  }, []);
+
+  const handleOpenRelicMenu = useCallback(() => {
+    setHasOpenedRelicOnce(true);
+    setRelicMenuOpen(true);
+    playRelicTapSound(activeIslandRef.current.startingRelic, true);
+  }, []);
+
+  const handleCloseRelicMenu = useCallback(() => {
+    setRelicMenuOpen(false);
+  }, []);
 
   const emitFeedback = useCallback(
     (
@@ -171,6 +207,26 @@ export default function App() {
       }, 2700);
     },
     [],
+  );
+
+  const handleMoveRelic = useCallback(
+    (pos: RelicPosition) => {
+      const prev = appStateRef.current;
+      const next = updateActiveIsland(prev, (isle) =>
+        setStartingRelicPosition(isle, pos.x, pos.z),
+      );
+      if (next !== prev) {
+        saveTerrariumState(next);
+        setAppState(next);
+      }
+      emitFeedback({
+        kind: 'steer',
+        icon: 'nurture',
+        title: 'Relic Placed',
+        detail: 'Snapped onto the island',
+      });
+    },
+    [emitFeedback],
   );
 
   useEffect(() => {
@@ -273,6 +329,7 @@ export default function App() {
     setAppState(next);
     setNowMs(now);
     setHudCue(null);
+    setRelicMenuOpen(false);
     setActiveOverlay('none');
     setExitedAtMs(now);
   }, []);
@@ -454,6 +511,8 @@ export default function App() {
           setActiveOverlay('none');
         } else if (activeOverlay === 'new_island') {
           closeNewIsland();
+        } else if (relicMenuOpen) {
+          setRelicMenuOpen(false);
         } else {
           setActiveOverlay('exit_confirm');
         }
@@ -504,6 +563,7 @@ export default function App() {
     handleTend,
     handleToggleSoundMuted,
     openEcology,
+    relicMenuOpen,
     togglePreview,
   ]);
 
@@ -744,6 +804,7 @@ export default function App() {
       setPreviewBiome(null);
       setOverrideWeather(null);
       setFocusSubIslandId(null);
+      setRelicMenuOpen(false);
       playEmergeChime(1, false);
       emitFeedback(
         {
@@ -772,6 +833,7 @@ export default function App() {
     setPreviewBiome(null);
     setOverrideWeather(null);
     setFocusSubIslandId(null);
+    setRelicMenuOpen(false);
     setHudCue(null);
     playUiSteerSound();
   }, []);
@@ -795,6 +857,7 @@ export default function App() {
         setPreviewBiome(null);
         setOverrideWeather(null);
         setFocusSubIslandId(null);
+        setRelicMenuOpen(false);
       }
 
       const nextActive = getActiveIsland(next);
@@ -881,6 +944,7 @@ export default function App() {
     setPreviewBiome(null);
     setOverrideWeather(null);
     setFocusSubIslandId(null);
+    setRelicMenuOpen(false);
     setHudCue(null);
   }, []);
 
@@ -1074,6 +1138,9 @@ export default function App() {
           <AtollCanvas
             layer={displayLayer}
             selectedOptions={displayOptions}
+            startingRelic={activeIsland.startingRelic}
+            relicPosition={activeIsland.relicPosition}
+            relicMenuOpen={relicMenuOpen && activeOverlay === 'none'}
             villageBuilds={displayVillageBuilds}
             starryNightFx={activeIsland.starryNightFx}
             grownSubIslands={activeIsland.grownSubIslands}
@@ -1092,6 +1159,9 @@ export default function App() {
             resetCameraSignal={resetCameraSignal}
             feedbackSignal={canvasFeedback}
             onTimeUpdate={handleTimeUpdate}
+            onTapRelic={handleTapRelic}
+            onMoveRelic={handleMoveRelic}
+            onRelicDragStateChange={setIsMovingRelic}
             onTapObservatory={handleToggleStarryNightFx}
             onInteractSubIsland={handleInteractSubIsland}
           />
@@ -1102,6 +1172,11 @@ export default function App() {
             gateStatus={gateStatus}
             nowMs={nowMs}
             hasOpenModal={activeOverlay !== 'none' && activeOverlay !== 'preview'}
+            relicMenuOpen={relicMenuOpen}
+            movingRelic={isMovingRelic}
+            showRelicHint={!hasOpenedRelicOnce && !relicMenuOpen && activeOverlay === 'none'}
+            onOpenRelicMenu={handleOpenRelicMenu}
+            onCloseRelicMenu={handleCloseRelicMenu}
             displayLayer={displayLayer}
             displayBiomeId={displayBiomeId}
             displayOptions={displayOptions}

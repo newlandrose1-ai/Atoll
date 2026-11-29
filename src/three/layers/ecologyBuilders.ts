@@ -121,6 +121,7 @@ export function buildEcologyModules(
     [-2.35, -0.38, 0.65], // Herb Bed 2
     [-2.85, 2.75, 1.02], // Farmland Plot 1
     [0.35, 3.85, 1.02], // Farmland Plot 2
+    [0.85, 2.55, 0.78], // Starting Relic Sanctuary
   ];
 
   const isClearMeadow = (x: number, z: number, minPondDist = POND_RADIUS + 0.38): boolean => {

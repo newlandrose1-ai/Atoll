@@ -1,4 +1,4 @@
-import { LayerSlot, TendAction, WeatherCyclePhase } from '../types/world';
+import { LayerSlot, StartingRelicId, TendAction, WeatherCyclePhase } from '../types/world';
 
 const SOUND_MUTED_KEY = 'atoll_sound_muted_v1';
 
@@ -260,6 +260,201 @@ export function pauseWeatherAmbientAudio(): void {
     rainBedGain.gain.setTargetAtTime(0, now, 0.18);
   } catch {
     // Ignore teardown race
+  }
+}
+
+// --- Subtle Continuous Harmonic Relic Hum ---
+let relicHumStarted = false;
+let relicHumGain: GainNode | null = null;
+let relicHumOscA: OscillatorNode | null = null;
+let relicHumOscB: OscillatorNode | null = null;
+let relicHumFilter: BiquadFilterNode | null = null;
+let activeHumRelicId: StartingRelicId | null = null;
+
+function ensureRelicHumNodes(): boolean {
+  if (relicHumStarted && relicHumGain && relicHumOscA && relicHumOscB && relicHumFilter) {
+    return true;
+  }
+  const ready = getReadyAudio();
+  if (!ready || ready.ctx.state !== 'running') return false;
+  const { ctx, out } = ready;
+
+  try {
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.value = 520;
+    filter.Q.value = 0.7;
+
+    const gain = ctx.createGain();
+    gain.gain.value = 0;
+
+    const oscA = ctx.createOscillator();
+    oscA.type = 'sine';
+    oscA.frequency.value = 220;
+
+    const oscB = ctx.createOscillator();
+    oscB.type = 'sine';
+    oscB.frequency.value = 329.63;
+
+    const bGain = ctx.createGain();
+    bGain.gain.value = 0.42;
+
+    oscA.connect(filter);
+    oscB.connect(bGain);
+    bGain.connect(filter);
+    filter.connect(gain);
+    gain.connect(out);
+
+    oscA.start();
+    oscB.start();
+
+    relicHumFilter = filter;
+    relicHumGain = gain;
+    relicHumOscA = oscA;
+    relicHumOscB = oscB;
+    relicHumStarted = true;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function updateRelicHumAudio(
+  relicId: StartingRelicId,
+  hovered: boolean,
+  expanded: boolean,
+  active: boolean,
+): void {
+  if (!active || isSoundMuted()) {
+    pauseRelicHumAudio();
+    return;
+  }
+  if (!relicHumStarted && !ensureRelicHumNodes()) return;
+  if (!audioCtx || audioCtx.state !== 'running' || !relicHumGain || !relicHumOscA || !relicHumOscB || !relicHumFilter) {
+    return;
+  }
+
+  try {
+    const now = audioCtx.currentTime;
+    if (activeHumRelicId !== relicId) {
+      activeHumRelicId = relicId;
+      if (relicId === 'golden_crescent') {
+        relicHumOscA.type = 'sine';
+        relicHumOscB.type = 'sine';
+        relicHumOscA.frequency.setTargetAtTime(220.0, now, 0.15); // A3 warm sunlit hum
+        relicHumOscB.frequency.setTargetAtTime(329.63, now, 0.15); // E4 fifth
+        relicHumFilter.frequency.setTargetAtTime(620, now, 0.2);
+      } else if (relicId === 'crystal_geode') {
+        relicHumOscA.type = 'sine';
+        relicHumOscB.type = 'sine';
+        relicHumOscA.frequency.setTargetAtTime(392.0, now, 0.15); // G4 crystalline
+        relicHumOscB.frequency.setTargetAtTime(587.33, now, 0.15); // D5 shimmer
+        relicHumFilter.frequency.setTargetAtTime(920, now, 0.2);
+      } else {
+        relicHumOscA.type = 'triangle';
+        relicHumOscB.type = 'sine';
+        relicHumOscA.frequency.setTargetAtTime(146.83, now, 0.15); // D3 primeval copper hum
+        relicHumOscB.frequency.setTargetAtTime(221.2, now, 0.15); // Gentle 1.2Hz copper beat
+        relicHumFilter.frequency.setTargetAtTime(380, now, 0.2);
+      }
+    }
+
+    const baseGain = hovered ? 0.024 : expanded ? 0.017 : 0.01;
+    relicHumGain.gain.setTargetAtTime(baseGain, now, 0.45);
+  } catch {
+    // Ignore audio context state races
+  }
+}
+
+export function pauseRelicHumAudio(): void {
+  if (!relicHumStarted || !audioCtx || !relicHumGain) return;
+  try {
+    relicHumGain.gain.setTargetAtTime(0, audioCtx.currentTime, 0.18);
+  } catch {
+    // Ignore teardown race
+  }
+}
+
+export function playRelicTapSound(relicId: StartingRelicId, opening: boolean): void {
+  if (isSoundMuted()) return;
+  if (relicId === 'golden_crescent') {
+    const notes = opening ? [440.0, 554.37, 659.25, 880.0] : [659.25, 440.0];
+    notes.forEach((hz, idx) => {
+      playTone(hz, {
+        type: 'sine',
+        overtoneType: 'triangle',
+        overtoneLevel: 0.16,
+        delay: idx * 0.06,
+        attack: 0.012,
+        decay: opening ? 0.65 : 0.36,
+        peak: opening ? 0.08 : 0.06,
+      });
+    });
+  } else if (relicId === 'crystal_geode') {
+    const notes = opening ? [587.33, 783.99, 1046.5] : [783.99, 587.33];
+    notes.forEach((hz, idx) => {
+      playTone(hz, {
+        type: 'sine',
+        overtoneType: 'sine',
+        overtoneRatio: 2.004,
+        overtoneLevel: 0.2,
+        delay: idx * 0.055,
+        attack: 0.008,
+        decay: opening ? 0.72 : 0.34,
+        peak: opening ? 0.075 : 0.055,
+      });
+    });
+  } else {
+    // Primeval copper bell-gong harmonic
+    const notes = opening ? [220.0, 329.63, 440.0] : [329.63, 220.0];
+    notes.forEach((hz, idx) => {
+      playTone(hz, {
+        type: 'triangle',
+        overtoneType: 'sine',
+        overtoneRatio: 2.0,
+        overtoneLevel: 0.18,
+        delay: idx * 0.07,
+        attack: 0.014,
+        decay: opening ? 0.85 : 0.42,
+        peak: opening ? 0.085 : 0.06,
+      });
+    });
+  }
+}
+
+export function playRelicMoveSound(
+  relicId: StartingRelicId,
+  stage: 'pickup' | 'place',
+): void {
+  if (isSoundMuted()) return;
+  const baseHz =
+    relicId === 'golden_crescent' ? 440 : relicId === 'crystal_geode' ? 587.33 : 293.66;
+  if (stage === 'pickup') {
+    playTone(baseHz, {
+      type: 'sine',
+      overtoneLevel: 0.14,
+      attack: 0.014,
+      decay: 0.28,
+      peak: 0.065,
+      glideTo: baseHz * 1.12,
+    });
+  } else {
+    playTone(baseHz * 1.12, {
+      type: 'triangle',
+      overtoneLevel: 0.12,
+      attack: 0.008,
+      decay: 0.24,
+      peak: 0.07,
+      glideTo: baseHz * 0.75,
+    });
+    playTone(baseHz * 1.5, {
+      type: 'sine',
+      overtoneLevel: 0.1,
+      delay: 0.045,
+      attack: 0.01,
+      decay: 0.36,
+      peak: 0.055,
+    });
   }
 }
 

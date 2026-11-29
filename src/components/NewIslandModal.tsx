@@ -98,7 +98,7 @@ export function NewIslandModal({
               Start New Island
             </h2>
             <p className="mt-1 text-xs opacity-80 leading-snug">
-              Layers 1–2 share stone and living soil before forking by provisional biome and route.
+              Every island starts fresh at Layer 1 with one of three random Starting Relics.
             </p>
           </div>
           <button
@@ -154,8 +154,7 @@ export function NewIslandModal({
 
           <div>
             <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
-              <span className="text-xs font-semibold">Layer Stack Route</span>
-              <span className="text-xs opacity-70">Provisional Content</span>
+              <span className="text-xs font-semibold">Growth Style</span>
             </div>
             <div className="grid grid-cols-1 gap-2">
               {(['stillwater', 'wildfire'] as StackId[]).map((id) => {
@@ -187,8 +186,7 @@ export function NewIslandModal({
 
           <div>
             <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
-              <span className="text-xs font-semibold">Layer 3 Biome Fork</span>
-              <span className="text-xs opacity-70">5 Provisional Biomes</span>
+              <span className="text-xs font-semibold">Starting Biome Direction</span>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <button

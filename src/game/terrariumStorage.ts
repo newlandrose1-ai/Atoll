@@ -3,11 +3,16 @@ import {
   getOptionById,
   MAX_SUB_ISLANDS,
   MILESTONE_CATALOG,
+  STARTING_RELIC_CATALOG,
   SUB_ISLAND_CATALOG,
   SUB_ISLAND_UNLOCK_MS,
   VILLAGE_BUILD_CATALOG,
   VILLAGE_BUILD_LIMIT,
 } from './layerCatalog';
+import {
+  DEFAULT_RELIC_POSITION,
+  resolveRelicPosition,
+} from './relicPlacement';
 import {
   advanceAppState,
   createInitialAppState,
@@ -19,6 +24,7 @@ import {
   ConditionSnapshot,
   LayerSlot,
   StackId,
+  StartingRelicId,
   SubIslandId,
   TerrariumAppState,
   TerrariumIslandState,
@@ -145,6 +151,17 @@ const VALID_SUB_ISLANDS = new Set<SubIslandId>(
   SUB_ISLAND_CATALOG.map((s) => s.id),
 );
 
+const VALID_STARTING_RELICS = new Set<StartingRelicId>(
+  STARTING_RELIC_CATALOG.map((r) => r.id),
+);
+
+function sanitizeStartingRelic(rawRelic: unknown, seed: number): StartingRelicId {
+  if (typeof rawRelic === 'string' && VALID_STARTING_RELICS.has(rawRelic as StartingRelicId)) {
+    return rawRelic as StartingRelicId;
+  }
+  return STARTING_RELIC_CATALOG[Math.abs(seed) % STARTING_RELIC_CATALOG.length].id;
+}
+
 function sanitizeSubIslands(
   rawSubs: unknown,
   unlockedLayer: LayerSlot,
@@ -240,6 +257,22 @@ function sanitizeIsland(
       ? Math.max(0, Math.min(MAX_TEND_CHARGES, Math.floor(raw.tendCharges)))
       : MAX_TEND_CHARGES;
 
+  const rawPos = raw.relicPosition as { x?: unknown; z?: unknown } | undefined;
+  const relicPosX =
+    rawPos && typeof rawPos.x === 'number' && Number.isFinite(rawPos.x)
+      ? rawPos.x
+      : DEFAULT_RELIC_POSITION.x;
+  const relicPosZ =
+    rawPos && typeof rawPos.z === 'number' && Number.isFinite(rawPos.z)
+      ? rawPos.z
+      : DEFAULT_RELIC_POSITION.z;
+  const relicPosition = resolveRelicPosition(relicPosX, relicPosZ, {
+    layer: unlockedLayer,
+    biomeId,
+    villageBuilds,
+    monumentOptionId: selectedOptions[10],
+  });
+
   return {
     islandId: typeof raw.islandId === 'string' && raw.islandId ? raw.islandId : fallback.islandId,
     islandName:
@@ -247,6 +280,8 @@ function sanitizeIsland(
         ? raw.islandName
         : fallback.islandName,
     seed,
+    startingRelic: sanitizeStartingRelic(raw.startingRelic, seed),
+    relicPosition,
     stackId,
     preferredBiome,
     biomeId,

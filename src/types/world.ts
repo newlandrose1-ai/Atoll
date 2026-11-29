@@ -74,6 +74,24 @@ export interface SubIslandDef {
   };
 }
 
+export type StartingRelicId =
+  | 'golden_crescent'
+  | 'crystal_geode'
+  | 'copper_monolith';
+
+export interface StartingRelicDef {
+  id: StartingRelicId;
+  name: string;
+  shortName: string;
+  subtitle: string;
+  accentHex: string;
+}
+
+export interface RelicPosition {
+  x: number;
+  z: number;
+}
+
 export interface TimeInfo {
   hoursFloat: number;
   formattedTime: string;
@@ -205,6 +223,8 @@ export interface TerrariumIslandState {
   islandId: string;
   islandName: string;
   seed: number;
+  startingRelic: StartingRelicId;
+  relicPosition: RelicPosition;
   stackId: StackId;
   preferredBiome: BiomeId | null;
   biomeId: BiomeId | null;
