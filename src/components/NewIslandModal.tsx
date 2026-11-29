@@ -76,7 +76,7 @@ export function NewIslandModal({
         aria-modal="true"
         aria-labelledby="new-island-title"
         onClick={(e) => e.stopPropagation()}
-        className={`relative w-full sm:max-w-lg max-h-[88dvh] flex flex-col overflow-hidden rounded-t-3xl sm:rounded-3xl border select-text ${surface}`}
+        className={`atoll-enter relative w-full sm:max-w-lg max-h-[88dvh] flex flex-col overflow-hidden rounded-t-3xl sm:rounded-3xl border select-text ${surface}`}
       >
         <div className="flex items-start justify-between gap-3 p-5 sm:p-6 pb-3 border-b border-current/10 shrink-0">
           <div className="min-w-0">
@@ -221,7 +221,15 @@ export function NewIslandModal({
                     )}`}
                   >
                     <div className="text-xs font-semibold flex items-center gap-1.5">
-                      {active && <Check className="h-3.5 w-3.5 shrink-0 text-emerald-500" aria-hidden="true" />}
+                      {active ? (
+                        <Check className="h-3.5 w-3.5 shrink-0 text-emerald-500" aria-hidden="true" />
+                      ) : (
+                        <span
+                          className="h-2.5 w-2.5 rounded-sm shrink-0 border border-black/15"
+                          style={{ backgroundColor: b.accentHex }}
+                          aria-hidden="true"
+                        />
+                      )}
                       <span>{b.name}</span>
                     </div>
                     <div className="text-xs opacity-75 leading-snug mt-0.5">{b.subtitle}</div>

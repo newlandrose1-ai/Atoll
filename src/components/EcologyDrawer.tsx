@@ -114,7 +114,7 @@ export function EcologyDrawer({
         aria-modal="true"
         aria-labelledby="ecology-drawer-title"
         onClick={(e) => e.stopPropagation()}
-        className={`relative w-full sm:max-w-lg max-h-[88dvh] flex flex-col overflow-hidden rounded-t-3xl sm:rounded-3xl border select-text ${surface}`}
+        className={`atoll-enter relative w-full sm:max-w-lg max-h-[88dvh] flex flex-col overflow-hidden rounded-t-3xl sm:rounded-3xl border select-text ${surface}`}
       >
         <div className="flex items-start justify-between gap-3 p-4 sm:p-5 pb-3 border-b border-current/10 shrink-0">
           <div className="min-w-0">
@@ -206,9 +206,21 @@ export function EcologyDrawer({
               <div className={`rounded-2xl border p-3.5 ${rowSurface}`}>
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-xs font-semibold">{stackDef.name} Route</span>
-                  <span className="text-xs opacity-70">Provisional Route</span>
+                  <span className="text-xs opacity-75 tabular-nums">
+                    {island.unlockedLayer}/10 Layers · Provisional Route
+                  </span>
                 </div>
-                <p className="mt-1 text-xs opacity-85 leading-relaxed">{stackDef.description}</p>
+                <div
+                  className={`mt-2 h-1.5 w-full rounded-full overflow-hidden ${
+                    isDarkSky ? 'bg-slate-900/80' : 'bg-slate-200'
+                  }`}
+                >
+                  <div
+                    className="h-full w-full origin-left rounded-full bg-emerald-500 transition-transform duration-300 motion-reduce:transition-none"
+                    style={{ transform: `scaleX(${island.unlockedLayer / 10})` }}
+                  />
+                </div>
+                <p className="mt-2 text-xs opacity-85 leading-relaxed">{stackDef.description}</p>
                 <p className="mt-1 text-xs opacity-70 leading-snug">
                   Climate pressures: {biomeDef.pressuresLabel}
                 </p>
@@ -259,7 +271,15 @@ export function EcologyDrawer({
                                 : 'bg-white border-slate-200 text-slate-700'
                           }`}
                         >
-                          {active && <Check className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />}
+                          {active ? (
+                            <Check className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                          ) : (
+                            <span
+                              className="h-2.5 w-2.5 rounded-sm shrink-0 border border-black/15"
+                              style={{ backgroundColor: BIOME_DEFS[bid].accentHex }}
+                              aria-hidden="true"
+                            />
+                          )}
                           <span>{BIOME_DEFS[bid].name}</span>
                         </button>
                       );
@@ -514,9 +534,16 @@ export function EcologyDrawer({
                     return (
                       <div
                         key={bid}
-                        className={`rounded-xl border px-3 py-2 flex items-baseline justify-between gap-2 ${rowSurface}`}
+                        className={`rounded-xl border px-3 py-2 flex items-center justify-between gap-2 ${rowSurface}`}
                       >
-                        <span className="text-xs font-medium truncate">{BIOME_DEFS[bid].name}</span>
+                        <span className="inline-flex items-center gap-2 min-w-0">
+                          <span
+                            className="h-2.5 w-2.5 rounded-sm shrink-0 border border-black/15"
+                            style={{ backgroundColor: BIOME_DEFS[bid].accentHex }}
+                            aria-hidden="true"
+                          />
+                          <span className="text-xs font-medium truncate">{BIOME_DEFS[bid].name}</span>
+                        </span>
                         <span className="text-xs opacity-75 tabular-nums shrink-0">
                           {found}/{total}
                         </span>

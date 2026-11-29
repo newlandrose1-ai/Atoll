@@ -310,6 +310,16 @@ export function AtollHud({
   const hasPendingChoice =
     previewLayer === null && developing.slot !== null && developing.options.length > 1;
 
+  const needsMoistureGate =
+    previewLayer === null &&
+    gateStatus.requirements.some((req) => !req.met && req.id === 'moisture');
+  const needsShelterGate =
+    previewLayer === null &&
+    gateStatus.requirements.some((req) => !req.met && req.id === 'shelter');
+  const needsFertilityGate =
+    previewLayer === null &&
+    gateStatus.requirements.some((req) => !req.met && req.id === 'fertility');
+
   if (zenMode && !debugOpen) {
     return (
       <div className="pointer-events-none fixed inset-0 z-10 flex items-end justify-end p-4 sm:p-6 pb-[max(1rem,env(safe-area-inset-bottom))]">
@@ -418,7 +428,7 @@ export function AtollHud({
             <div
               role="menu"
               aria-label="Atoll navigation menu"
-              className={`absolute right-0 mt-2 w-60 rounded-2xl border p-1.5 z-20 ${panelSurfaceClass}`}
+              className={`atoll-enter absolute right-0 mt-2 w-60 rounded-2xl border p-1.5 z-20 ${panelSurfaceClass}`}
             >
               <div className="px-2.5 py-1.5 text-xs border-b border-current/10 mb-1">
                 <div className="font-medium truncate">
@@ -545,7 +555,7 @@ export function AtollHud({
         {debugOpen && (
           <section
             aria-label="Terrarium Simulation and Preview"
-            className={`pointer-events-auto min-h-0 w-full max-w-md md:max-w-xl lg:max-w-2xl overflow-y-auto rounded-3xl border p-4 sm:p-5 transition-all select-text ${panelSurfaceClass}`}
+            className={`atoll-enter pointer-events-auto min-h-0 w-full max-w-md md:max-w-xl lg:max-w-2xl overflow-y-auto rounded-3xl border p-4 sm:p-5 transition-all select-text ${panelSurfaceClass}`}
           >
             <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-current/10">
               <div>
@@ -799,6 +809,36 @@ export function AtollHud({
                     : '[&::-webkit-slider-runnable-track]:bg-slate-200 [&::-moz-range-track]:bg-slate-200'
                 }`}
               />
+              <div className="mt-1.5 grid grid-cols-4 gap-1.5">
+                {[
+                  { label: 'Dawn', hrs: 6.5 },
+                  { label: 'Noon', hrs: 13 },
+                  { label: 'Sunset', hrs: 17.75 },
+                  { label: 'Night', hrs: 22 },
+                ].map((preset) => {
+                  const active =
+                    overrideHours !== null && Math.abs(overrideHours - preset.hrs) < 0.3;
+                  return (
+                    <button
+                      key={preset.label}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => onChangeOverrideHours(preset.hrs)}
+                      className={`min-h-[38px] px-2 rounded-xl text-xs font-medium transition-colors ${
+                        active
+                          ? isDarkSky
+                            ? 'bg-emerald-500 text-slate-950 font-semibold'
+                            : 'bg-emerald-700 text-white font-semibold'
+                          : isDarkSky
+                            ? 'bg-slate-800 text-slate-200 hover:bg-slate-700'
+                            : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                      }`}
+                    >
+                      {preset.label}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
 
             {confirmResetAll ? (
@@ -973,7 +1013,11 @@ export function AtollHud({
               >
                 <Sparkles className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                 <span className="tabular-nums">
-                  {isRechargingAll ? `Wait ${nextChargeWait}s` : 'Nurture'}
+                  {isRechargingAll
+                    ? `Wait ${nextChargeWait}s`
+                    : island.tendCharges < MAX_TEND_CHARGES
+                      ? `Nurture · ${island.tendCharges}/${MAX_TEND_CHARGES}`
+                      : 'Nurture'}
                 </span>
               </button>
 
@@ -1152,12 +1196,22 @@ export function AtollHud({
               <button
                 type="button"
                 onClick={() => onTend('moisture')}
-                aria-label="Mist island to adjust moisture"
+                aria-label={
+                  needsMoistureGate
+                    ? 'Mist island to adjust moisture (needed for next Living Gate)'
+                    : 'Mist island to adjust moisture'
+                }
                 className={`min-h-[48px] px-1.5 sm:px-2.5 py-1.5 flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 rounded-2xl text-[11px] sm:text-xs font-semibold leading-tight transition-transform duration-150 active:scale-95 motion-reduce:active:scale-100 ${
                   isDarkSky
                     ? 'bg-sky-400/20 text-sky-200 hover:bg-sky-400/30'
                     : 'bg-sky-100 text-sky-950 hover:bg-sky-200/80'
-                }`}
+                } ${
+                  needsMoistureGate
+                    ? isDarkSky
+                      ? 'ring-2 ring-amber-400/75'
+                      : 'ring-2 ring-amber-500/80'
+                    : ''
+                } ${isRechargingAll ? 'opacity-70' : ''}`}
               >
                 <Droplets className="h-3.5 w-3.5 shrink-0" />
                 <span>Mist</span>
@@ -1166,12 +1220,22 @@ export function AtollHud({
               <button
                 type="button"
                 onClick={() => onTend('shelter')}
-                aria-label="Add shelter and steady canopy windbreak"
+                aria-label={
+                  needsShelterGate
+                    ? 'Add shelter and steady canopy windbreak (needed for next Living Gate)'
+                    : 'Add shelter and steady canopy windbreak'
+                }
                 className={`min-h-[48px] px-1.5 sm:px-2.5 py-1.5 flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 rounded-2xl text-[11px] sm:text-xs font-semibold leading-tight transition-transform duration-150 active:scale-95 motion-reduce:active:scale-100 ${
                   isDarkSky
                     ? 'bg-amber-400/20 text-amber-200 hover:bg-amber-400/30'
                     : 'bg-amber-100 text-amber-950 hover:bg-amber-200/80'
-                }`}
+                } ${
+                  needsShelterGate
+                    ? isDarkSky
+                      ? 'ring-2 ring-amber-400/75'
+                      : 'ring-2 ring-amber-500/80'
+                    : ''
+                } ${isRechargingAll ? 'opacity-70' : ''}`}
               >
                 <Shield className="h-3.5 w-3.5 shrink-0" />
                 <span>Shelter</span>
@@ -1180,12 +1244,22 @@ export function AtollHud({
               <button
                 type="button"
                 onClick={() => onTend('soil')}
-                aria-label="Enrich living soil"
+                aria-label={
+                  needsFertilityGate
+                    ? 'Enrich living soil (needed for next Living Gate)'
+                    : 'Enrich living soil'
+                }
                 className={`min-h-[48px] px-1.5 sm:px-2.5 py-1.5 flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 rounded-2xl text-[11px] sm:text-xs font-semibold leading-tight transition-transform duration-150 active:scale-95 motion-reduce:active:scale-100 ${
                   isDarkSky
                     ? 'bg-teal-400/20 text-teal-200 hover:bg-teal-400/30'
                     : 'bg-teal-100 text-teal-950 hover:bg-teal-200/80'
-                }`}
+                } ${
+                  needsFertilityGate
+                    ? isDarkSky
+                      ? 'ring-2 ring-amber-400/75'
+                      : 'ring-2 ring-amber-500/80'
+                    : ''
+                } ${isRechargingAll ? 'opacity-70' : ''}`}
               >
                 <Sprout className="h-3.5 w-3.5 shrink-0" />
                 <span>Soil</span>
@@ -1194,15 +1268,25 @@ export function AtollHud({
               <button
                 type="button"
                 onClick={() => onTend('nurture')}
-                aria-label="Encourage the developing layer"
+                aria-label={
+                  isRechargingAll
+                    ? `Tending recharging, ready in ${nextChargeWait} seconds`
+                    : `Encourage the developing layer (${island.tendCharges} of ${MAX_TEND_CHARGES} tends remaining)`
+                }
                 className={`min-h-[48px] px-1.5 sm:px-2.5 py-1.5 flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 rounded-2xl text-[11px] sm:text-xs font-semibold leading-tight transition-transform duration-150 active:scale-95 motion-reduce:active:scale-100 ${
-                  isDarkSky
-                    ? 'bg-emerald-500 text-slate-950 hover:bg-emerald-400'
-                    : 'bg-slate-900 text-white hover:bg-slate-800'
+                  isRechargingAll
+                    ? isDarkSky
+                      ? 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                      : 'bg-slate-200 text-slate-700 hover:bg-slate-300'
+                    : isDarkSky
+                      ? 'bg-emerald-500 text-slate-950 hover:bg-emerald-400'
+                      : 'bg-slate-900 text-white hover:bg-slate-800'
                 }`}
               >
                 <Sparkles className="h-3.5 w-3.5 shrink-0" />
-                <span>Nurture</span>
+                <span className="tabular-nums">
+                  {isRechargingAll ? `Wait ${nextChargeWait}s` : 'Nurture'}
+                </span>
               </button>
             </div>
           </nav>

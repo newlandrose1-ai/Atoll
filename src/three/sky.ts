@@ -278,7 +278,12 @@ export function createSkySystem(scene: THREE.Scene, _isSoftwareGl: boolean): Sky
   scene.fog = fog;
 
   const sunGeo = new THREE.SphereGeometry(1.5, 16, 12);
-  const sunMat = new THREE.MeshBasicMaterial({ color: '#fff3c4', fog: false });
+  const sunMat = new THREE.MeshBasicMaterial({
+    color: '#fff3c4',
+    transparent: true,
+    opacity: 1,
+    fog: false,
+  });
   const sunHaloGeo = new THREE.SphereGeometry(2.85, 16, 12);
   const sunHaloMat = new THREE.MeshBasicMaterial({
     color: '#ffe8a3',
@@ -296,7 +301,12 @@ export function createSkySystem(scene: THREE.Scene, _isSoftwareGl: boolean): Sky
   group.add(sunMesh);
 
   const moonGeo = new THREE.SphereGeometry(1.05, 16, 12);
-  const moonMat = new THREE.MeshBasicMaterial({ color: '#eaf1ff', fog: false });
+  const moonMat = new THREE.MeshBasicMaterial({
+    color: '#eaf1ff',
+    transparent: true,
+    opacity: 1,
+    fog: false,
+  });
   const moonHaloGeo = new THREE.SphereGeometry(2.0, 16, 12);
   const moonHaloMat = new THREE.MeshBasicMaterial({
     color: '#b8d0ff',
@@ -662,20 +672,29 @@ export function createSkySystem(scene: THREE.Scene, _isSoftwareGl: boolean): Sky
     hemiLight.intensity =
       THREE.MathUtils.lerp(s0.hemiIntensity, s1.hemiIntensity, t) * (1 - rainFactor * 0.2);
 
-    fillLight.intensity = THREE.MathUtils.lerp(0.45, 0.25, nightAmount);
+    fillLight.intensity = THREE.MathUtils.lerp(0.46, 0.31, nightAmount);
 
     const sunAngle = ((hoursFloat - 6) / 12) * Math.PI;
     const orbitR = 44;
     const sunX = -Math.cos(sunAngle) * orbitR;
     const sunY = Math.sin(sunAngle) * orbitR * 0.85;
     sunMesh.position.set(sunX, sunY, -18);
-    sunMesh.visible = sunY > -6 && greenFactor > 0.15 && rainFactor < 0.7;
+    const celestialRainFade = 1 - THREE.MathUtils.smoothstep(rainFactor, 0.2, 0.82);
+    const sunAltFade = THREE.MathUtils.smoothstep(sunY, -6, 2.5);
+    const sunAlpha = sunAltFade * THREE.MathUtils.clamp((greenFactor - 0.12) / 0.25, 0, 1) * celestialRainFade;
+    sunMat.opacity = sunAlpha;
+    sunHaloMat.opacity = 0.24 * sunAlpha;
+    sunMesh.visible = sunAlpha > 0.015;
 
     const moonAngle = sunAngle + Math.PI;
     const moonX = -Math.cos(moonAngle) * orbitR;
     const moonY = Math.sin(moonAngle) * orbitR * 0.85;
     moonMesh.position.set(moonX, moonY, -20);
-    moonMesh.visible = moonY > -6 && rainFactor < 0.7;
+    const moonAltFade = THREE.MathUtils.smoothstep(moonY, -6, 2.5);
+    const moonAlpha = moonAltFade * celestialRainFade;
+    moonMat.opacity = moonAlpha;
+    moonHaloMat.opacity = 0.2 * moonAlpha;
+    moonMesh.visible = moonAlpha > 0.015;
 
     if (nightAmount < 0.55) {
       const clampedY = Math.max(5.5, Math.sin(sunAngle) * 16);

@@ -98,6 +98,32 @@ export const ASHLAND_CLIFF_SECONDARY = new THREE.Color('#6f6873');
 export const STEPPE_CLIFF_SECONDARY = new THREE.Color('#cfa47e');
 export const FUNGAL_CLIFF_SECONDARY = new THREE.Color('#8e8ea8');
 
+export const TEMPERATE_ROCK_PRIMARY = new THREE.Color('#858b96');
+export const MARSH_ROCK_PRIMARY = new THREE.Color('#9ba6ad');
+export const ASHLAND_ROCK_PRIMARY = new THREE.Color('#5a5560');
+export const STEPPE_ROCK_PRIMARY = new THREE.Color('#bc8f6c');
+export const FUNGAL_ROCK_PRIMARY = new THREE.Color('#747591');
+
+export const TEMPERATE_ROCK_SECONDARY = new THREE.Color('#9ea5b0');
+export const MARSH_ROCK_SECONDARY = new THREE.Color('#b4bfc7');
+export const ASHLAND_ROCK_SECONDARY = new THREE.Color('#726b76');
+export const STEPPE_ROCK_SECONDARY = new THREE.Color('#d1a782');
+export const FUNGAL_ROCK_SECONDARY = new THREE.Color('#9191ab');
+
+export const TEMPERATE_ROCK_PEBBLE = new THREE.Color('#b5bcc4');
+export const MARSH_ROCK_PEBBLE = new THREE.Color('#cdd5d9');
+export const ASHLAND_ROCK_PEBBLE = new THREE.Color('#847d87');
+export const STEPPE_ROCK_PEBBLE = new THREE.Color('#dfc09e');
+export const FUNGAL_ROCK_PEBBLE = new THREE.Color('#aba9c2');
+
+export const TEMPERATE_WATER_COLOR = new THREE.Color('#7cd4dc');
+export const STEPPE_WATER_COLOR = new THREE.Color('#76d8d4');
+export const DROUGHT_WATER_COLOR = new THREE.Color('#8bb8a8');
+
+export const TEMPERATE_FOAM_COLOR = new THREE.Color('#e6f9fb');
+export const ASHLAND_FOAM_COLOR = new THREE.Color('#d8e8e6');
+export const FUNGAL_FOAM_COLOR = new THREE.Color('#dfdcf7');
+
 export const HEALTHY_GRASS_COLOR = new THREE.Color('#7dc48d');
 export const MARSH_GRASS_COLOR = new THREE.Color('#86ccaa');
 export const ASHLAND_GRASS_COLOR = new THREE.Color('#758a7e');

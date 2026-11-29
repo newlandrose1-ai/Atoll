@@ -11,6 +11,10 @@ import {
 import {
   _colorA,
   _colorB,
+  _mat4A,
+  _quatA,
+  _vec3A,
+  _vec3B,
   createRng,
   distanceToPond,
   groundHeightAt,
@@ -366,19 +370,27 @@ export function createIslandBase(
     { x: 2.85, y: -2.95, z: 1.45, s: 0.95 },
     { x: -0.5, y: -3.65, z: 2.4, s: 0.82 },
   ];
-  pebbleCoords.forEach((p, idx) => {
-    const mesh = new THREE.Mesh(pebbleGeo, idx % 2 === 0 ? mats.rockSecondary : mats.rockPebble);
-    mesh.position.set(p.x, p.y, p.z);
-    mesh.scale.set(p.s * 1.12, p.s * 0.78, p.s);
-    mesh.rotation.set(rng(), rng(), rng());
-    islandGroup.add(mesh);
-    floatingPebbles.push({
-      mesh,
-      baseY: p.y,
-      phase: idx * 1.4,
-      spinSpeed: 0.12,
-    });
-  });
+  const pebbleInstances = new THREE.InstancedMesh(
+    pebbleGeo,
+    mats.rockSecondary,
+    pebbleCoords.length,
+  );
+  pebbleInstances.frustumCulled = false;
+  islandGroup.add(pebbleInstances);
+
+  const pebbleSpecs = pebbleCoords.map((p, idx) => ({
+    x: p.x,
+    baseY: p.y,
+    z: p.z,
+    sx: p.s * 1.12,
+    sy: p.s * 0.78,
+    sz: p.s,
+    phase: idx * 1.4,
+    rotX: rng(),
+    rotY: rng(),
+    rotZ: rng(),
+  }));
+  const pebbleEuler = new THREE.Euler();
 
   // 3. Drifting Low-Poly Cloud Banks (merged per cloud: 35 puffs -> 7 draw calls)
   const clouds: CloudActor[] = [];
@@ -453,12 +465,25 @@ export function createIslandBase(
     islandGroup.position.y = Math.sin(elapsed * 0.82) * 0.12 * amp;
     islandGroup.rotation.z = Math.sin(elapsed * 0.4) * 0.01 * amp;
 
-    // Subtle secondary float on satellite pebbles & mini-islets
+    // Subtle secondary float on satellite mini-islets
     for (let i = 0; i < floatingPebbles.length; i++) {
       const fp = floatingPebbles[i];
       fp.mesh.position.y = fp.baseY + Math.sin(elapsed * 1.1 + fp.phase) * 0.11 * amp;
       fp.mesh.rotation.y += delta * fp.spinSpeed * amp;
     }
+
+    // Batched floating underside pebbles (1 InstancedMesh draw call)
+    for (let i = 0; i < pebbleSpecs.length; i++) {
+      const ps = pebbleSpecs[i];
+      const py = ps.baseY + Math.sin(elapsed * 1.1 + ps.phase) * 0.11 * amp;
+      pebbleEuler.set(ps.rotX, ps.rotY + elapsed * 0.12 * amp, ps.rotZ);
+      _quatA.setFromEuler(pebbleEuler);
+      _vec3A.set(ps.x, py, ps.z);
+      _vec3B.set(ps.sx, ps.sy, ps.sz);
+      _mat4A.compose(_vec3A, _quatA, _vec3B);
+      pebbleInstances.setMatrixAt(i, _mat4A);
+    }
+    pebbleInstances.instanceMatrix.needsUpdate = true;
 
     // Drifting clouds
     for (let i = 0; i < clouds.length; i++) {

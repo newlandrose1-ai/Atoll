@@ -4,10 +4,14 @@ import { BiomeId, LayerSlot, TendAction } from '../../types/world';
 import {
   ASHLAND_CLIFF_PRIMARY,
   ASHLAND_CLIFF_SECONDARY,
+  ASHLAND_FOAM_COLOR,
   ASHLAND_GRASS_COLOR,
   ASHLAND_LEAF_BLOSSOM_COLOR,
   ASHLAND_LEAF_MINT_COLOR,
   ASHLAND_LEAF_SAGE_COLOR,
+  ASHLAND_ROCK_PEBBLE,
+  ASHLAND_ROCK_PRIMARY,
+  ASHLAND_ROCK_SECONDARY,
   ASHLAND_SOIL_COLOR,
   ASHLAND_SPROUT_COLOR,
   AtollMaterialLibrary,
@@ -18,12 +22,17 @@ import {
   DROUGHT_LEAF_SAGE_COLOR,
   DROUGHT_SOIL_COLOR,
   DROUGHT_SPROUT_COLOR,
+  DROUGHT_WATER_COLOR,
   FUNGAL_CLIFF_PRIMARY,
   FUNGAL_CLIFF_SECONDARY,
+  FUNGAL_FOAM_COLOR,
   FUNGAL_GRASS_COLOR,
   FUNGAL_LEAF_BLOSSOM_COLOR,
   FUNGAL_LEAF_MINT_COLOR,
   FUNGAL_LEAF_SAGE_COLOR,
+  FUNGAL_ROCK_PEBBLE,
+  FUNGAL_ROCK_PRIMARY,
+  FUNGAL_ROCK_SECONDARY,
   FUNGAL_SOIL_COLOR,
   FUNGAL_SPROUT_COLOR,
   HEALTHY_GRASS_COLOR,
@@ -36,6 +45,9 @@ import {
   MARSH_GRASS_COLOR,
   MARSH_LEAF_MINT_COLOR,
   MARSH_LEAF_SAGE_COLOR,
+  MARSH_ROCK_PEBBLE,
+  MARSH_ROCK_PRIMARY,
+  MARSH_ROCK_SECONDARY,
   MARSH_SOIL_COLOR,
   MARSH_SPROUT_COLOR,
   STEPPE_CLIFF_PRIMARY,
@@ -43,11 +55,20 @@ import {
   STEPPE_GRASS_COLOR,
   STEPPE_LEAF_MINT_COLOR,
   STEPPE_LEAF_SAGE_COLOR,
+  STEPPE_ROCK_PEBBLE,
+  STEPPE_ROCK_PRIMARY,
+  STEPPE_ROCK_SECONDARY,
   STEPPE_SOIL_COLOR,
   STEPPE_SPROUT_COLOR,
+  STEPPE_WATER_COLOR,
   TEMPERATE_CLIFF_PRIMARY,
   TEMPERATE_CLIFF_SECONDARY,
+  TEMPERATE_FOAM_COLOR,
+  TEMPERATE_ROCK_PEBBLE,
+  TEMPERATE_ROCK_PRIMARY,
+  TEMPERATE_ROCK_SECONDARY,
   TEMPERATE_SOIL_COLOR,
+  TEMPERATE_WATER_COLOR,
 } from '../materials';
 import {
   _colorA,
@@ -630,6 +651,52 @@ export function buildWorldLayers(
       mats.cliffPrimary.color.copy(_colorA);
       mats.cliffSecondary.color.copy(_colorB);
 
+      const bRockPrimary =
+        biomeId === 'coastal_marsh'
+          ? MARSH_ROCK_PRIMARY
+          : biomeId === 'volcanic_ashland'
+            ? ASHLAND_ROCK_PRIMARY
+            : biomeId === 'dry_steppe'
+              ? STEPPE_ROCK_PRIMARY
+              : biomeId === 'fungal_hollow'
+                ? FUNGAL_ROCK_PRIMARY
+                : TEMPERATE_ROCK_PRIMARY;
+      const bRockSecondary =
+        biomeId === 'coastal_marsh'
+          ? MARSH_ROCK_SECONDARY
+          : biomeId === 'volcanic_ashland'
+            ? ASHLAND_ROCK_SECONDARY
+            : biomeId === 'dry_steppe'
+              ? STEPPE_ROCK_SECONDARY
+              : biomeId === 'fungal_hollow'
+                ? FUNGAL_ROCK_SECONDARY
+                : TEMPERATE_ROCK_SECONDARY;
+      const bRockPebble =
+        biomeId === 'coastal_marsh'
+          ? MARSH_ROCK_PEBBLE
+          : biomeId === 'volcanic_ashland'
+            ? ASHLAND_ROCK_PEBBLE
+            : biomeId === 'dry_steppe'
+              ? STEPPE_ROCK_PEBBLE
+              : biomeId === 'fungal_hollow'
+                ? FUNGAL_ROCK_PEBBLE
+                : TEMPERATE_ROCK_PEBBLE;
+      mats.rockPrimary.color.copy(TEMPERATE_ROCK_PRIMARY).lerp(bRockPrimary, biomeFactor);
+      mats.rockSecondary.color.copy(TEMPERATE_ROCK_SECONDARY).lerp(bRockSecondary, biomeFactor);
+      mats.rockPebble.color.copy(TEMPERATE_ROCK_PEBBLE).lerp(bRockPebble, biomeFactor);
+
+      const bWater = biomeId === 'dry_steppe' ? STEPPE_WATER_COLOR : TEMPERATE_WATER_COLOR;
+      tintTmp.copy(TEMPERATE_WATER_COLOR).lerp(bWater, biomeFactor);
+      mats.water.color.copy(tintTmp).lerp(DROUGHT_WATER_COLOR, droughtFactor * 0.65);
+
+      const bFoam =
+        biomeId === 'volcanic_ashland'
+          ? ASHLAND_FOAM_COLOR
+          : biomeId === 'fungal_hollow'
+            ? FUNGAL_FOAM_COLOR
+            : TEMPERATE_FOAM_COLOR;
+      mats.waterFoam.color.copy(TEMPERATE_FOAM_COLOR).lerp(bFoam, biomeFactor);
+
       const bGrass =
         biomeId === 'coastal_marsh'
           ? MARSH_GRASS_COLOR
@@ -942,7 +1009,7 @@ export function buildWorldLayers(
           animAmp;
         tr.group.rotation.z = windSway + droughtFactor * 0.05 + breezeFactor * 0.03;
         tr.group.rotation.x = droughtFactor * 0.04;
-        tr.crown.position.y = tr.baseCrownY - droughtFactor * 0.12;
+        tr.crown.position.y = tr.baseCrownY - droughtFactor * 0.04;
         tr.crown.rotation.x = droughtFactor * 0.22;
         tr.crown.scale.set(
           1 - droughtFactor * 0.08,

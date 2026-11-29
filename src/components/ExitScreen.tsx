@@ -1,7 +1,7 @@
 import { ArrowRight, CheckCircle2, LogOut, X } from 'lucide-react';
 import { useEffect, useRef } from 'react';
 import { BIOME_DEFS } from '../game/layerCatalog';
-import { getEffectiveBiome } from '../game/terrariumEngine';
+import { getEffectiveBiome, getIslandHarmonyRank } from '../game/terrariumEngine';
 import { TerrariumIslandState } from '../types/world';
 import { useModalFocusTrap } from './useModalFocusTrap';
 
@@ -41,6 +41,7 @@ export function ExitConfirmDialog({
   const biomeLabel = island.biomeId
     ? BIOME_DEFS[island.biomeId].name
     : `Shaping ${BIOME_DEFS[effectiveBiome].name}`;
+  const harmonyRank = getIslandHarmonyRank(island);
 
   return (
     <div
@@ -55,7 +56,7 @@ export function ExitConfirmDialog({
         aria-modal="true"
         aria-labelledby="exit-dialog-title"
         onClick={(e) => e.stopPropagation()}
-        className={`relative w-full sm:max-w-md max-h-[88dvh] flex flex-col overflow-hidden rounded-t-3xl sm:rounded-3xl border select-text ${surface}`}
+        className={`atoll-enter relative w-full sm:max-w-md max-h-[88dvh] flex flex-col overflow-hidden rounded-t-3xl sm:rounded-3xl border select-text ${surface}`}
       >
         <div className="flex items-start justify-between gap-3 p-5 pb-3 border-b border-current/10 shrink-0">
           <div className="min-w-0">
@@ -86,8 +87,9 @@ export function ExitConfirmDialog({
                 Layer {island.unlockedLayer}/10
               </span>
             </div>
-            <p className="mt-0.5 text-xs opacity-80 leading-snug">
-              {biomeLabel} · {islandCount === 1 ? '1 saved island' : `${islandCount} saved islands`}
+            <p className="mt-0.5 text-xs opacity-80 leading-snug tabular-nums">
+              {biomeLabel} · {harmonyRank} · {island.discoveredMilestones.length}/3 discoveries ·{' '}
+              {islandCount === 1 ? '1 saved island' : `${islandCount} saved islands`}
             </p>
           </div>
           <p className="text-xs opacity-80 leading-relaxed">
@@ -154,6 +156,7 @@ export function ExitedRestingScreen({
   const biomeLabel = island.biomeId
     ? BIOME_DEFS[island.biomeId].name
     : `Shaping ${BIOME_DEFS[effectiveBiome].name}`;
+  const harmonyRank = getIslandHarmonyRank(island);
   const formattedExitTime = new Date(exitedAtMs).toLocaleTimeString([], {
     hour: 'numeric',
     minute: '2-digit',
@@ -209,8 +212,8 @@ export function ExitedRestingScreen({
               Saved at {formattedExitTime}
             </span>
           </div>
-          <p className="mt-0.5 text-xs opacity-80 leading-snug">
-            Layer {island.unlockedLayer}/10 · {biomeLabel}
+          <p className="mt-0.5 text-xs opacity-80 leading-snug tabular-nums">
+            Layer {island.unlockedLayer}/10 · {biomeLabel} · {harmonyRank} · {island.discoveredMilestones.length}/3 discoveries
           </p>
         </div>
 

@@ -210,6 +210,9 @@ export function AtollCanvas({
       renderer.setSize(w, h);
     };
     window.addEventListener('resize', handleResize);
+    const resizeObserver =
+      typeof ResizeObserver !== 'undefined' ? new ResizeObserver(handleResize) : null;
+    resizeObserver?.observe(container);
 
     const clock = new THREE.Clock();
     let frameId = 0;
@@ -344,6 +347,7 @@ export function AtollCanvas({
         reducedMotionRef.current,
       );
 
+      renderer.toneMappingExposure = THREE.MathUtils.lerp(1.06, 1.12, nightAmount);
       renderer.render(scene, camera);
 
       if (isSoftwareGl) {
@@ -380,6 +384,7 @@ export function AtollCanvas({
       clearTimeout(frameId);
       document.removeEventListener('visibilitychange', handleVisibility);
       window.removeEventListener('resize', handleResize);
+      resizeObserver?.disconnect();
       controls.removeEventListener('start', cancelReset);
       controls.dispose();
       renderer.domElement.removeEventListener('webglcontextlost', handleContextLost);
