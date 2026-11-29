@@ -24,6 +24,22 @@ export type TendAction = 'moisture' | 'shelter' | 'soil' | 'nurture';
 
 export type StabilityPhase = 'steady' | 'thriving' | 'recovering' | 'stressed';
 
+export type VillageBuildId =
+  | 'cottages'
+  | 'campfire'
+  | 'hunting_tents'
+  | 'anvil'
+  | 'stable'
+  | 'market_stall'
+  | 'reed_docks'
+  | 'herb_gardens';
+
+export interface VillageBuildDef {
+  id: VillageBuildId;
+  name: string;
+  subtitle: string;
+}
+
 export interface TimeInfo {
   hoursFloat: number;
   formattedTime: string;
@@ -165,6 +181,8 @@ export interface TerrariumIslandState {
   discoveredMilestones: string[];
   selectedOptions: Partial<Record<LayerSlot, string>>;
   queuedBranchChoices: Partial<Record<LayerSlot, string>>;
+  villageBuilds: VillageBuildId[];
+  starryNightFx: boolean;
   conditions: ConditionSnapshot;
   weather: WeatherState;
   weatherBoostUntilMs: number | null;

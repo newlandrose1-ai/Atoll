@@ -5,9 +5,12 @@ import {
   BIOME_DEFS,
   getCompatibleOptionsForSlot,
   getOptionById,
+  LAYER_CATALOG,
   LAYER_SLOTS,
   MILESTONE_CATALOG,
   STACK_DEFS,
+  VILLAGE_BUILD_CATALOG,
+  VILLAGE_BUILD_LIMIT,
 } from '../game/layerCatalog';
 import {
   getEffectiveBiome,
@@ -16,7 +19,7 @@ import {
   getLayerGateStatus,
   getMilestoneProgressChecklist,
 } from '../game/terrariumEngine';
-import { BiomeId, LayerSlot, TerrariumIslandState } from '../types/world';
+import { BiomeId, LayerSlot, TerrariumIslandState, VillageBuildId } from '../types/world';
 import { useModalFocusTrap } from './useModalFocusTrap';
 
 export type EcologyTab = 'layers' | 'journal' | 'chronicle' | 'islands';
@@ -35,6 +38,10 @@ interface EcologyDrawerProps {
   onDeleteIsland: (islandId: string) => void;
   onSetPreferredBiome: (biomeId: BiomeId | null) => void;
   onChooseBranch: (slot: LayerSlot, optionId: string) => void;
+  onToggleVillageBuild: (buildId: VillageBuildId) => void;
+  onApplySettlementPreset: (settlementOptionId: string) => void;
+  onSelectUniqueMonument: (optionId: string) => void;
+  onToggleStarryNightFx: () => void;
   onOpenNewIsland: () => void;
   onClose: () => void;
 }
@@ -68,6 +75,10 @@ export function EcologyDrawer({
   onDeleteIsland,
   onSetPreferredBiome,
   onChooseBranch,
+  onToggleVillageBuild,
+  onApplySettlementPreset,
+  onSelectUniqueMonument,
+  onToggleStarryNightFx,
   onOpenNewIsland,
   onClose,
 }: EcologyDrawerProps) {
@@ -226,6 +237,174 @@ export function EcologyDrawer({
                 </p>
               </div>
 
+              {island.unlockedLayer >= 9 && (
+                <div className={`rounded-2xl border p-3.5 space-y-3 ${rowSurface}`}>
+                  <div className="flex flex-wrap items-baseline justify-between gap-2">
+                    <h3 className="font-display text-sm font-semibold">Island Architecture</h3>
+                    <span className="text-xs opacity-75 tabular-nums">
+                      Village Plots {island.villageBuilds.length}/{VILLAGE_BUILD_LIMIT} · Monument{' '}
+                      {island.unlockedLayer >= 10 ? '1/1' : 'Next'}
+                    </span>
+                  </div>
+
+                  {/* Village Build Sets + Individual Plots (3/3 Limit) */}
+                  <div>
+                    <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+                      <span className="text-xs font-semibold">
+                        Villager Buildings ({island.villageBuilds.length}/{VILLAGE_BUILD_LIMIT} Limit)
+                      </span>
+                      <span className="text-xs opacity-70">Pick up to 3 plots</span>
+                    </div>
+
+                    <div className="mb-2 flex flex-wrap gap-1.5">
+                      {LAYER_CATALOG.filter((o) => o.slot === 9).map((preset) => {
+                        const isActivePreset = island.selectedOptions[9] === preset.id;
+                        return (
+                          <button
+                            key={preset.id}
+                            type="button"
+                            onClick={() => onApplySettlementPreset(preset.id)}
+                            className={`min-h-[38px] px-2.5 py-1 rounded-xl text-xs font-medium border transition-colors ${
+                              isActivePreset
+                                ? isDarkSky
+                                  ? 'bg-emerald-500/22 border-emerald-400/50 text-emerald-200'
+                                  : 'bg-emerald-100/90 border-emerald-600/35 text-emerald-950'
+                                : isDarkSky
+                                  ? 'bg-slate-900/60 border-white/10 text-slate-300 hover:bg-slate-900'
+                                  : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-100'
+                            }`}
+                          >
+                            {preset.title}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                      {VILLAGE_BUILD_CATALOG.map((vb) => {
+                        const active = island.villageBuilds.includes(vb.id);
+                        const atLimit =
+                          !active && island.villageBuilds.length >= VILLAGE_BUILD_LIMIT;
+                        return (
+                          <button
+                            key={vb.id}
+                            type="button"
+                            aria-pressed={active}
+                            onClick={() => onToggleVillageBuild(vb.id)}
+                            className={`min-h-[48px] px-3 py-2 text-left rounded-xl border transition-all duration-150 active:scale-[0.98] motion-reduce:active:scale-100 ${
+                              active
+                                ? isDarkSky
+                                  ? 'bg-emerald-500/20 border-emerald-400 text-emerald-100'
+                                  : 'bg-emerald-700 border-emerald-700 text-white'
+                                : atLimit
+                                  ? isDarkSky
+                                    ? 'bg-slate-900/40 border-white/8 text-slate-400 opacity-65'
+                                    : 'bg-white/70 border-slate-200/70 text-slate-500 opacity-70'
+                                  : isDarkSky
+                                    ? 'bg-slate-900/70 border-white/12 text-slate-200 hover:bg-slate-900'
+                                    : 'bg-white border-slate-200 text-slate-800 hover:bg-slate-50'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-1.5">
+                              <span className="text-xs font-semibold leading-snug">{vb.name}</span>
+                              {active && <Check className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />}
+                            </div>
+                            <p className="mt-0.5 text-[11px] opacity-80 leading-snug">
+                              {vb.subtitle}
+                            </p>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Unique Late-Game Monument (1 of 3 at Layer 10) */}
+                  <div className="pt-2.5 border-t border-current/10">
+                    <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+                      <span className="text-xs font-semibold">
+                        Late-Game Unique Landmark (1 per Island)
+                      </span>
+                      <span className="text-xs opacity-70">
+                        {island.unlockedLayer >= 10 ? 'Built · Swap anytime' : 'Queues for Layer 10'}
+                      </span>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      {LAYER_CATALOG.filter((o) => o.slot === 10).map((monument) => {
+                        const activeId =
+                          island.unlockedLayer >= 10
+                            ? island.selectedOptions[10]
+                            : island.queuedBranchChoices[10];
+                        const chosen = activeId === monument.id;
+                        const isObservatory = monument.id === 'legacy_stone_observatory';
+                        return (
+                          <div
+                            key={monument.id}
+                            className={`rounded-xl border transition-colors ${
+                              chosen
+                                ? isDarkSky
+                                  ? 'bg-amber-500/18 border-amber-400/70'
+                                  : 'bg-amber-50 border-amber-500/70'
+                                : isDarkSky
+                                  ? 'bg-slate-900/70 border-white/12'
+                                  : 'bg-white border-slate-200'
+                            }`}
+                          >
+                            <button
+                              type="button"
+                              aria-pressed={chosen}
+                              onClick={() => onSelectUniqueMonument(monument.id)}
+                              className="w-full min-h-[48px] px-3 py-2 text-left rounded-xl"
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="text-xs font-semibold leading-snug">
+                                  {monument.title}
+                                </span>
+                                {chosen && (
+                                  <Check
+                                    className={`h-3.5 w-3.5 shrink-0 ${
+                                      isDarkSky ? 'text-amber-300' : 'text-amber-700'
+                                    }`}
+                                    aria-hidden="true"
+                                  />
+                                )}
+                              </div>
+                              <p className="mt-0.5 text-xs opacity-80 leading-snug">
+                                {monument.subtitle}
+                              </p>
+                            </button>
+
+                            {isObservatory && chosen && island.unlockedLayer >= 10 && (
+                              <div className="px-3 pb-2.5">
+                                <button
+                                  type="button"
+                                  aria-pressed={island.starryNightFx}
+                                  onClick={onToggleStarryNightFx}
+                                  className={`w-full min-h-[40px] px-3 inline-flex items-center justify-center gap-1.5 rounded-xl text-xs font-semibold transition-colors ${
+                                    island.starryNightFx
+                                      ? isDarkSky
+                                        ? 'bg-indigo-400 text-slate-950 hover:bg-indigo-300'
+                                        : 'bg-indigo-900 text-white hover:bg-indigo-800'
+                                      : isDarkSky
+                                        ? 'bg-slate-800 text-slate-100 hover:bg-slate-700'
+                                        : 'bg-slate-100 text-slate-800 hover:bg-slate-200'
+                                  }`}
+                                >
+                                  <Sparkles className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                                  <span>
+                                    Starry Night FX: {island.starryNightFx ? 'On' : 'Off'} (or tap building)
+                                  </span>
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+              )}
+
               {island.unlockedLayer < 3 && (
                 <div className={`rounded-2xl border p-3.5 ${rowSurface}`}>
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -371,7 +550,7 @@ export function EcologyDrawer({
                         )}
                         {isDeveloping && compatible.length > 1 && slot > 3 && (
                           <div className="mt-2.5 flex flex-wrap gap-1.5">
-                            {compatible.slice(0, 2).map((opt) => (
+                            {compatible.slice(0, slot >= 9 ? 6 : 2).map((opt) => (
                               <button
                                 key={opt.id}
                                 type="button"

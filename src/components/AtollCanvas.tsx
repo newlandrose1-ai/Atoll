@@ -15,13 +15,15 @@ import {
   getNightAmount,
   getTimeInfo,
 } from '../three/sky';
-import { BiomeId, LayerSlot, TimeInfo, WeatherState } from '../types/world';
+import { BiomeId, LayerSlot, TimeInfo, VillageBuildId, WeatherState } from '../types/world';
 
 export type CanvasFeedbackSignal = TerrariumFeedbackCue & { seq: number };
 
 interface AtollCanvasProps {
   layer: number;
   selectedOptions: Partial<Record<LayerSlot, string>>;
+  villageBuilds: readonly VillageBuildId[];
+  starryNightFx: boolean;
   biomeId: BiomeId | null;
   weather: WeatherState;
   vitalityFactor?: number;
@@ -30,6 +32,7 @@ interface AtollCanvasProps {
   resetCameraSignal: number;
   feedbackSignal?: CanvasFeedbackSignal | null;
   onTimeUpdate: (info: TimeInfo) => void;
+  onTapObservatory?: () => void;
 }
 
 function detectSoftwareWebGL(): boolean {
@@ -55,6 +58,8 @@ function computeInitialCameraPos(aspect: number): THREE.Vector3 {
 export function AtollCanvas({
   layer,
   selectedOptions,
+  villageBuilds,
+  starryNightFx,
   biomeId,
   weather,
   vitalityFactor = 1.0,
@@ -63,6 +68,7 @@ export function AtollCanvas({
   resetCameraSignal,
   feedbackSignal,
   onTimeUpdate,
+  onTapObservatory,
 }: AtollCanvasProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const [contextError, setContextError] = useState(false);
@@ -72,6 +78,12 @@ export function AtollCanvas({
 
   const selectedOptionsRef = useRef(selectedOptions);
   selectedOptionsRef.current = selectedOptions;
+
+  const villageBuildsRef = useRef(villageBuilds);
+  villageBuildsRef.current = villageBuilds;
+
+  const starryNightFxRef = useRef(starryNightFx);
+  starryNightFxRef.current = starryNightFx;
 
   const biomeIdRef = useRef(biomeId);
   biomeIdRef.current = biomeId;
@@ -90,6 +102,9 @@ export function AtollCanvas({
 
   const onTimeUpdateRef = useRef(onTimeUpdate);
   onTimeUpdateRef.current = onTimeUpdate;
+
+  const onTapObservatoryRef = useRef(onTapObservatory);
+  onTapObservatoryRef.current = onTapObservatory;
 
   const controlsRef = useRef<OrbitControls | null>(null);
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
@@ -200,6 +215,69 @@ export function AtollCanvas({
     renderer.domElement.addEventListener('webglcontextlost', handleContextLost);
     renderer.domElement.addEventListener('webglcontextrestored', handleContextRestored);
 
+    // Raycast tap detection on Observatory (distinguishes crisp click/tap <6px from orbit drag)
+    const raycaster = new THREE.Raycaster();
+    const pointerNdc = new THREE.Vector2();
+    let downPointerId: number | null = null;
+    let downX = 0;
+    let downY = 0;
+    let cursorIsPointer = false;
+
+    const updatePointerNdc = (clientX: number, clientY: number) => {
+      const rect = renderer.domElement.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return false;
+      pointerNdc.set(
+        ((clientX - rect.left) / rect.width) * 2 - 1,
+        -((clientY - rect.top) / rect.height) * 2 + 1,
+      );
+      return true;
+    };
+
+    const handlePointerDown = (e: PointerEvent) => {
+      if (e.button !== 0 && e.pointerType === 'mouse') return;
+      downPointerId = e.pointerId;
+      downX = e.clientX;
+      downY = e.clientY;
+    };
+
+    const handlePointerUp = (e: PointerEvent) => {
+      if (downPointerId !== e.pointerId) return;
+      downPointerId = null;
+      if (Math.hypot(e.clientX - downX, e.clientY - downY) >= 6) return;
+      const tapTarget = layers.getObservatoryTapTarget();
+      if (!tapTarget) return;
+      if (!updatePointerNdc(e.clientX, e.clientY)) return;
+      raycaster.setFromCamera(pointerNdc, camera);
+      const hits = raycaster.intersectObject(tapTarget, false);
+      if (hits.length > 0) {
+        onTapObservatoryRef.current?.();
+      }
+    };
+
+    const handlePointerMove = (e: PointerEvent) => {
+      if (e.pointerType !== 'mouse') return;
+      const tapTarget = layers.getObservatoryTapTarget();
+      if (!tapTarget) {
+        if (cursorIsPointer) {
+          renderer.domElement.style.cursor = '';
+          cursorIsPointer = false;
+        }
+        return;
+      }
+      if (!updatePointerNdc(e.clientX, e.clientY)) return;
+      raycaster.setFromCamera(pointerNdc, camera);
+      const hits = raycaster.intersectObject(tapTarget, false);
+      const nextPointer = hits.length > 0;
+      if (nextPointer !== cursorIsPointer) {
+        renderer.domElement.style.cursor = nextPointer ? 'pointer' : '';
+        cursorIsPointer = nextPointer;
+      }
+    };
+
+    renderer.domElement.addEventListener('pointerdown', handlePointerDown);
+    renderer.domElement.addEventListener('pointerup', handlePointerUp);
+    renderer.domElement.addEventListener('pointermove', handlePointerMove);
+
     const handleResize = () => {
       if (!container) return;
       const w = container.clientWidth || window.innerWidth;
@@ -254,6 +332,12 @@ export function AtollCanvas({
     let droughtFactor = weatherRef.current === 'drought' ? 1 : 0;
     let ashFactor = weatherRef.current === 'ash_wind' ? 1 : 0;
     let sporeFactor = weatherRef.current === 'spores' ? 1 : 0;
+    let starryNightFactor =
+      starryNightFxRef.current &&
+      layerRef.current >= 10 &&
+      selectedOptionsRef.current[10] === 'legacy_stone_observatory'
+        ? 1
+        : 0;
 
     function tick() {
       if (disposed || paused) return;
@@ -304,10 +388,19 @@ export function AtollCanvas({
       ashFactor = THREE.MathUtils.damp(ashFactor, w === 'ash_wind' ? 1 : 0, 2.6, delta);
       sporeFactor = THREE.MathUtils.damp(sporeFactor, w === 'spores' ? 1 : 0, 2.6, delta);
 
+      const starryTarget =
+        starryNightFxRef.current &&
+        layerRef.current >= 10 &&
+        selectedOptionsRef.current[10] === 'legacy_stone_observatory'
+          ? 1
+          : 0;
+      starryNightFactor = THREE.MathUtils.damp(starryNightFactor, starryTarget, 3.0, delta);
+
       mats.updateWaterTime(reducedMotionRef.current ? elapsed * 0.2 : elapsed);
       layers.update(
         layerRef.current,
         selectedOptionsRef.current,
+        villageBuildsRef.current,
         biomeIdRef.current,
         elapsed,
         delta,
@@ -345,9 +438,14 @@ export function AtollCanvas({
         sporeFactor,
         biomeIdRef.current,
         reducedMotionRef.current,
+        starryNightFactor,
       );
 
-      renderer.toneMappingExposure = THREE.MathUtils.lerp(1.06, 1.12, nightAmount);
+      renderer.toneMappingExposure = THREE.MathUtils.lerp(
+        1.06,
+        1.14,
+        Math.max(nightAmount, starryNightFactor),
+      );
       renderer.render(scene, camera);
 
       if (isSoftwareGl) {
@@ -387,6 +485,9 @@ export function AtollCanvas({
       resizeObserver?.disconnect();
       controls.removeEventListener('start', cancelReset);
       controls.dispose();
+      renderer.domElement.removeEventListener('pointerdown', handlePointerDown);
+      renderer.domElement.removeEventListener('pointerup', handlePointerUp);
+      renderer.domElement.removeEventListener('pointermove', handlePointerMove);
       renderer.domElement.removeEventListener('webglcontextlost', handleContextLost);
       renderer.domElement.removeEventListener('webglcontextrestored', handleContextRestored);
 

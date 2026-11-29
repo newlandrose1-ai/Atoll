@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { VillageBuildId } from '../../types/world';
 import { AtollMaterialLibrary } from '../materials';
 import { createRng, groundHeightAt, mergeGroupByMaterial } from '../mathUtils';
 
@@ -60,10 +61,33 @@ export interface FlameAnim {
   isBeacon: boolean;
   smokePuffs: Array<{ mesh: THREE.Mesh; phase: number; offsetX: number; offsetZ: number }>;
   moduleKey: string;
+  podId?: VillageBuildId;
+}
+
+export interface ObservatoryIsletAnim {
+  group: THREE.Group;
+  baseAngle: number;
+  orbitRadius: number;
+  baseY: number;
+  bobSpeed: number;
+  orbitSpeed: number;
+  phase: number;
+}
+
+export interface TempleAuraAnim {
+  haloRing: THREE.Mesh;
+  auraDome: THREE.Mesh;
+  haloMat: THREE.MeshBasicMaterial;
+  auraMat: THREE.MeshBasicMaterial;
+  motes: THREE.InstancedMesh;
+  moteSpecs: Array<{ radius: number; speed: number; phase: number; baseY: number }>;
+  altarOrb: THREE.Mesh;
 }
 
 export interface FaunaSettlementResult {
   modules: Record<string, THREE.Group>;
+  villageCommonsGroup: THREE.Group;
+  villageBuildPods: Record<VillageBuildId, THREE.Group>;
   trees: TreeSwayActor[];
   birds: BirdActor[];
   largeCreatures: LargeCreatureAnim[];
@@ -71,8 +95,18 @@ export interface FaunaSettlementResult {
   flames: FlameAnim[];
   windmillRotors: THREE.Group[];
   armillaryRings: THREE.Group[];
-  floatingBoats: Array<{ mesh: THREE.Group; baseY: number; orbit: boolean; phase: number }>;
-  lanternLightTargets: Array<{ moduleKey: string; position: THREE.Vector3 }>;
+  floatingBoats: Array<{
+    mesh: THREE.Group;
+    baseY: number;
+    orbit: boolean;
+    phase: number;
+    podId?: VillageBuildId;
+  }>;
+  lanternLightTargets: Array<{ moduleKey: string; position: THREE.Vector3; color?: number }>;
+  observatoryTapTarget: THREE.Mesh | null;
+  observatoryIslets: ObservatoryIsletAnim[];
+  templeAura: TempleAuraAnim | null;
+  localMaterials: THREE.Material[];
 }
 
 export function buildFaunaSettlementModules(
@@ -89,6 +123,10 @@ export function buildFaunaSettlementModules(
   const armillaryRings: THREE.Group[] = [];
   const floatingBoats: FaunaSettlementResult['floatingBoats'] = [];
   const lanternLightTargets: FaunaSettlementResult['lanternLightTargets'] = [];
+  const observatoryIslets: ObservatoryIsletAnim[] = [];
+  const localMaterials: THREE.Material[] = [];
+  let observatoryTapTarget: THREE.Mesh | null = null;
+  let templeAura: TempleAuraAnim | null = null;
   const rng = createRng(8291);
 
   const createVillager = (tunicMat: THREE.MeshStandardMaterial) => {
@@ -140,10 +178,13 @@ export function buildFaunaSettlementModules(
     x: number,
     z: number,
     withSmoke: boolean,
+    podId?: VillageBuildId,
+    scale = 1.0,
   ) => {
     const fireY = groundHeightAt(x, z);
     const campGroup = new THREE.Group();
     campGroup.position.set(x, fireY, z);
+    campGroup.scale.setScalar(scale);
 
     const staticHearth = new THREE.Group();
     const ringStoneGeo = new THREE.SphereGeometry(0.085, 6, 5);
@@ -209,6 +250,7 @@ export function buildFaunaSettlementModules(
       isBeacon: false,
       smokePuffs,
       moduleKey,
+      podId,
     });
   };
 
@@ -932,7 +974,7 @@ export function buildFaunaSettlementModules(
   }
 
   // ============================================================================
-  // SLOT 9: SETTLEMENT (4 distinct pre-industrial / medieval modules, batched static structures)
+  // SLOT 9: SETTLEMENT (Modular Build-Limit Pod System + 6 Settlement Presets)
   // ============================================================================
   const addFootpath = (
     parent: THREE.Group,
@@ -1022,13 +1064,338 @@ export function buildFaunaSettlementModules(
     return cottage;
   };
 
-  // 9A. settle_garden_hall: Timber craft cottages, stone draw-well, raised herb beds, villagers
-  {
-    const g = new THREE.Group();
-    const staticRaw = new THREE.Group();
-    staticRaw.add(buildCottage(-0.85, -1.95, 0.3, mats.cottageWallCream, mats.roofThatch));
-    staticRaw.add(buildCottage(1.35, -1.75, -0.4, mats.cottageWallBlush, mats.roofTerracotta));
+  // Shared Slot 9 Commons Group (villagers + plaza footpaths + 8 toggleable pods)
+  const villageCommonsGroup = new THREE.Group();
+  villageCommonsGroup.name = 'village-commons';
+  const commonsRaw = new THREE.Group();
+  addFootpath(commonsRaw, [
+    [-0.75, -1.4],
+    [-0.2, 0.15],
+    [-0.2, 0.95],
+  ]);
+  addFootpath(commonsRaw, [
+    [1.2, -1.25],
+    [0.35, -0.25],
+    [-0.2, 0.15],
+  ]);
+  addFootpath(commonsRaw, [
+    [-0.2, 0.15],
+    [-1.45, 0.48],
+  ]);
+  villageCommonsGroup.add(mergeGroupByMaterial(commonsRaw, trackGeo));
 
+  [
+    { cx: -0.25, cz: 0.25, rx: 0.95, rz: 0.72, speed: 0.62, phase: 0.4 },
+    { cx: -1.45, cz: 0.9, rx: 0.62, rz: 0.5, speed: 0.68, phase: 2.3 },
+    { cx: 0.55, cz: -0.75, rx: 0.68, rz: 0.45, speed: 0.55, phase: 4.1 },
+    { cx: -0.35, cz: 2.25, rx: 0.75, rz: 0.45, speed: 0.6, phase: 5.2 },
+  ].forEach((wp, idx) => {
+    const rig = createVillager(mats.villagerTunics[idx % mats.villagerTunics.length]);
+    villageCommonsGroup.add(rig.group);
+    villagers.push({
+      moduleKey: 'village_commons',
+      actor: {
+        ...rig,
+        mode: 'walk',
+        centerX: wp.cx,
+        centerZ: wp.cz,
+        radiusX: wp.rx,
+        radiusZ: wp.rz,
+        speed: wp.speed,
+        phase: wp.phase,
+        baseRotY: 0,
+      },
+    });
+  });
+
+  const villageBuildPods: Record<VillageBuildId, THREE.Group> = {
+    cottages: new THREE.Group(),
+    campfire: new THREE.Group(),
+    hunting_tents: new THREE.Group(),
+    anvil: new THREE.Group(),
+    stable: new THREE.Group(),
+    market_stall: new THREE.Group(),
+    reed_docks: new THREE.Group(),
+    herb_gardens: new THREE.Group(),
+  };
+
+  // Pod 1: Cottages
+  {
+    const raw = new THREE.Group();
+    raw.add(buildCottage(-0.85, -1.95, 0.3, mats.cottageWallCream, mats.roofThatch));
+    raw.add(buildCottage(1.35, -1.75, -0.4, mats.cottageWallBlush, mats.roofTerracotta));
+    villageBuildPods.cottages.add(mergeGroupByMaterial(raw, trackGeo));
+  }
+
+  // Pod 2: Commons Campfires (animated hearth + log benches + ridge fire)
+  {
+    addHearth(villageBuildPods.campfire, 'village_commons', -0.25, 1.35, true, 'campfire', 1.0);
+    addHearth(villageBuildPods.campfire, 'village_commons', 0.45, -0.85, false, 'campfire', 0.82);
+
+    const benchRaw = new THREE.Group();
+    const benchGeo = new THREE.CylinderGeometry(0.05, 0.055, 0.46, 6);
+    benchGeo.rotateZ(Math.PI / 2);
+    [
+      { x: -0.62, z: 1.52, ry: 0.8 },
+      { x: 0.14, z: 1.48, ry: -0.7 },
+    ].forEach((b) => {
+      const m = new THREE.Mesh(benchGeo, mats.timberDark);
+      m.position.set(b.x, groundHeightAt(b.x, b.z) + 0.045, b.z);
+      m.rotation.y = b.ry;
+      m.castShadow = true;
+      benchRaw.add(m);
+    });
+    villageBuildPods.campfire.add(mergeGroupByMaterial(benchRaw, trackGeo));
+  }
+
+  // Pod 3: Hunting Tents & Palisade Windbreak
+  {
+    const raw = new THREE.Group();
+    const buildTent = (x: number, z: number, rotY: number, canvasMat: THREE.MeshStandardMaterial) => {
+      const tent = new THREE.Group();
+      tent.position.set(x, groundHeightAt(x, z) - 0.02, z);
+      tent.rotation.y = rotY;
+      const coneGeo = new THREE.ConeGeometry(0.48, 0.58, 6);
+      coneGeo.translate(0, 0.29, 0);
+      const body = new THREE.Mesh(coneGeo, canvasMat);
+      body.castShadow = true;
+      tent.add(body);
+      const poleGeo = new THREE.CylinderGeometry(0.018, 0.02, 0.68, 5);
+      poleGeo.translate(0, 0.34, 0);
+      tent.add(new THREE.Mesh(poleGeo, mats.wood));
+      const door = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.24, 0.08), mats.deerDark);
+      door.position.set(0, 0.12, 0.36);
+      door.rotation.x = -0.35;
+      tent.add(door);
+      return tent;
+    };
+    raw.add(buildTent(-2.25, 0.85, 0.85, mats.tentPeach));
+    raw.add(buildTent(-2.65, -0.45, 1.25, mats.tentCream));
+
+    // Hunting bow/drying rack
+    const rack = new THREE.Group();
+    rack.position.set(-1.92, groundHeightAt(-1.92, 0.32), 0.32);
+    rack.rotation.y = 0.6;
+    const postGeo = new THREE.CylinderGeometry(0.02, 0.024, 0.42, 5);
+    [-0.18, 0.18].forEach((rx) => {
+      const p = new THREE.Mesh(postGeo, mats.wood);
+      p.position.set(rx, 0.21, 0);
+      rack.add(p);
+    });
+    const bar = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.028, 0.028), mats.timberDark);
+    bar.position.y = 0.38;
+    rack.add(bar);
+    const pelt = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.22, 0.03), mats.foxCoat);
+    pelt.position.set(0, 0.26, 0);
+    rack.add(pelt);
+    raw.add(rack);
+
+    // Log stake windbreak arc along NW edge
+    const stakeGeo = new THREE.ConeGeometry(0.055, 0.42, 5);
+    stakeGeo.translate(0, 0.21, 0);
+    for (let i = 0; i < 12; i++) {
+      const a = -2.62 + i * 0.115;
+      const sx = Math.cos(a) * 3.42;
+      const sz = Math.sin(a) * 3.22;
+      const stake = new THREE.Mesh(stakeGeo, i % 2 === 0 ? mats.wood : mats.timberDark);
+      stake.position.set(sx, groundHeightAt(sx, sz) - 0.02, sz);
+      stake.castShadow = true;
+      raw.add(stake);
+    }
+    villageBuildPods.hunting_tents.add(mergeGroupByMaterial(raw, trackGeo));
+  }
+
+  // Pod 4: Smithy & Anvil Yard
+  {
+    const ax = 1.15;
+    const az = -1.45;
+    const raw = new THREE.Group();
+    const smithy = new THREE.Group();
+    smithy.position.set(ax, groundHeightAt(ax, az) - 0.01, az);
+    smithy.rotation.y = -0.35;
+
+    // Stone floor pad
+    const pad = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.06, 0.72), mats.slateStone);
+    pad.position.y = 0.03;
+    pad.receiveShadow = true;
+    smithy.add(pad);
+
+    // Lean-to canopy posts & slate awning roof
+    const sPostGeo = new THREE.CylinderGeometry(0.024, 0.028, 0.56, 5);
+    [
+      [-0.36, -0.26],
+      [0.36, -0.26],
+      [-0.36, 0.26],
+      [0.36, 0.26],
+    ].forEach(([px, pz]) => {
+      const p = new THREE.Mesh(sPostGeo, mats.timberDark);
+      p.position.set(px, 0.3, pz);
+      p.castShadow = true;
+      smithy.add(p);
+    });
+    const awning = new THREE.Mesh(new THREE.BoxGeometry(0.94, 0.05, 0.7), mats.roofLavender);
+    awning.position.y = 0.58;
+    awning.rotation.x = 0.12;
+    awning.castShadow = true;
+    smithy.add(awning);
+
+    // Heavy wood stump + sculpted iron Anvil
+    const stump = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.13, 0.2, 7), mats.trunk);
+    stump.position.set(-0.14, 0.14, 0.08);
+    stump.castShadow = true;
+    smithy.add(stump);
+
+    const anvilFoot = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.05, 0.12), mats.ironDark);
+    anvilFoot.position.set(-0.14, 0.26, 0.08);
+    smithy.add(anvilFoot);
+    const anvilWaist = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.07, 0.08), mats.ironDark);
+    anvilWaist.position.set(-0.14, 0.32, 0.08);
+    smithy.add(anvilWaist);
+    const anvilTop = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.06, 0.11), mats.ironDark);
+    anvilTop.position.set(-0.14, 0.37, 0.08);
+    anvilTop.castShadow = true;
+    smithy.add(anvilTop);
+    const anvilHorn = new THREE.Mesh(new THREE.ConeGeometry(0.04, 0.12, 5), mats.ironDark);
+    anvilHorn.rotation.z = Math.PI / 2;
+    anvilHorn.position.set(-0.29, 0.37, 0.08);
+    smithy.add(anvilHorn);
+
+    // Stone coal forge hearth & glowing coals
+    const forgeBox = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.24, 0.28), mats.slateStone);
+    forgeBox.position.set(0.22, 0.16, -0.08);
+    forgeBox.castShadow = true;
+    smithy.add(forgeBox);
+    const coalGlow = new THREE.Mesh(new THREE.SphereGeometry(0.09, 6, 5), mats.ember);
+    coalGlow.scale.set(1.2, 0.45, 1.1);
+    coalGlow.position.set(0.22, 0.28, -0.08);
+    smithy.add(coalGlow);
+
+    // Quench bucket
+    const bucket = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.06, 0.14, 7), mats.wood);
+    bucket.position.set(-0.32, 0.11, -0.14);
+    smithy.add(bucket);
+    const qWater = new THREE.Mesh(new THREE.CylinderGeometry(0.058, 0.058, 0.02, 7), mats.water);
+    qWater.position.set(-0.32, 0.175, -0.14);
+    smithy.add(qWater);
+
+    raw.add(smithy);
+    villageBuildPods.anvil.add(mergeGroupByMaterial(raw, trackGeo));
+
+    // Forge flicker flame
+    const forgeFlameOuter = new THREE.Mesh(
+      trackGeo(new THREE.ConeGeometry(0.065, 0.18, 6)),
+      mats.flameOuter,
+    );
+    forgeFlameOuter.position.set(ax + 0.21, groundHeightAt(ax, az) + 0.36, az - 0.15);
+    villageBuildPods.anvil.add(forgeFlameOuter);
+    const forgeFlameInner = new THREE.Mesh(
+      trackGeo(new THREE.ConeGeometry(0.036, 0.11, 6)),
+      mats.flameInner,
+    );
+    forgeFlameInner.position.set(ax + 0.21, groundHeightAt(ax, az) + 0.34, az - 0.15);
+    villageBuildPods.anvil.add(forgeFlameInner);
+    flames.push({
+      outer: forgeFlameOuter,
+      inner: forgeFlameInner,
+      lightPos: new THREE.Vector3(ax + 0.21, groundHeightAt(ax, az) + 0.48, az - 0.15),
+      lightColor: 0xff8b45,
+      lightDistance: 4.5,
+      isBeacon: false,
+      smokePuffs: [],
+      moduleKey: 'village_commons',
+      podId: 'anvil',
+    });
+  }
+
+  // Pod 5: Timber Stable & Paddock
+  {
+    const sx = 2.65;
+    const sz = -1.25;
+    const raw = new THREE.Group();
+    const stable = new THREE.Group();
+    stable.position.set(sx, groundHeightAt(sx, sz) - 0.02, sz);
+    stable.rotation.y = -0.62;
+
+    const sBase = new THREE.Mesh(new THREE.BoxGeometry(1.06, 0.06, 0.78), mats.pathStone);
+    sBase.position.y = 0.03;
+    sBase.receiveShadow = true;
+    stable.add(sBase);
+
+    const backWall = new THREE.Mesh(new THREE.BoxGeometry(0.96, 0.48, 0.08), mats.wood);
+    backWall.position.set(0, 0.28, -0.32);
+    backWall.castShadow = true;
+    stable.add(backWall);
+
+    const sideWallGeo = new THREE.BoxGeometry(0.08, 0.46, 0.68);
+    [-0.44, 0.44].forEach((wx) => {
+      const sw = new THREE.Mesh(sideWallGeo, mats.wood);
+      sw.position.set(wx, 0.27, 0);
+      sw.castShadow = true;
+      stable.add(sw);
+    });
+    const centerPost = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.48, 0.07), mats.timberDark);
+    centerPost.position.set(0, 0.28, 0.31);
+    stable.add(centerPost);
+
+    // Pitched barn roof
+    const rLeft = new THREE.Mesh(new THREE.BoxGeometry(1.12, 0.06, 0.54), mats.roofTerracotta);
+    rLeft.position.set(0, 0.62, -0.18);
+    rLeft.rotation.x = -0.45;
+    rLeft.castShadow = true;
+    stable.add(rLeft);
+    const rRight = new THREE.Mesh(new THREE.BoxGeometry(1.12, 0.06, 0.54), mats.roofTerracotta);
+    rRight.position.set(0, 0.62, 0.18);
+    rRight.rotation.x = 0.45;
+    rRight.castShadow = true;
+    stable.add(rRight);
+
+    // Golden hay bales + water trough inside paddock
+    const hayGeo = new THREE.BoxGeometry(0.24, 0.16, 0.18);
+    [
+      [-0.22, 0.14, 0.02],
+      [0.2, 0.14, -0.05],
+      [0.24, 0.28, -0.08],
+    ].forEach(([hx, hy, hz]) => {
+      const h = new THREE.Mesh(hayGeo, mats.wheatGold);
+      h.position.set(hx, hy, hz);
+      h.castShadow = true;
+      stable.add(h);
+    });
+
+    const trough = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.1, 0.14), mats.timberDark);
+    trough.position.set(-0.24, 0.09, 0.48);
+    stable.add(trough);
+    const troughWater = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.02, 0.09), mats.water);
+    troughWater.position.set(-0.24, 0.14, 0.48);
+    stable.add(troughWater);
+
+    // Paddock fence rails out front
+    const fPostGeo = new THREE.CylinderGeometry(0.02, 0.022, 0.26, 5);
+    [
+      [-0.46, 0.65],
+      [0.0, 0.72],
+      [0.46, 0.65],
+    ].forEach(([fx, fz]) => {
+      const fp = new THREE.Mesh(fPostGeo, mats.wood);
+      fp.position.set(fx, 0.14, fz);
+      stable.add(fp);
+    });
+    const railL = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.025, 0.025), mats.wood);
+    railL.position.set(-0.23, 0.22, 0.685);
+    railL.rotation.y = -0.15;
+    stable.add(railL);
+    const railR = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.025, 0.025), mats.wood);
+    railR.position.set(0.23, 0.22, 0.685);
+    railR.rotation.y = 0.15;
+    stable.add(railR);
+
+    raw.add(stable);
+    villageBuildPods.stable.add(mergeGroupByMaterial(raw, trackGeo));
+  }
+
+  // Pod 6: Market Stall & Stone Draw-Well
+  {
+    const raw = new THREE.Group();
     const wx = -0.2;
     const wz = 1.25;
     const well = new THREE.Group();
@@ -1051,76 +1418,40 @@ export function buildFaunaSettlementModules(
     wellRoof.rotation.y = Math.PI / 4;
     wellRoof.castShadow = true;
     well.add(wellRoof);
-    staticRaw.add(well);
+    raw.add(well);
 
-    const boxGeo = new THREE.BoxGeometry(0.75, 0.12, 0.44);
-    const soilBedGeo = new THREE.BoxGeometry(0.68, 0.13, 0.38);
-    const sproutSphereGeo = new THREE.SphereGeometry(0.055, 5, 4);
+    const stall = new THREE.Group();
+    stall.position.set(-0.38, groundHeightAt(-0.38, 0.66) - 0.01, 0.66);
+    stall.rotation.y = 0.28;
+    const counter = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.22, 0.34), mats.wood);
+    counter.position.y = 0.11;
+    stall.add(counter);
+    const sPostGeo = new THREE.CylinderGeometry(0.018, 0.02, 0.5, 5);
     [
-      { x: -2.1, z: 0.75, ry: 0.35 },
-      { x: -2.25, z: 0.12, ry: 0.35 },
-    ].forEach((hb) => {
-      const bed = new THREE.Group();
-      bed.position.set(hb.x, groundHeightAt(hb.x, hb.z) + 0.04, hb.z);
-      bed.rotation.y = hb.ry;
-      bed.add(new THREE.Mesh(boxGeo, mats.wood));
-      const earth = new THREE.Mesh(soilBedGeo, mats.trunk);
-      earth.position.y = 0.01;
-      bed.add(earth);
-      for (let k = -2; k <= 2; k++) {
-        const sp = new THREE.Mesh(sproutSphereGeo, k % 2 === 0 ? mats.leafMint : mats.leafSage);
-        sp.position.set(k * 0.12, 0.09, (k % 2) * 0.08 - 0.04);
-        bed.add(sp);
-      }
-      staticRaw.add(bed);
+      [-0.27, -0.14],
+      [0.27, -0.14],
+      [-0.27, 0.14],
+      [0.27, 0.14],
+    ].forEach(([px, pz]) => {
+      const p = new THREE.Mesh(sPostGeo, mats.wood);
+      p.position.set(px, 0.25, pz);
+      stall.add(p);
     });
-
-    addFootpath(staticRaw, [
-      [-0.75, -1.4],
-      [-0.2, 0.15],
-      [-0.2, 0.95],
-    ]);
-    addFootpath(staticRaw, [
-      [1.2, -1.25],
-      [0.35, -0.25],
-      [-0.2, 0.15],
-    ]);
-    addFootpath(staticRaw, [
-      [-0.2, 0.15],
-      [-1.45, 0.48],
-    ]);
-    g.add(mergeGroupByMaterial(staticRaw, trackGeo));
-
-    [
-      { cx: -0.25, cz: 0.25, rx: 0.95, rz: 0.72, speed: 0.62, phase: 0.4 },
-      { cx: -1.45, cz: 0.9, rx: 0.62, rz: 0.5, speed: 0.68, phase: 2.3 },
-      { cx: 0.55, cz: -0.75, rx: 0.68, rz: 0.45, speed: 0.55, phase: 4.1 },
-      { cx: -0.35, cz: 2.25, rx: 0.75, rz: 0.45, speed: 0.6, phase: 5.2 },
-    ].forEach((wp, idx) => {
-      const rig = createVillager(mats.villagerTunics[idx % mats.villagerTunics.length]);
-      g.add(rig.group);
-      villagers.push({
-        moduleKey: 'settle_garden_hall',
-        actor: {
-          ...rig,
-          mode: 'walk',
-          centerX: wp.cx,
-          centerZ: wp.cz,
-          radiusX: wp.rx,
-          radiusZ: wp.rz,
-          speed: wp.speed,
-          phase: wp.phase,
-          baseRotY: 0,
-        },
-      });
-    });
-    modules['settle_garden_hall'] = g;
+    const awning = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.04, 0.44), mats.tentPeach);
+    awning.position.y = 0.5;
+    awning.rotation.x = 0.14;
+    awning.castShadow = true;
+    stall.add(awning);
+    const crate = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.14, 0.16), mats.palmTrunk);
+    crate.position.set(0.36, 0.07, 0.05);
+    stall.add(crate);
+    raw.add(stall);
+    villageBuildPods.market_stall.add(mergeGroupByMaterial(raw, trackGeo));
   }
 
-  // 9B. settle_marsh_docks: Timber piling pier, moored oar boat, stilt reed huts, fisherfolk
+  // Pod 7: Reed Pier, Moored Boat & Stilt Hut
   {
-    const g = new THREE.Group();
-    const staticRaw = new THREE.Group();
+    const raw = new THREE.Group();
     const lagoonY = groundHeightAt(1.35, 0.72) + 0.07;
 
     const pier = new THREE.Group();
@@ -1138,7 +1469,39 @@ export function buildFaunaSettlementModules(
         pier.add(pil);
       });
     });
-    staticRaw.add(pier);
+    raw.add(pier);
+
+    const hut = new THREE.Group();
+    hut.position.set(-1.68, groundHeightAt(-1.68, 1.05) - 0.01, 1.05);
+    hut.rotation.y = 0.85;
+    const stiltGeo = new THREE.CylinderGeometry(0.028, 0.032, 0.24, 5);
+    [
+      [-0.28, -0.25],
+      [0.28, -0.25],
+      [-0.28, 0.25],
+      [0.28, 0.25],
+    ].forEach(([sx, sz]) => {
+      const st = new THREE.Mesh(stiltGeo, mats.timberDark);
+      st.position.set(sx, 0.11, sz);
+      hut.add(st);
+    });
+    const floor = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.05, 0.68), mats.wood);
+    floor.position.y = 0.23;
+    hut.add(floor);
+    const walls = new THREE.Mesh(new THREE.BoxGeometry(0.64, 0.42, 0.56), mats.cottageWallCream);
+    walls.position.y = 0.46;
+    walls.castShadow = true;
+    hut.add(walls);
+    const roof = new THREE.Mesh(new THREE.ConeGeometry(0.56, 0.42, 4), mats.roofThatch);
+    roof.position.y = 0.87;
+    roof.rotation.y = Math.PI / 4;
+    roof.castShadow = true;
+    hut.add(roof);
+    const win = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.14, 0.05), mats.windowLit);
+    win.position.set(0, 0.48, 0.28);
+    hut.add(win);
+    raw.add(hut);
+    villageBuildPods.reed_docks.add(mergeGroupByMaterial(raw, trackGeo));
 
     const boat = new THREE.Group();
     boat.position.set(1.55, lagoonY + 0.02, 1.15);
@@ -1149,247 +1512,70 @@ export function buildFaunaSettlementModules(
     const bench = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.22, 0.03, 0.09)), mats.palmTrunk);
     bench.position.y = 0.05;
     boat.add(bench);
-    g.add(boat);
-    floatingBoats.push({ mesh: boat, baseY: lagoonY + 0.02, orbit: false, phase: 0.4 });
-
-    const buildStiltHut = (x: number, z: number, ry: number) => {
-      const hut = new THREE.Group();
-      hut.position.set(x, groundHeightAt(x, z) - 0.01, z);
-      hut.rotation.y = ry;
-      const stiltGeo = new THREE.CylinderGeometry(0.028, 0.032, 0.24, 5);
-      [
-        [-0.28, -0.25],
-        [0.28, -0.25],
-        [-0.28, 0.25],
-        [0.28, 0.25],
-      ].forEach(([sx, sz]) => {
-        const st = new THREE.Mesh(stiltGeo, mats.timberDark);
-        st.position.set(sx, 0.11, sz);
-        hut.add(st);
-      });
-      const floor = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.05, 0.68), mats.wood);
-      floor.position.y = 0.23;
-      hut.add(floor);
-      const walls = new THREE.Mesh(new THREE.BoxGeometry(0.64, 0.42, 0.56), mats.cottageWallCream);
-      walls.position.y = 0.46;
-      walls.castShadow = true;
-      hut.add(walls);
-      const roof = new THREE.Mesh(new THREE.ConeGeometry(0.56, 0.42, 4), mats.roofThatch);
-      roof.position.y = 0.87;
-      roof.rotation.y = Math.PI / 4;
-      roof.castShadow = true;
-      hut.add(roof);
-      const win = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.14, 0.05), mats.windowLit);
-      win.position.set(0, 0.48, 0.28);
-      hut.add(win);
-      return hut;
-    };
-    staticRaw.add(buildStiltHut(-2.05, 0.85, 0.9));
-    staticRaw.add(buildStiltHut(-0.75, -1.9, 0.3));
-    addFootpath(staticRaw, [
-      [-1.55, 0.72],
-      [-0.2, 1.0],
-      [0.48, 0.52],
-    ]);
-    g.add(mergeGroupByMaterial(staticRaw, trackGeo));
-
-    addHearth(g, 'settle_marsh_docks', -0.2, 1.4, false);
-
-    [
-      { cx: -0.1, cz: 0.45, rx: 0.75, rz: 0.55, speed: 0.6, phase: 0.5 },
-      { cx: -1.35, cz: 0.95, rx: 0.58, rz: 0.45, speed: 0.65, phase: 2.2 },
-      { cx: -0.45, cz: -1.1, rx: 0.62, rz: 0.42, speed: 0.58, phase: 4.1 },
-    ].forEach((wp, idx) => {
-      const rig = createVillager(mats.villagerTunics[(idx + 2) % mats.villagerTunics.length]);
-      g.add(rig.group);
-      villagers.push({
-        moduleKey: 'settle_marsh_docks',
-        actor: {
-          ...rig,
-          mode: 'walk',
-          centerX: wp.cx,
-          centerZ: wp.cz,
-          radiusX: wp.rx,
-          radiusZ: wp.rz,
-          speed: wp.speed,
-          phase: wp.phase,
-          baseRotY: 0,
-        },
-      });
+    villageBuildPods.reed_docks.add(boat);
+    floatingBoats.push({
+      mesh: boat,
+      baseY: lagoonY + 0.02,
+      orbit: false,
+      phase: 0.4,
+      podId: 'reed_docks',
     });
-    modules['settle_marsh_docks'] = g;
   }
 
-  // 9C. settle_palisade_camp: Spiked log palisade, canvas shelters, hearth smithy, villagers
+  // Pod 8: Herb Terraces
   {
-    const g = new THREE.Group();
-    const staticRaw = new THREE.Group();
-    addHearth(g, 'settle_palisade_camp', -0.25, 1.35, true);
-
-    const buildTent = (x: number, z: number, rotY: number, canvasMat: THREE.MeshStandardMaterial) => {
-      const tent = new THREE.Group();
-      tent.position.set(x, groundHeightAt(x, z) - 0.02, z);
-      tent.rotation.y = rotY;
-      const coneGeo = new THREE.ConeGeometry(0.48, 0.58, 6);
-      coneGeo.translate(0, 0.29, 0);
-      const body = new THREE.Mesh(coneGeo, canvasMat);
-      body.castShadow = true;
-      tent.add(body);
-      const poleGeo = new THREE.CylinderGeometry(0.018, 0.02, 0.68, 5);
-      poleGeo.translate(0, 0.34, 0);
-      tent.add(new THREE.Mesh(poleGeo, mats.wood));
-      const door = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.24, 0.08), mats.deerDark);
-      door.position.set(0, 0.12, 0.36);
-      door.rotation.x = -0.35;
-      tent.add(door);
-      return tent;
-    };
-    staticRaw.add(buildTent(-2.15, 0.95, 0.85, mats.tentPeach));
-    staticRaw.add(buildTent(-2.55, -0.45, 1.25, mats.tentCream));
-    staticRaw.add(buildCottage(-0.85, -1.95, 0.32, mats.wood, mats.roofThatch));
-
-    // Spiked timber palisade arc protecting the outer NW camp flank
-    const stakeGeo = new THREE.ConeGeometry(0.06, 0.46, 5);
-    stakeGeo.translate(0, 0.23, 0);
-    for (let i = 0; i < 16; i++) {
-      const a = -2.65 + i * 0.115;
-      const sx = Math.cos(a) * 3.45;
-      const sz = Math.sin(a) * 3.25;
-      const stake = new THREE.Mesh(stakeGeo, i % 2 === 0 ? mats.wood : mats.timberDark);
-      stake.position.set(sx, groundHeightAt(sx, sz) - 0.02, sz);
-      stake.castShadow = true;
-      staticRaw.add(stake);
-    }
-
-    // Salvage workbench & anvil block
-    const bench = new THREE.Group();
-    bench.position.set(1.15, groundHeightAt(1.15, -1.45), -1.45);
-    bench.rotation.y = -0.4;
-    const table = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.22, 0.32), mats.timberDark);
-    table.position.y = 0.11;
-    bench.add(table);
-    const anvil = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.16, 0.14), mats.slateStone);
-    anvil.position.set(0, 0.28, 0);
-    bench.add(anvil);
-    staticRaw.add(bench);
-    g.add(mergeGroupByMaterial(staticRaw, trackGeo));
-
+    const raw = new THREE.Group();
+    const boxGeo = new THREE.BoxGeometry(0.75, 0.12, 0.44);
+    const soilBedGeo = new THREE.BoxGeometry(0.68, 0.13, 0.38);
+    const sproutSphereGeo = new THREE.SphereGeometry(0.055, 5, 4);
     [
-      { cx: -0.25, cz: 0.25, rx: 0.85, rz: 0.65, speed: 0.65, phase: 0 },
-      { cx: -1.35, cz: 1.05, rx: 0.55, rz: 0.45, speed: 0.72, phase: 2.1 },
-      { cx: 0.55, cz: -0.65, rx: 0.65, rz: 0.42, speed: 0.58, phase: 4.2 },
-    ].forEach((wp, idx) => {
-      const rig = createVillager(mats.villagerTunics[idx]);
-      g.add(rig.group);
-      villagers.push({
-        moduleKey: 'settle_palisade_camp',
-        actor: {
-          ...rig,
-          mode: 'walk',
-          centerX: wp.cx,
-          centerZ: wp.cz,
-          radiusX: wp.rx,
-          radiusZ: wp.rz,
-          speed: wp.speed,
-          phase: wp.phase,
-          baseRotY: 0,
-        },
-      });
+      { x: -1.92, z: 0.12, ry: 0.35 },
+      { x: -1.62, z: -0.46, ry: 0.35 },
+    ].forEach((hb) => {
+      const bed = new THREE.Group();
+      bed.position.set(hb.x, groundHeightAt(hb.x, hb.z) + 0.04, hb.z);
+      bed.rotation.y = hb.ry;
+      bed.add(new THREE.Mesh(boxGeo, mats.wood));
+      const earth = new THREE.Mesh(soilBedGeo, mats.trunk);
+      earth.position.y = 0.01;
+      bed.add(earth);
+      for (let k = -2; k <= 2; k++) {
+        const sp = new THREE.Mesh(sproutSphereGeo, k % 2 === 0 ? mats.leafMint : mats.leafSage);
+        sp.position.set(k * 0.12, 0.09, (k % 2) * 0.08 - 0.04);
+        bed.add(sp);
+      }
+      raw.add(bed);
     });
-    modules['settle_palisade_camp'] = g;
+    villageBuildPods.herb_gardens.add(mergeGroupByMaterial(raw, trackGeo));
   }
 
-  // 9D. settle_stone_bastion: Fortified dry-stone cottages, ruined stone arches, market stall
-  {
-    const g = new THREE.Group();
-    const staticRaw = new THREE.Group();
-    staticRaw.add(buildCottage(-0.85, -1.95, 0.25, mats.slateStone, mats.roofLavender));
-    staticRaw.add(buildCottage(1.35, -1.75, -0.45, mats.pathStone, mats.roofTerracotta));
+  (Object.keys(villageBuildPods) as VillageBuildId[]).forEach((podId) => {
+    villageBuildPods[podId].name = `village-pod-${podId}`;
+    villageCommonsGroup.add(villageBuildPods[podId]);
+  });
 
-    // Low dry-stone parapet & weathered ruin arch along northwest flank
-    const wallGeo = new THREE.BoxGeometry(0.45, 0.28, 0.18);
-    [
-      { x: -2.4, z: -0.35, ry: 0.95 },
-      { x: -2.15, z: 0.1, ry: 0.72 },
-      { x: -1.85, z: 0.5, ry: 0.52 },
-    ].forEach((ws) => {
-      const w = new THREE.Mesh(wallGeo, mats.slateStone);
-      w.position.set(ws.x, groundHeightAt(ws.x, ws.z) + 0.13, ws.z);
-      w.rotation.y = ws.ry;
-      w.castShadow = true;
-      staticRaw.add(w);
-    });
-
-    const stall = new THREE.Group();
-    stall.position.set(-0.35, groundHeightAt(-0.35, 0.95) - 0.01, 0.95);
-    stall.rotation.y = 0.25;
-    stall.add(new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.22, 0.34), mats.wood));
-    const sPostGeo = new THREE.CylinderGeometry(0.018, 0.02, 0.5, 5);
-    [
-      [-0.27, -0.14],
-      [0.27, -0.14],
-      [-0.27, 0.14],
-      [0.27, 0.14],
-    ].forEach(([px, pz]) => {
-      const p = new THREE.Mesh(sPostGeo, mats.wood);
-      p.position.set(px, 0.25, pz);
-      stall.add(p);
-    });
-    const awning = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.04, 0.44), mats.tentPeach);
-    awning.position.y = 0.5;
-    awning.rotation.x = 0.14;
-    awning.castShadow = true;
-    stall.add(awning);
-    staticRaw.add(stall);
-
-    addFootpath(staticRaw, [
-      [-0.85, -1.52],
-      [-0.45, -0.3],
-      [-0.35, 0.55],
-      [-0.95, 1.15],
-    ]);
-    addFootpath(staticRaw, [
-      [1.1, -1.4],
-      [0.35, -0.55],
-      [-0.35, 0.1],
-    ]);
-    g.add(mergeGroupByMaterial(staticRaw, trackGeo));
-
-    addHearth(g, 'settle_stone_bastion', -0.95, 1.45, true);
-
-    [
-      { cx: -0.35, cz: 0.15, rx: 0.75, rz: 0.55, speed: 0.58, phase: 0.2 },
-      { cx: -1.3, cz: 0.95, rx: 0.5, rz: 0.4, speed: 0.64, phase: 2.5 },
-      { cx: 0.45, cz: -0.8, rx: 0.6, rz: 0.4, speed: 0.54, phase: 4.4 },
-    ].forEach((wp, idx) => {
-      const rig = createVillager(mats.villagerTunics[(idx + 1) % mats.villagerTunics.length]);
-      g.add(rig.group);
-      villagers.push({
-        moduleKey: 'settle_stone_bastion',
-        actor: {
-          ...rig,
-          mode: 'walk',
-          centerX: wp.cx,
-          centerZ: wp.cz,
-          radiusX: wp.rx,
-          radiusZ: wp.rz,
-          speed: wp.speed,
-          phase: wp.phase,
-          baseRotY: 0,
-        },
-      });
-    });
-    modules['settle_stone_bastion'] = g;
-  }
+  // Register lightweight Slot 9 preset anchor markers (pods themselves control visible structures)
+  [
+    'settle_garden_hall',
+    'settle_marsh_docks',
+    'settle_palisade_camp',
+    'settle_stone_bastion',
+    'settle_hunter_outpost',
+    'settle_smithy_hamlet',
+  ].forEach((presetKey) => {
+    const marker = new THREE.Group();
+    modules[presetKey] = marker;
+  });
 
   // ============================================================================
-  // SLOT 10: LEGACY (4 distinct medieval landmarks, merged static towers & rotors)
+  // SLOT 10: 3 LATE-GAME UNIQUE MONUMENTS (Windmill, Observatory, Temple)
   // ============================================================================
   const addLanternPosts = (
     parent: THREE.Group,
     moduleKey: string,
     coords: Array<{ x: number; z: number; rotY: number }>,
     withBunting: boolean,
+    lightColor?: number,
   ) => {
     const raw = new THREE.Group();
     const postGeo = new THREE.CylinderGeometry(0.024, 0.032, 0.72, 6);
@@ -1445,10 +1631,11 @@ export function buildFaunaSettlementModules(
     lanternLightTargets.push({
       moduleKey,
       position: new THREE.Vector3(-0.25, groundHeightAt(-0.25, 1.25) + 0.95, 1.25),
+      color: lightColor,
     });
   };
 
-  // 10A. legacy_windmill_festival
+  // 10A. legacy_windmill_festival: Windmill + Fenced Wheat Farmland + Winding Creek & Footbridge
   {
     const g = new THREE.Group();
     const wmX = -2.25;
@@ -1508,6 +1695,169 @@ export function buildFaunaSettlementModules(
     windmillRotors.push(rotor);
     g.add(windmill);
 
+    // Farmland: 2 fenced plowed plots with wheat rows & hay bales
+    const farmRaw = new THREE.Group();
+    const wheatStalkGeo = new THREE.ConeGeometry(0.038, 0.22, 5);
+    wheatStalkGeo.translate(0, 0.11, 0);
+    const fencePostGeo = new THREE.CylinderGeometry(0.02, 0.022, 0.22, 5);
+    const cabbageGeo = new THREE.SphereGeometry(0.055, 6, 5);
+
+    [
+      { x: -3.05, z: 1.55, ry: 0.42 },
+      { x: -1.45, z: 2.48, ry: -0.22 },
+    ].forEach((fp, plotIdx) => {
+      const plot = new THREE.Group();
+      plot.position.set(fp.x, groundHeightAt(fp.x, fp.z) + 0.01, fp.z);
+      plot.rotation.y = fp.ry;
+
+      const soilBed = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.06, 0.88), mats.plowedSoil);
+      soilBed.position.y = 0.02;
+      soilBed.receiveShadow = true;
+      plot.add(soilBed);
+
+      // Plowed soil rows + crops
+      for (let row = -1; row <= 1; row++) {
+        const ridge = new THREE.Mesh(new THREE.BoxGeometry(1.04, 0.04, 0.16), mats.plowedSoil);
+        ridge.position.set(0, 0.05, row * 0.25);
+        plot.add(ridge);
+
+        for (let col = -3; col <= 3; col++) {
+          if (plotIdx === 1 && row === 1 && Math.abs(col) <= 2) {
+            const cab = new THREE.Mesh(cabbageGeo, mats.leafMint);
+            cab.position.set(col * 0.16, 0.09, row * 0.25);
+            cab.scale.y = 0.72;
+            plot.add(cab);
+          } else {
+            const wheat = new THREE.Mesh(wheatStalkGeo, mats.wheatGold);
+            wheat.position.set(col * 0.14, 0.055, row * 0.25);
+            wheat.rotation.z = ((col + row) % 3) * 0.06;
+            plot.add(wheat);
+          }
+        }
+      }
+
+      // Perimeter wooden posts & rails
+      const corners = [
+        [-0.6, -0.45],
+        [0.6, -0.45],
+        [0.6, 0.45],
+        [-0.6, 0.45],
+      ];
+      corners.forEach(([cx, cz]) => {
+        const post = new THREE.Mesh(fencePostGeo, mats.wood);
+        post.position.set(cx, 0.1, cz);
+        post.castShadow = true;
+        plot.add(post);
+      });
+      const railHGeo = new THREE.BoxGeometry(1.22, 0.024, 0.024);
+      const railVGeo = new THREE.BoxGeometry(0.024, 0.024, 0.92);
+      [-0.45, 0.45].forEach((cz) => {
+        const r = new THREE.Mesh(railHGeo, mats.wood);
+        r.position.set(0, 0.17, cz);
+        plot.add(r);
+      });
+      [-0.6, 0.6].forEach((cx) => {
+        const r = new THREE.Mesh(railVGeo, mats.wood);
+        r.position.set(cx, 0.17, 0);
+        plot.add(r);
+      });
+
+      // Hay bale outside plot corner
+      const bale = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.16, 0.18), mats.wheatGold);
+      bale.position.set(0.75, 0.08, 0.28);
+      bale.castShadow = true;
+      plot.add(bale);
+
+      farmRaw.add(plot);
+    });
+
+    // Winding Creek from NW spring boulder to POND_CENTER + arched wooden footbridge
+    const creekRaw = new THREE.Group();
+    const springBoulder = new THREE.Mesh(new THREE.SphereGeometry(0.26, 7, 5), mats.rockSecondary);
+    springBoulder.position.set(-1.42, groundHeightAt(-1.42, -1.06) + 0.08, -1.06);
+    springBoulder.scale.set(1.2, 0.72, 1.0);
+    springBoulder.castShadow = true;
+    creekRaw.add(springBoulder);
+
+    const creekWaypoints: Array<[number, number]> = [
+      [-1.36, -1.02],
+      [-0.95, -0.68],
+      [-0.56, -0.35],
+      [-0.14, -0.04],
+      [0.28, 0.24],
+      [0.74, 0.48],
+      [1.18, 0.66],
+    ];
+    const pebbleGeo = new THREE.SphereGeometry(0.065, 5, 4);
+    for (let i = 0; i < creekWaypoints.length - 1; i++) {
+      const [x0, z0] = creekWaypoints[i];
+      const [x1, z1] = creekWaypoints[i + 1];
+      const mx = (x0 + x1) * 0.5;
+      const mz = (z0 + z1) * 0.5;
+      const len = Math.hypot(x1 - x0, z1 - z0) + 0.1;
+      const yaw = Math.atan2(x1 - x0, z1 - z0);
+      const yBase = groundHeightAt(mx, mz);
+
+      const bed = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.024, len), mats.creekBed);
+      bed.position.set(mx, yBase + 0.008, mz);
+      bed.rotation.y = yaw;
+      bed.receiveShadow = true;
+      creekRaw.add(bed);
+
+      const p1 = new THREE.Mesh(pebbleGeo, mats.rockPebble);
+      p1.position.set(mx - Math.cos(yaw) * 0.19, yBase + 0.025, mz + Math.sin(yaw) * 0.19);
+      p1.scale.set(1.1, 0.55, 0.9);
+      creekRaw.add(p1);
+    }
+
+    // Little arched wooden footbridge over the creek at (-0.34, -0.18)
+    const bridge = new THREE.Group();
+    const brX = -0.34;
+    const brZ = -0.18;
+    bridge.position.set(brX, groundHeightAt(brX, brZ) + 0.03, brZ);
+    bridge.rotation.y = Math.atan2(0.42, 0.31) + Math.PI / 2;
+    const deckBridge = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.036, 0.62), mats.wood);
+    deckBridge.position.y = 0.065;
+    deckBridge.castShadow = true;
+    bridge.add(deckBridge);
+    const bPostGeo = new THREE.CylinderGeometry(0.016, 0.018, 0.18, 5);
+    [
+      [-0.15, -0.24],
+      [0.15, -0.24],
+      [-0.15, 0.24],
+      [0.15, 0.24],
+    ].forEach(([px, pz]) => {
+      const bp = new THREE.Mesh(bPostGeo, mats.timberDark);
+      bp.position.set(px, 0.14, pz);
+      bridge.add(bp);
+    });
+    const handRailGeo = new THREE.BoxGeometry(0.022, 0.022, 0.52);
+    [-0.15, 0.15].forEach((rx) => {
+      const hr = new THREE.Mesh(handRailGeo, mats.wood);
+      hr.position.set(rx, 0.22, 0);
+      bridge.add(hr);
+    });
+    creekRaw.add(bridge);
+
+    g.add(mergeGroupByMaterial(farmRaw, trackGeo));
+    g.add(mergeGroupByMaterial(creekRaw, trackGeo));
+
+    // Shimmering creek water ribbon surface (uses animated mats.water)
+    const creekWaterRaw = new THREE.Group();
+    for (let i = 0; i < creekWaypoints.length - 1; i++) {
+      const [x0, z0] = creekWaypoints[i];
+      const [x1, z1] = creekWaypoints[i + 1];
+      const mx = (x0 + x1) * 0.5;
+      const mz = (z0 + z1) * 0.5;
+      const len = Math.hypot(x1 - x0, z1 - z0) + 0.08;
+      const yaw = Math.atan2(x1 - x0, z1 - z0);
+      const wat = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.022, len), mats.water);
+      wat.position.set(mx, groundHeightAt(mx, mz) + 0.026, mz);
+      wat.rotation.y = yaw;
+      creekWaterRaw.add(wat);
+    }
+    g.add(mergeGroupByMaterial(creekWaterRaw, trackGeo));
+
     addLanternPosts(
       g,
       'legacy_windmill_festival',
@@ -1547,196 +1897,75 @@ export function buildFaunaSettlementModules(
     modules['legacy_windmill_festival'] = g;
   }
 
-  // 10B. legacy_sky_shrine
-  {
-    const g = new THREE.Group();
-    const sx = -2.25;
-    const sz = -1.75;
-    const shrineRaw = new THREE.Group();
-    const shrine = new THREE.Group();
-    shrine.position.set(sx, groundHeightAt(sx, sz) - 0.02, sz);
-    shrine.rotation.y = 0.65;
-
-    const plinth = new THREE.Mesh(new THREE.CylinderGeometry(0.65, 0.74, 0.14, 8), mats.slateStone);
-    plinth.position.y = 0.07;
-    plinth.receiveShadow = true;
-    shrine.add(plinth);
-
-    const pillarGeo = new THREE.CylinderGeometry(0.055, 0.068, 1.05, 7);
-    [-0.36, 0.36].forEach((px) => {
-      const pil = new THREE.Mesh(pillarGeo, mats.roofTerracotta);
-      pil.position.set(px, 0.56, 0.16);
-      pil.castShadow = true;
-      shrine.add(pil);
-    });
-    const lintel1 = new THREE.Mesh(new THREE.BoxGeometry(1.12, 0.09, 0.14), mats.roofTerracotta);
-    lintel1.position.set(0, 1.06, 0.16);
-    lintel1.castShadow = true;
-    shrine.add(lintel1);
-    const lintel2 = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.06, 0.1), mats.wood);
-    lintel2.position.set(0, 0.88, 0.16);
-    shrine.add(lintel2);
-
-    const oakTrunk = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.22, 0.95, 7), mats.trunk);
-    oakTrunk.position.set(0, 0.5, -0.22);
-    oakTrunk.castShadow = true;
-    shrine.add(oakTrunk);
-    [
-      { x: 0, y: 1.15, z: -0.22, s: 0.58, m: mats.leafBlossom },
-      { x: -0.32, y: 0.98, z: -0.18, s: 0.42, m: mats.leafMint },
-      { x: 0.32, y: 1.02, z: -0.26, s: 0.44, m: mats.leafBlossom },
-    ].forEach((c) => {
-      const puff = new THREE.Mesh(new THREE.SphereGeometry(c.s, 7, 6), c.m);
-      puff.position.set(c.x, c.y, c.z);
-      puff.scale.y = 0.82;
-      puff.castShadow = true;
-      shrine.add(puff);
-    });
-    shrineRaw.add(shrine);
-    g.add(mergeGroupByMaterial(shrineRaw, trackGeo));
-
-    addLanternPosts(
-      g,
-      'legacy_sky_shrine',
-      [
-        { x: -1.1, z: 1.6, rotY: 0.4 },
-        { x: 0.45, z: 1.75, rotY: -0.5 },
-        { x: -1.65, z: -1.0, rotY: 0.8 },
-        { x: -2.4, z: -1.1, rotY: 0.6 },
-      ],
-      false,
-    );
-    modules['legacy_sky_shrine'] = g;
-  }
-
-  // 10C. legacy_fire_beacon
-  {
-    const g = new THREE.Group();
-    const bx = -2.25;
-    const bz = -1.75;
-    const beacon = new THREE.Group();
-    beacon.position.set(bx, groundHeightAt(bx, bz) - 0.02, bz);
-
-    const beaconStaticRaw = new THREE.Group();
-    const tower = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.44, 1.38, 8), mats.slateStone);
-    tower.position.y = 0.69;
-    tower.castShadow = true;
-    beaconStaticRaw.add(tower);
-
-    const gallery = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.34, 0.12, 8), mats.pathStone);
-    gallery.position.y = 1.4;
-    beaconStaticRaw.add(gallery);
-
-    const brazierBowl = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.14, 0.12, 8), mats.lanternTrim);
-    brazierBowl.position.y = 1.52;
-    beaconStaticRaw.add(brazierBowl);
-    beacon.add(mergeGroupByMaterial(beaconStaticRaw, trackGeo));
-
-    const bFlameOuter = new THREE.Mesh(
-      trackGeo(new THREE.ConeGeometry(0.18, 0.42, 6)),
-      mats.flameOuter,
-    );
-    bFlameOuter.position.y = 1.74;
-    beacon.add(bFlameOuter);
-
-    const bFlameInner = new THREE.Mesh(
-      trackGeo(new THREE.ConeGeometry(0.1, 0.26, 6)),
-      mats.flameInner,
-    );
-    bFlameInner.position.y = 1.7;
-    beacon.add(bFlameInner);
-
-    flames.push({
-      outer: bFlameOuter,
-      inner: bFlameInner,
-      lightPos: new THREE.Vector3(bx, groundHeightAt(bx, bz) - 0.02 + 1.9, bz),
-      lightColor: 0xffaa4f,
-      lightDistance: 7.5,
-      isBeacon: true,
-      smokePuffs: [],
-      moduleKey: 'legacy_fire_beacon',
-    });
-
-    g.add(beacon);
-
-    const skiff = new THREE.Group();
-    const sHull = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.26, 0.1, 0.62)), mats.wood);
-    sHull.castShadow = true;
-    skiff.add(sHull);
-    const mast = new THREE.Mesh(
-      trackGeo(new THREE.CylinderGeometry(0.018, 0.022, 0.66, 5)),
-      mats.palmTrunk,
-    );
-    mast.position.y = 0.34;
-    skiff.add(mast);
-    const sail = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(0.24, 0.56, 3)), mats.sailCloth);
-    sail.position.set(0, 0.38, 0.06);
-    sail.scale.set(0.15, 1.0, 1.0);
-    skiff.add(sail);
-    g.add(skiff);
-    floatingBoats.push({ mesh: skiff, baseY: 0.22, orbit: true, phase: 0 });
-
-    addLanternPosts(
-      g,
-      'legacy_fire_beacon',
-      [
-        { x: 0.72, z: 0.68, rotY: 0.4 },
-        { x: 1.15, z: 1.55, rotY: -0.6 },
-        { x: -1.1, z: 1.5, rotY: 0.8 },
-        { x: -1.75, z: -1.35, rotY: 0.5 },
-      ],
-      false,
-    );
-    modules['legacy_fire_beacon'] = g;
-  }
-
-  // 10D. legacy_stone_observatory
+  // 10B. legacy_stone_observatory: Observatory + Telescope + Tap Collider + 4 Floating Visual-Only Islets
   {
     const g = new THREE.Group();
     const ox = -2.25;
     const oz = -1.75;
+    const obsY = groundHeightAt(ox, oz) - 0.02;
     const obs = new THREE.Group();
-    obs.position.set(ox, groundHeightAt(ox, oz) - 0.02, oz);
+    obs.position.set(ox, obsY, oz);
 
     const obsStaticRaw = new THREE.Group();
-    const baseTower = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.44, 1.24, 10), mats.slateStone);
-    baseTower.position.y = 0.62;
+    const baseTower = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.46, 1.26, 10), mats.slateStone);
+    baseTower.position.y = 0.63;
     baseTower.castShadow = true;
     obsStaticRaw.add(baseTower);
 
-    const upperRing = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.36, 0.1, 10), mats.pathStone);
-    upperRing.position.y = 1.26;
+    const upperRing = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.38, 0.1, 10), mats.pathStone);
+    upperRing.position.y = 1.28;
     obsStaticRaw.add(upperRing);
 
     const dome = new THREE.Mesh(
-      new THREE.SphereGeometry(0.31, 10, 6, 0, Math.PI * 2, 0, Math.PI * 0.55),
+      new THREE.SphereGeometry(0.33, 10, 6, 0, Math.PI * 2, 0, Math.PI * 0.56),
       mats.roofLavender,
     );
-    dome.position.y = 1.3;
+    dome.position.y = 1.32;
     dome.castShadow = true;
     obsStaticRaw.add(dome);
 
+    // Protruding brass telescope barrel pointing skyward
+    const scopeTube = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.068, 0.44, 8), mats.brassMetal);
+    scopeTube.position.set(0.18, 1.54, 0.18);
+    scopeTube.rotation.z = -0.62;
+    scopeTube.rotation.y = 0.65;
+    scopeTube.castShadow = true;
+    obsStaticRaw.add(scopeTube);
+
     const win = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.2, 0.06), mats.windowLit);
-    win.position.set(0, 0.78, 0.36);
+    win.position.set(0, 0.78, 0.37);
     obsStaticRaw.add(win);
     obs.add(mergeGroupByMaterial(obsStaticRaw, trackGeo));
 
     const armillaryRaw = new THREE.Group();
     const ringGeo = new THREE.CylinderGeometry(0.22, 0.22, 0.025, 16, 1, true);
-    const r1 = new THREE.Mesh(ringGeo, mats.brassMetal);
-    armillaryRaw.add(r1);
+    armillaryRaw.add(new THREE.Mesh(ringGeo, mats.brassMetal));
     const r2 = new THREE.Mesh(ringGeo, mats.brassMetal);
     r2.rotation.x = Math.PI / 2;
     armillaryRaw.add(r2);
     const r3 = new THREE.Mesh(ringGeo, mats.brassMetal);
     r3.rotation.z = Math.PI / 3;
     armillaryRaw.add(r3);
-    const orbCore = new THREE.Mesh(new THREE.SphereGeometry(0.055, 8, 6), mats.brassMetal);
-    armillaryRaw.add(orbCore);
+    armillaryRaw.add(new THREE.Mesh(new THREE.SphereGeometry(0.055, 8, 6), mats.brassMetal));
     const armillary = mergeGroupByMaterial(armillaryRaw, trackGeo);
-    armillary.position.set(0, 1.72, 0);
+    armillary.position.set(0, 1.82, 0);
     obs.add(armillary);
     armillaryRings.push(armillary);
+
+    // Invisible tap collider mesh for click/tap Starry Night FX toggle
+    const tapMat = new THREE.MeshBasicMaterial({
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      colorWrite: false,
+    });
+    localMaterials.push(tapMat);
+    const tapCollider = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.72, 0.78, 2.25, 10)), tapMat);
+    tapCollider.name = 'observatory-tap-target';
+    tapCollider.position.y = 1.05;
+    obs.add(tapCollider);
+    observatoryTapTarget = tapCollider;
+
     g.add(obs);
 
     const monoRaw = new THREE.Group();
@@ -1753,6 +1982,80 @@ export function buildFaunaSettlementModules(
     }
     g.add(mergeGroupByMaterial(monoRaw, trackGeo));
 
+    // 4 Additional Smaller Visual-Only Floating Satellite Islands around the rim
+    const isletSpecs = [
+      { angle: 0.65, orbitRadius: 7.45, baseY: 0.75, scale: 0.88, prop: 'pine', bobSpeed: 0.72, orbitSpeed: 0.045 },
+      { angle: 2.35, orbitRadius: 8.35, baseY: 1.25, scale: 0.72, prop: 'crystal', bobSpeed: 0.88, orbitSpeed: -0.038 },
+      { angle: 3.95, orbitRadius: 7.85, baseY: 0.25, scale: 0.94, prop: 'bush', bobSpeed: 0.65, orbitSpeed: 0.032 },
+      { angle: 5.35, orbitRadius: 8.75, baseY: 0.95, scale: 0.66, prop: 'lantern', bobSpeed: 0.96, orbitSpeed: -0.042 },
+    ];
+    isletSpecs.forEach((isSpec, idx) => {
+      const iRaw = new THREE.Group();
+      const underCone = new THREE.Mesh(new THREE.ConeGeometry(0.68, 0.88, 7), mats.cliffPrimary);
+      underCone.rotation.x = Math.PI;
+      underCone.position.y = -0.44;
+      underCone.castShadow = true;
+      iRaw.add(underCone);
+
+      const rockSkirt = new THREE.Mesh(new THREE.CylinderGeometry(0.74, 0.62, 0.16, 7), mats.cliffSecondary);
+      rockSkirt.position.y = -0.02;
+      iRaw.add(rockSkirt);
+
+      const turf = new THREE.Mesh(new THREE.CylinderGeometry(0.7, 0.73, 0.1, 7), mats.grass);
+      turf.position.y = 0.09;
+      turf.receiveShadow = true;
+      iRaw.add(turf);
+
+      if (isSpec.prop === 'pine') {
+        const tr = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.08, 0.34, 6), mats.trunk);
+        tr.position.set(0.05, 0.28, 0);
+        iRaw.add(tr);
+        const cn = new THREE.Mesh(new THREE.ConeGeometry(0.28, 0.56, 7), mats.leafSage);
+        cn.position.set(0.05, 0.62, 0);
+        cn.castShadow = true;
+        iRaw.add(cn);
+      } else if (isSpec.prop === 'crystal') {
+        const spire = new THREE.Mesh(new THREE.ConeGeometry(0.14, 0.52, 5), mats.roofLavender);
+        spire.position.set(0, 0.36, 0);
+        iRaw.add(spire);
+        const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(0.14, 0), mats.rockPrimary);
+        rock.position.set(-0.22, 0.2, 0.14);
+        iRaw.add(rock);
+      } else if (isSpec.prop === 'bush') {
+        const b1 = new THREE.Mesh(new THREE.SphereGeometry(0.22, 7, 5), mats.leafMint);
+        b1.position.set(-0.14, 0.26, 0.05);
+        iRaw.add(b1);
+        const b2 = new THREE.Mesh(new THREE.SphereGeometry(0.17, 7, 5), mats.leafBlossom);
+        b2.position.set(0.18, 0.24, -0.08);
+        iRaw.add(b2);
+      } else {
+        const pillar = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.32, 0.16), mats.slateStone);
+        pillar.position.set(0, 0.26, 0);
+        iRaw.add(pillar);
+        const orb = new THREE.Mesh(new THREE.SphereGeometry(0.085, 7, 5), mats.lanternGlow);
+        orb.position.set(0, 0.46, 0);
+        iRaw.add(orb);
+      }
+
+      const isletMeshGroup = mergeGroupByMaterial(iRaw, trackGeo);
+      isletMeshGroup.scale.setScalar(isSpec.scale);
+      isletMeshGroup.position.set(
+        Math.cos(isSpec.angle) * isSpec.orbitRadius,
+        isSpec.baseY,
+        Math.sin(isSpec.angle) * isSpec.orbitRadius,
+      );
+      g.add(isletMeshGroup);
+      observatoryIslets.push({
+        group: isletMeshGroup,
+        baseAngle: isSpec.angle,
+        orbitRadius: isSpec.orbitRadius,
+        baseY: isSpec.baseY,
+        bobSpeed: isSpec.bobSpeed,
+        orbitSpeed: isSpec.orbitSpeed,
+        phase: idx * 1.45,
+      });
+    });
+
     addLanternPosts(
       g,
       'legacy_stone_observatory',
@@ -1767,8 +2070,290 @@ export function buildFaunaSettlementModules(
     modules['legacy_stone_observatory'] = g;
   }
 
+  // 10C. legacy_temple: Sanctuary Temple + Golden Holy Aura + Unique Elder Leader (Robes, Cane & Beard)
+  {
+    const g = new THREE.Group();
+    const tx = -2.25;
+    const tz = -1.75;
+    const templeY = groundHeightAt(tx, tz) - 0.02;
+    const temple = new THREE.Group();
+    temple.position.set(tx, templeY, tz);
+    temple.rotation.y = 0.62;
+
+    const tStaticRaw = new THREE.Group();
+    // Two-tier octagonal limestone plinth & front steps
+    const step1 = new THREE.Mesh(new THREE.CylinderGeometry(0.76, 0.84, 0.12, 8), mats.templeMarble);
+    step1.position.y = 0.06;
+    step1.receiveShadow = true;
+    tStaticRaw.add(step1);
+
+    const step2 = new THREE.Mesh(new THREE.CylinderGeometry(0.62, 0.68, 0.12, 8), mats.templeMarble);
+    step2.position.y = 0.18;
+    step2.receiveShadow = true;
+    tStaticRaw.add(step2);
+
+    const frontStair = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.14, 0.28), mats.templeMarble);
+    frontStair.position.set(0, 0.09, 0.68);
+    tStaticRaw.add(frontStair);
+
+    // Inner recessed sanctuary walls
+    const cella = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.38, 0.62, 8), mats.templeMarble);
+    cella.position.y = 0.55;
+    cella.castShadow = true;
+    tStaticRaw.add(cella);
+
+    const doorway = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.42, 0.14), mats.leaderRobeBurgundy);
+    doorway.position.set(0, 0.44, 0.33);
+    tStaticRaw.add(doorway);
+
+    // 6 Colonnade Pillars
+    const colGeo = new THREE.CylinderGeometry(0.044, 0.054, 0.72, 8);
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2 + Math.PI / 6;
+      const col = new THREE.Mesh(colGeo, mats.templeMarble);
+      col.position.set(Math.cos(a) * 0.5, 0.58, Math.sin(a) * 0.5);
+      col.castShadow = true;
+      tStaticRaw.add(col);
+    }
+
+    // Ornate cornice + gilded dome & finial spire
+    const cornice = new THREE.Mesh(new THREE.CylinderGeometry(0.64, 0.62, 0.1, 8), mats.templeMarble);
+    cornice.position.y = 0.96;
+    cornice.castShadow = true;
+    tStaticRaw.add(cornice);
+
+    const roofCap = new THREE.Mesh(
+      new THREE.SphereGeometry(0.46, 10, 6, 0, Math.PI * 2, 0, Math.PI * 0.55),
+      mats.templeGold,
+    );
+    roofCap.position.y = 1.0;
+    roofCap.castShadow = true;
+    tStaticRaw.add(roofCap);
+
+    const spireFinial = new THREE.Mesh(new THREE.ConeGeometry(0.08, 0.28, 7), mats.templeGold);
+    spireFinial.position.y = 1.56;
+    tStaticRaw.add(spireFinial);
+
+    temple.add(mergeGroupByMaterial(tStaticRaw, trackGeo));
+
+    // Holy Aura Visuals (additive halo ring, pulsing aura dome, floating altar orb, rising golden motes)
+    const haloMat = new THREE.MeshBasicMaterial({
+      color: '#ffe28a',
+      transparent: true,
+      opacity: 0.48,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    localMaterials.push(haloMat);
+    const haloGeo = trackGeo(new THREE.RingGeometry(0.84, 1.32, 32));
+    haloGeo.rotateX(-Math.PI / 2);
+    const haloRing = new THREE.Mesh(haloGeo, haloMat);
+    haloRing.position.y = 0.045;
+    temple.add(haloRing);
+
+    const auraMat = new THREE.MeshBasicMaterial({
+      color: '#ffdf80',
+      transparent: true,
+      opacity: 0.14,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    localMaterials.push(auraMat);
+    const auraDome = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(0.86, 1.06, 1.75, 16, 1, true)),
+      auraMat,
+    );
+    auraDome.position.y = 0.88;
+    temple.add(auraDome);
+
+    const altarOrb = new THREE.Mesh(trackGeo(new THREE.OctahedronGeometry(0.11, 1)), mats.templeGold);
+    altarOrb.position.set(0, 1.74, 0);
+    temple.add(altarOrb);
+
+    const moteCount = 18;
+    const auraMoteGeo = trackGeo(new THREE.SphereGeometry(0.032, 5, 4));
+    const auraMotes = new THREE.InstancedMesh(auraMoteGeo, mats.fireflyGlow, moteCount);
+    auraMotes.frustumCulled = false;
+    temple.add(auraMotes);
+    const moteSpecs = Array.from({ length: moteCount }, (_, i) => ({
+      radius: 0.65 + (i % 4) * 0.18,
+      speed: 0.45 + (i % 5) * 0.11,
+      phase: (i / moteCount) * Math.PI * 2,
+      baseY: 0.25 + (i % 6) * 0.22,
+    }));
+
+    templeAura = {
+      haloRing,
+      auraDome,
+      haloMat,
+      auraMat,
+      motes: auraMotes,
+      moteSpecs,
+      altarOrb,
+    };
+
+    g.add(temple);
+
+    // Unique Religious Leader Villager (Nicer Layered Robes + Gilded Sash + White Beard + Walking Cane)
+    {
+      const elder = new THREE.Group();
+
+      // Inner cream tunic
+      const innerRobeGeo = trackGeo(new THREE.CylinderGeometry(0.072, 0.118, 0.26, 8));
+      innerRobeGeo.translate(0, 0.16, 0);
+      const innerRobe = new THREE.Mesh(innerRobeGeo, mats.leaderRobeCream);
+      innerRobe.castShadow = true;
+      elder.add(innerRobe);
+
+      // Sweeping flared burgundy ceremonial outer robe
+      const outerCloakGeo = trackGeo(
+        new THREE.CylinderGeometry(0.082, 0.132, 0.23, 8, 1, false, Math.PI * 0.22, Math.PI * 1.56),
+      );
+      outerCloakGeo.translate(0, 0.15, 0);
+      const outerCloak = new THREE.Mesh(outerCloakGeo, mats.leaderRobeBurgundy);
+      outerCloak.castShadow = true;
+      elder.add(outerCloak);
+
+      // Gilded ceremonial stole / collar trim across shoulders & front
+      const stole = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(0.055, 0.21, 0.17)),
+        mats.templeGold,
+      );
+      stole.position.set(0, 0.22, 0.01);
+      elder.add(stole);
+
+      // Head + Tall Ceremonial Mitre Cap
+      const head = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.072, 8, 6)), mats.villagerSkin);
+      head.position.y = 0.37;
+      head.castShadow = true;
+      elder.add(head);
+
+      const whiteHair = new THREE.Mesh(
+        trackGeo(new THREE.SphereGeometry(0.076, 8, 5, 0, Math.PI * 2, 0, Math.PI * 0.56)),
+        mats.whiteBeard,
+      );
+      whiteHair.position.y = 0.38;
+      elder.add(whiteHair);
+
+      const capCrown = new THREE.Mesh(
+        trackGeo(new THREE.ConeGeometry(0.068, 0.12, 7)),
+        mats.leaderRobeBurgundy,
+      );
+      capCrown.position.y = 0.47;
+      elder.add(capCrown);
+
+      const capTrim = new THREE.Mesh(
+        trackGeo(new THREE.CylinderGeometry(0.072, 0.074, 0.025, 7)),
+        mats.templeGold,
+      );
+      capTrim.position.y = 0.42;
+      elder.add(capTrim);
+
+      // Sculpted Full White Beard + Mustache
+      const beardConeGeo = trackGeo(new THREE.ConeGeometry(0.048, 0.11, 6));
+      beardConeGeo.rotateX(Math.PI);
+      const beard = new THREE.Mesh(beardConeGeo, mats.whiteBeard);
+      beard.position.set(0, 0.3, 0.058);
+      elder.add(beard);
+
+      const mustache = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(0.065, 0.02, 0.028)),
+        mats.whiteBeard,
+      );
+      mustache.position.set(0, 0.34, 0.066);
+      elder.add(mustache);
+
+      // Robed Sleeved Arms + Walking Cane Held in Right Hand
+      const armGeo = trackGeo(new THREE.CylinderGeometry(0.024, 0.028, 0.14, 6));
+      armGeo.translate(0, -0.065, 0);
+      const armL = new THREE.Mesh(armGeo, mats.leaderRobeBurgundy);
+      armL.position.set(-0.098, 0.28, 0);
+      elder.add(armL);
+
+      const armR = new THREE.Mesh(armGeo, mats.leaderRobeBurgundy);
+      armR.position.set(0.098, 0.28, 0);
+      elder.add(armR);
+
+      // Walking Cane attached to right arm hand pivot
+      const caneGroup = new THREE.Group();
+      caneGroup.position.set(0.015, -0.11, 0.04);
+      const caneShaft = new THREE.Mesh(
+        trackGeo(new THREE.CylinderGeometry(0.01, 0.012, 0.34, 5)),
+        mats.wood,
+      );
+      caneShaft.position.y = -0.02;
+      caneShaft.castShadow = true;
+      caneGroup.add(caneShaft);
+
+      const caneHandle = new THREE.Mesh(
+        trackGeo(new THREE.SphereGeometry(0.024, 6, 5)),
+        mats.templeGold,
+      );
+      caneHandle.position.set(0, 0.16, 0.012);
+      caneGroup.add(caneHandle);
+
+      const caneCrook = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(0.018, 0.02, 0.05)),
+        mats.templeGold,
+      );
+      caneCrook.position.set(0, 0.155, -0.01);
+      caneGroup.add(caneCrook);
+
+      armR.add(caneGroup);
+
+      const legGeo = trackGeo(new THREE.CylinderGeometry(0.022, 0.018, 0.08, 5));
+      legGeo.translate(0, -0.04, 0);
+      const legL = new THREE.Mesh(legGeo, mats.deerDark);
+      legL.position.set(-0.035, 0.08, 0);
+      elder.add(legL);
+      const legR = new THREE.Mesh(legGeo, mats.deerDark);
+      legR.position.set(0.035, 0.08, 0);
+      elder.add(legR);
+
+      elder.scale.setScalar(1.08);
+      g.add(elder);
+
+      villagers.push({
+        moduleKey: 'legacy_temple',
+        actor: {
+          group: elder,
+          armL,
+          armR,
+          legL,
+          legR,
+          mode: 'walk',
+          centerX: -1.1,
+          centerZ: -0.75,
+          radiusX: 0.72,
+          radiusZ: 0.58,
+          speed: 0.42,
+          phase: 0.8,
+          baseRotY: 0,
+        },
+      });
+    }
+
+    addLanternPosts(
+      g,
+      'legacy_temple',
+      [
+        { x: -1.1, z: 1.55, rotY: 0.4 },
+        { x: 0.42, z: 1.65, rotY: -0.5 },
+        { x: -1.55, z: -0.95, rotY: 0.8 },
+        { x: -2.4, z: -1.05, rotY: 0.6 },
+      ],
+      false,
+      0xffe082,
+    );
+    modules['legacy_temple'] = g;
+  }
+
   return {
     modules,
+    villageCommonsGroup,
+    villageBuildPods,
     trees,
     birds,
     largeCreatures,
@@ -1778,5 +2363,9 @@ export function buildFaunaSettlementModules(
     armillaryRings,
     floatingBoats,
     lanternLightTargets,
+    observatoryTapTarget,
+    observatoryIslets,
+    templeAura,
+    localMaterials,
   };
 }

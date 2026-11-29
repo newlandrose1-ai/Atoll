@@ -1,4 +1,10 @@
-import { getOptionById, MILESTONE_CATALOG } from './layerCatalog';
+import {
+  getDefaultVillageBuilds,
+  getOptionById,
+  MILESTONE_CATALOG,
+  VILLAGE_BUILD_CATALOG,
+  VILLAGE_BUILD_LIMIT,
+} from './layerCatalog';
 import {
   advanceAppState,
   createInitialAppState,
@@ -12,6 +18,7 @@ import {
   StackId,
   TerrariumAppState,
   TerrariumIslandState,
+  VillageBuildId,
   WeatherState,
 } from '../types/world';
 
@@ -43,6 +50,8 @@ const LEGACY_OPTION_MAP: Record<string, string> = {
   settle_croft_well: 'settle_garden_hall',
   settle_harbor_pier: 'settle_marsh_docks',
   settle_slate_croft: 'settle_stone_bastion',
+  legacy_sky_shrine: 'legacy_temple',
+  legacy_fire_beacon: 'legacy_stone_observatory',
 };
 
 function migrateStackId(rawStack: unknown, fallback: StackId): StackId {
@@ -124,6 +133,36 @@ function sanitizeMilestones(raw: unknown): string[] {
   return out;
 }
 
+const VALID_VILLAGE_BUILDS = new Set<VillageBuildId>(
+  VILLAGE_BUILD_CATALOG.map((b) => b.id),
+);
+
+function sanitizeVillageBuilds(
+  rawBuilds: unknown,
+  unlockedLayer: LayerSlot,
+  settlementOptId: string | undefined,
+  seed: number,
+): VillageBuildId[] {
+  if (Array.isArray(rawBuilds)) {
+    const out: VillageBuildId[] = [];
+    for (let i = 0; i < rawBuilds.length && out.length < VILLAGE_BUILD_LIMIT; i++) {
+      const id = rawBuilds[i];
+      if (
+        typeof id === 'string' &&
+        VALID_VILLAGE_BUILDS.has(id as VillageBuildId) &&
+        !out.includes(id as VillageBuildId)
+      ) {
+        out.push(id as VillageBuildId);
+      }
+    }
+    if (out.length > 0 || unlockedLayer < 9) return out;
+  }
+  if (unlockedLayer >= 9) {
+    return getDefaultVillageBuilds(settlementOptId, seed).slice(0, VILLAGE_BUILD_LIMIT);
+  }
+  return [];
+}
+
 function sanitizeIsland(
   raw: Partial<TerrariumIslandState> & { conditions?: unknown },
   nowMs: number,
@@ -137,6 +176,24 @@ function sanitizeIsland(
       ? (Math.round(raw.unlockedLayer) as LayerSlot)
       : fallback.unlockedLayer;
 
+  const seed = typeof raw.seed === 'number' ? raw.seed : fallback.seed;
+  const selectedOptions = migrateSelectedOptions(raw.selectedOptions, fallback.selectedOptions);
+  const queuedBranchChoices =
+    raw.queuedBranchChoices && typeof raw.queuedBranchChoices === 'object'
+      ? migrateSelectedOptions(raw.queuedBranchChoices, {})
+      : {};
+  const villageBuilds = sanitizeVillageBuilds(
+    raw.villageBuilds,
+    unlockedLayer,
+    selectedOptions[9],
+    seed,
+  );
+  const starryNightFx =
+    typeof raw.starryNightFx === 'boolean' &&
+    selectedOptions[10] === 'legacy_stone_observatory'
+      ? raw.starryNightFx
+      : false;
+
   const tendCharges =
     typeof raw.tendCharges === 'number' && Number.isFinite(raw.tendCharges)
       ? Math.max(0, Math.min(MAX_TEND_CHARGES, Math.floor(raw.tendCharges)))
@@ -148,7 +205,7 @@ function sanitizeIsland(
       typeof raw.islandName === 'string' && raw.islandName.trim()
         ? raw.islandName
         : fallback.islandName,
-    seed: typeof raw.seed === 'number' ? raw.seed : fallback.seed,
+    seed,
     stackId,
     preferredBiome,
     biomeId,
@@ -161,11 +218,10 @@ function sanitizeIsland(
     lastTendChargeAt:
       typeof raw.lastTendChargeAt === 'number' ? raw.lastTendChargeAt : nowMs,
     discoveredMilestones: sanitizeMilestones(raw.discoveredMilestones),
-    selectedOptions: migrateSelectedOptions(raw.selectedOptions, fallback.selectedOptions),
-    queuedBranchChoices:
-      raw.queuedBranchChoices && typeof raw.queuedBranchChoices === 'object'
-        ? raw.queuedBranchChoices
-        : {},
+    selectedOptions,
+    queuedBranchChoices,
+    villageBuilds,
+    starryNightFx,
     conditions: sanitizeConditions(raw.conditions, fallback.conditions),
     weather: sanitizeWeather(raw.weather),
     weatherBoostUntilMs:

@@ -47,6 +47,7 @@ import {
   TendAction,
   TerrariumIslandState,
   TimeInfo,
+  VillageBuildId,
   WeatherState,
 } from '../types/world';
 
@@ -68,6 +69,8 @@ interface AtollHudProps {
   displayLayer: LayerSlot;
   displayBiomeId: BiomeId | null;
   displayOptions: Partial<Record<LayerSlot, string>>;
+  villageBuilds: readonly VillageBuildId[];
+  starryNightFx: boolean;
   previewLayer: LayerSlot | null;
   onChangePreviewLayer: (layer: LayerSlot | null) => void;
   previewStack: StackId | null;
@@ -84,6 +87,7 @@ interface AtollHudProps {
   reducedMotion: boolean;
   onTend: (action: TendAction) => void;
   onChooseBranch: (slot: LayerSlot, optionId: string) => void;
+  onToggleStarryNightFx: () => void;
   onOpenEcology: (tab?: EcologyTab) => void;
   onOpenNewIsland: () => void;
   onSimulateHours: (hours: number) => void;
@@ -120,6 +124,8 @@ export function AtollHud({
   displayLayer,
   displayBiomeId,
   displayOptions,
+  villageBuilds,
+  starryNightFx,
   previewLayer,
   onChangePreviewLayer,
   previewStack,
@@ -136,6 +142,7 @@ export function AtollHud({
   reducedMotion,
   onTend,
   onChooseBranch,
+  onToggleStarryNightFx,
   onOpenEcology,
   onOpenNewIsland,
   onSimulateHours,
@@ -1188,6 +1195,46 @@ export function AtollHud({
                     </button>
                   );
                 })}
+              </div>
+            )}
+
+            {/* Late-game Village Plot & Unique Landmark Shortcut */}
+            {previewLayer === null && displayLayer >= 9 && (
+              <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                <button
+                  type="button"
+                  onClick={() => onOpenEcology('layers')}
+                  className={`min-h-[42px] px-3 py-1.5 inline-flex items-center gap-1.5 rounded-xl border text-xs font-semibold transition-colors ${
+                    isDarkSky
+                      ? 'bg-slate-800/80 border-white/12 text-slate-100 hover:bg-slate-800'
+                      : 'bg-slate-100 border-slate-200 text-slate-800 hover:bg-slate-200/80'
+                  }`}
+                >
+                  <Layers className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span className="tabular-nums">
+                    Village {villageBuilds.length}/3 &amp; Landmark
+                  </span>
+                </button>
+
+                {displayLayer >= 10 && displayOptions[10] === 'legacy_stone_observatory' && (
+                  <button
+                    type="button"
+                    aria-pressed={starryNightFx}
+                    onClick={onToggleStarryNightFx}
+                    className={`min-h-[42px] px-3 py-1.5 inline-flex items-center gap-1.5 rounded-xl text-xs font-semibold transition-colors ${
+                      starryNightFx
+                        ? isDarkSky
+                          ? 'bg-indigo-400 text-slate-950 hover:bg-indigo-300'
+                          : 'bg-indigo-900 text-white hover:bg-indigo-800'
+                        : isDarkSky
+                          ? 'bg-slate-800 text-slate-200 hover:bg-slate-700'
+                          : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                    }`}
+                  >
+                    <Sparkles className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span>Starry Sky: {starryNightFx ? 'On' : 'Off'}</span>
+                  </button>
+                )}
               </div>
             )}
 

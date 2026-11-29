@@ -11,14 +11,18 @@ import { ExitConfirmDialog, ExitedRestingScreen } from './components/ExitScreen'
 import { NewIslandModal } from './components/NewIslandModal';
 import {
   BIOME_DEFS,
+  getDefaultVillageBuilds,
   getOptionById,
   LAYER_SLOTS,
   MAX_LAYER,
   MILESTONE_CATALOG,
   resolveOptionForSlot,
+  VILLAGE_BUILD_CATALOG,
+  VILLAGE_BUILD_LIMIT,
 } from './game/layerCatalog';
 import {
   advanceAppState,
+  applySettlementPreset,
   createInitialAppState,
   debugAdvanceHours,
   deleteIslandInApp,
@@ -28,11 +32,14 @@ import {
   getNextChargeWaitSeconds,
   getUnlockedPerks,
   getVitalityFactor,
+  selectUniqueMonument,
   setBranchChoice,
   setPreferredBiome,
   startNewIslandInApp,
   switchActiveIsland,
   tendIsland,
+  toggleStarryNightFx,
+  toggleVillageBuild,
   updateActiveIsland,
 } from './game/terrariumEngine';
 import {
@@ -49,6 +56,7 @@ import {
   TerrariumAppState,
   TerrariumIslandState,
   TimeInfo,
+  VillageBuildId,
   WeatherState,
 } from './types/world';
 
@@ -425,6 +433,121 @@ export default function App() {
     [emitFeedback],
   );
 
+  const handleToggleVillageBuild = useCallback(
+    (buildId: VillageBuildId) => {
+      const prev = appStateRef.current;
+      const prevIsle = getActiveIsland(prev);
+      const res = toggleVillageBuild(prevIsle, buildId);
+      const def = VILLAGE_BUILD_CATALOG.find((b) => b.id === buildId);
+      if (res.island !== prevIsle) {
+        const next = updateActiveIsland(prev, () => res.island);
+        saveTerrariumState(next);
+        setAppState(next);
+      }
+      if (res.status === 'limit_reached') {
+        emitFeedback({
+          kind: 'tend',
+          icon: 'steer',
+          title: `Build Limit Reached (${VILLAGE_BUILD_LIMIT}/${VILLAGE_BUILD_LIMIT})`,
+          detail: 'Remove a village building to place another',
+        });
+      } else if ((res.status === 'added' || res.status === 'removed') && def) {
+        emitFeedback(
+          {
+            kind: 'steer',
+            icon: 'steer',
+            title: `${res.status === 'added' ? 'Built' : 'Removed'} · ${def.name}`,
+            detail: `${res.island.villageBuilds.length}/${VILLAGE_BUILD_LIMIT} village plots used`,
+          },
+          { kind: 'steer', slot: 9 },
+        );
+      }
+    },
+    [emitFeedback],
+  );
+
+  const handleApplySettlementPreset = useCallback(
+    (settlementOptionId: string) => {
+      const prev = appStateRef.current;
+      const next = updateActiveIsland(prev, (isle) =>
+        applySettlementPreset(isle, settlementOptionId),
+      );
+      if (next !== prev) {
+        saveTerrariumState(next);
+        setAppState(next);
+      }
+      const opt = getOptionById(settlementOptionId);
+      if (opt) {
+        emitFeedback(
+          {
+            kind: 'steer',
+            icon: 'steer',
+            title: `Village Set · ${opt.title}`,
+            detail: `${VILLAGE_BUILD_LIMIT}/${VILLAGE_BUILD_LIMIT} village plots arranged`,
+          },
+          { kind: 'steer', slot: 9 },
+        );
+      }
+    },
+    [emitFeedback],
+  );
+
+  const handleSelectUniqueMonument = useCallback(
+    (optionId: string) => {
+      const prev = appStateRef.current;
+      const next = updateActiveIsland(prev, (isle) => selectUniqueMonument(isle, optionId));
+      if (next !== prev) {
+        saveTerrariumState(next);
+        setAppState(next);
+      }
+      const opt = getOptionById(optionId);
+      const nextIsle = getActiveIsland(next);
+      if (opt) {
+        emitFeedback(
+          {
+            kind: 'steer',
+            icon: nextIsle.unlockedLayer >= 10 ? 'emerge' : 'steer',
+            title:
+              nextIsle.unlockedLayer >= 10
+                ? `Unique Landmark · ${opt.title}`
+                : `Queued Layer 10 · ${opt.title}`,
+            detail: opt.subtitle,
+          },
+          { kind: nextIsle.unlockedLayer >= 10 ? 'emerge' : 'steer', slot: 10 },
+        );
+      }
+    },
+    [emitFeedback],
+  );
+
+  const handleToggleStarryNightFx = useCallback(() => {
+    const prev = appStateRef.current;
+    const prevIsle = getActiveIsland(prev);
+    if (
+      prevIsle.unlockedLayer < 10 ||
+      prevIsle.selectedOptions[10] !== 'legacy_stone_observatory'
+    ) {
+      return;
+    }
+    const next = updateActiveIsland(prev, toggleStarryNightFx);
+    if (next !== prev) {
+      saveTerrariumState(next);
+      setAppState(next);
+      const nextIsle = getActiveIsland(next);
+      emitFeedback(
+        {
+          kind: 'biome',
+          icon: 'nurture',
+          title: nextIsle.starryNightFx ? 'Starry Night FX · On' : 'Starry Night FX · Off',
+          detail: nextIsle.starryNightFx
+            ? 'Deep cosmic sky and floating islets aligned'
+            : 'Returned to natural twilight & day sky',
+        },
+        { kind: 'steer', slot: 10 },
+      );
+    }
+  }, [emitFeedback]);
+
   const handleCreateIsland = useCallback(
     (params: { stackId: StackId; preferredBiome: BiomeId | null; name?: string }) => {
       const now = Date.now();
@@ -617,9 +740,29 @@ export default function App() {
     return simulated;
   }, [previewStack, previewBiome, previewLayer, displayLayer, displayStack, activeIsland]);
 
+  const displayVillageBuilds = useMemo<readonly VillageBuildId[]>(() => {
+    if (displayLayer < 9) return [];
+    const hasPreviewOverrides =
+      previewStack !== null ||
+      previewBiome !== null ||
+      (previewLayer !== null && previewLayer > activeIsland.unlockedLayer);
+
+    if (!hasPreviewOverrides && activeIsland.unlockedLayer >= 9) {
+      return activeIsland.villageBuilds;
+    }
+    return getDefaultVillageBuilds(displayOptions[9], activeIsland.seed);
+  }, [displayLayer, previewStack, previewBiome, previewLayer, activeIsland, displayOptions]);
+
   const activeWeather = overrideWeather ?? activeIsland.weather;
+  const observatoryStarryActive =
+    displayLayer >= 10 &&
+    displayOptions[10] === 'legacy_stone_observatory' &&
+    activeIsland.starryNightFx;
   const isDarkSky =
-    timeInfo.nightAmount > 0.42 || activeWeather === 'rain' || activeWeather === 'ash_wind';
+    observatoryStarryActive ||
+    timeInfo.nightAmount > 0.42 ||
+    activeWeather === 'rain' ||
+    activeWeather === 'ash_wind';
   const gateStatus = getLayerGateStatus(activeIsland, nowMs);
   const vitalityFactor = getVitalityFactor(activeIsland, nowMs, appState.archipelagoMilestones);
   const unlockedPerks = getUnlockedPerks(appState.archipelagoMilestones);
@@ -639,6 +782,8 @@ export default function App() {
           <AtollCanvas
             layer={displayLayer}
             selectedOptions={displayOptions}
+            villageBuilds={displayVillageBuilds}
+            starryNightFx={activeIsland.starryNightFx}
             biomeId={displayBiomeId}
             weather={activeWeather}
             vitalityFactor={vitalityFactor}
@@ -647,6 +792,7 @@ export default function App() {
             resetCameraSignal={resetCameraSignal}
             feedbackSignal={canvasFeedback}
             onTimeUpdate={handleTimeUpdate}
+            onTapObservatory={handleToggleStarryNightFx}
           />
           <AtollHud
             island={activeIsland}
@@ -658,6 +804,8 @@ export default function App() {
             displayLayer={displayLayer}
             displayBiomeId={displayBiomeId}
             displayOptions={displayOptions}
+            villageBuilds={displayVillageBuilds}
+            starryNightFx={activeIsland.starryNightFx}
             previewLayer={previewLayer}
             onChangePreviewLayer={setPreviewLayer}
             previewStack={previewStack}
@@ -674,6 +822,7 @@ export default function App() {
             reducedMotion={reducedMotion}
             onTend={handleTend}
             onChooseBranch={handleChooseBranch}
+            onToggleStarryNightFx={handleToggleStarryNightFx}
             onOpenEcology={openEcology}
             onOpenNewIsland={() => openNewIsland('hud')}
             onSimulateHours={handleSimulateHours}
@@ -697,6 +846,10 @@ export default function App() {
             onDeleteIsland={handleDeleteIsland}
             onSetPreferredBiome={handleSetPreferredBiome}
             onChooseBranch={handleChooseBranch}
+            onToggleVillageBuild={handleToggleVillageBuild}
+            onApplySettlementPreset={handleApplySettlementPreset}
+            onSelectUniqueMonument={handleSelectUniqueMonument}
+            onToggleStarryNightFx={handleToggleStarryNightFx}
             onOpenNewIsland={() => openNewIsland('islands')}
             onClose={() => setActiveOverlay('none')}
           />

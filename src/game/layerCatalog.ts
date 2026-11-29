@@ -9,10 +9,79 @@ import {
   MilestoneDef,
   StackDef,
   StackId,
+  VillageBuildDef,
+  VillageBuildId,
 } from '../types/world';
 
 export const MIN_LAYER: LayerSlot = 1;
 export const MAX_LAYER: LayerSlot = 10;
+
+export const VILLAGE_BUILD_LIMIT = 3;
+export const UNIQUE_MONUMENT_LIMIT = 1;
+
+export const VILLAGE_BUILD_CATALOG: readonly VillageBuildDef[] = [
+  {
+    id: 'cottages',
+    name: 'Timber Cottages',
+    subtitle: 'Pair of warm plaster & timber homes along stone footpaths',
+  },
+  {
+    id: 'campfire',
+    name: 'Commons Campfires',
+    subtitle: 'Stone-ring hearths with crackling logs and rising smoke',
+  },
+  {
+    id: 'hunting_tents',
+    name: 'Hunting Tents',
+    subtitle: 'Pitched canvas expedition tents with bow rack & timber stake screen',
+  },
+  {
+    id: 'anvil',
+    name: 'Smithy & Anvil',
+    subtitle: 'Covered coal forge, heavy iron anvil block, and tool bench',
+  },
+  {
+    id: 'stable',
+    name: 'Timber Stable',
+    subtitle: 'Hayloft barn shelter, fenced paddock rails, hay bales, and trough',
+  },
+  {
+    id: 'market_stall',
+    name: 'Market & Well',
+    subtitle: 'Roofed stone draw-well alongside a striped provision stall',
+  },
+  {
+    id: 'reed_docks',
+    name: 'Reed Pier & Boat',
+    subtitle: 'Waterside timber pilings, moored oar boat, and stilt hut',
+  },
+  {
+    id: 'herb_gardens',
+    name: 'Herb Terraces',
+    subtitle: 'Raised wooden planter beds brimming with culinary & dye greens',
+  },
+];
+
+export const DEFAULT_SETTLEMENT_BUILDS: Record<string, readonly VillageBuildId[]> = {
+  settle_garden_hall: ['cottages', 'market_stall', 'herb_gardens'],
+  settle_marsh_docks: ['reed_docks', 'campfire', 'cottages'],
+  settle_palisade_camp: ['hunting_tents', 'campfire', 'anvil'],
+  settle_stone_bastion: ['cottages', 'market_stall', 'campfire'],
+  settle_hunter_outpost: ['hunting_tents', 'campfire', 'stable'],
+  settle_smithy_hamlet: ['anvil', 'stable', 'cottages'],
+};
+
+export function getDefaultVillageBuilds(
+  settlementOptionId: string | undefined,
+  seed: number,
+): VillageBuildId[] {
+  if (settlementOptionId && DEFAULT_SETTLEMENT_BUILDS[settlementOptionId]) {
+    return [...DEFAULT_SETTLEMENT_BUILDS[settlementOptionId]];
+  }
+  const presets = Object.values(DEFAULT_SETTLEMENT_BUILDS);
+  const picked = presets[Math.abs(seed) % presets.length];
+  return [...picked];
+}
 
 export const LAYER_THRESHOLDS: readonly number[] = [0, 3, 8, 15, 24, 35, 48, 64, 84, 108];
 
@@ -76,16 +145,16 @@ export const LAYER_SLOTS: readonly LayerSlotMeta[] = [
   {
     slot: 9,
     name: 'Settlement',
-    purpose: 'Establish pre-industrial timber, reed, or stone dwellings',
-    enablesSummary: 'Enables a crowning medieval landmark at Layer 10',
-    visualSign: 'Cottages, piers, palisades, hearths, and wandering folk settle in',
+    purpose: 'Establish village buildings up to the island build limit (3 plots)',
+    enablesSummary: 'Unlocks 1 unique late-game landmark at Layer 10',
+    visualSign: 'Cottages, campfires, hunting tents, anvils, stables, and folk settle in',
   },
   {
     slot: 10,
-    name: 'Legacy',
-    purpose: 'Crown the mature island with a medieval monument and sky wonder',
-    enablesSummary: 'Completes the island route beneath night aurora and lantern glow',
-    visualSign: 'Windmill, shrine, brazier beacon, keep, or bell-tower rises with aurora',
+    name: 'Unique Landmark',
+    purpose: 'Crown the mature island with 1 of 3 late-game monuments',
+    enablesSummary: 'Choose Windmill, Observatory, or Sanctuary Temple (1 per island)',
+    visualSign: 'Farmland & creek, starry sky islets, or radiant temple & elder appear',
   },
 ];
 
@@ -648,7 +717,7 @@ export const LAYER_CATALOG: readonly LayerOptionDef[] = [
     techEra: 'natural',
   },
 
-  // SLOT 9: SETTLEMENT (Pre-industrial / Medieval Max)
+  // SLOT 9: SETTLEMENT (Build-limit governed village sets, 6 variations)
   {
     id: 'settle_garden_hall',
     slot: 9,
@@ -657,9 +726,9 @@ export const LAYER_CATALOG: readonly LayerOptionDef[] = [
     requiresAny: ['creature_meadow_deer', 'creature_marsh_turtles'],
     conditionPreference: { idealFertility: 66, idealShelter: 62 },
     title: 'Craft Hall & Herb Gardens',
-    subtitle: 'Timber cottages, roofed draw-well, raised garden beds, and villagers',
+    subtitle: 'Timber cottages, draw-well market, herb terraces, and settlers',
     ecologyNote: 'Rich soil and calm groves foster terraced gardens and guilds.',
-    enablesNote: 'Unlocks the Guild Windmill or Sanctuary Shrine at Layer 10.',
+    enablesNote: 'Opens the 3-plot village build set and Layer 10 unique monument.',
     visualModuleId: 'settle_garden_hall',
     techEra: 'medieval',
   },
@@ -670,11 +739,49 @@ export const LAYER_CATALOG: readonly LayerOptionDef[] = [
     allowedBiomes: ['coastal_marsh', 'temperate_grove', 'volcanic_ashland'],
     requiresAny: ['creature_marsh_turtles', 'creature_meadow_deer'],
     conditionPreference: { idealMoisture: 72, idealShelter: 56 },
-    title: 'Timber Docks & Reed Huts',
-    subtitle: 'Wooden piling pier, moored oar boat, stilt huts, and fisherfolk',
-    ecologyNote: 'Calm tidal pools allow delicate timber pilings and boatcraft.',
-    enablesNote: 'Unlocks waterside shrines and lantern festivals.',
+    title: 'Reed Docks & Hearths',
+    subtitle: 'Wooden piling pier, moored oar boat, campfires, and cottages',
+    ecologyNote: 'Calm pools allow timber pilings, boatcraft, and warm lakeside fires.',
+    enablesNote: 'Opens the 3-plot village build set and Layer 10 unique monument.',
     visualModuleId: 'settle_marsh_docks',
+    techEra: 'medieval',
+  },
+  {
+    id: 'settle_hunter_outpost',
+    slot: 9,
+    stack: 'shared',
+    allowedBiomes: 'all',
+    requiresAny: [
+      'creature_meadow_deer',
+      'creature_marsh_turtles',
+      'creature_steppe_ibex',
+      'creature_woodland_fox',
+    ],
+    conditionPreference: { idealShelter: 52, idealMoisture: 48 },
+    title: "Hunters' Tents & Stables",
+    subtitle: 'Hunting tents, crackling campfires, and a fenced timber stable',
+    ecologyNote: 'Open clearings welcome canvas hunting camps and sturdy mounts.',
+    enablesNote: 'Opens the 3-plot village build set and Layer 10 unique monument.',
+    visualModuleId: 'settle_hunter_outpost',
+    techEra: 'medieval',
+  },
+  {
+    id: 'settle_smithy_hamlet',
+    slot: 9,
+    stack: 'shared',
+    allowedBiomes: 'all',
+    requiresAny: [
+      'creature_meadow_deer',
+      'creature_marsh_turtles',
+      'creature_steppe_ibex',
+      'creature_woodland_fox',
+    ],
+    conditionPreference: { idealFertility: 60, idealShelter: 54 },
+    title: 'Anvil Forge & Stables',
+    subtitle: 'Coal-hearth anvil smithy, paddock stable, and timber cottages',
+    ecologyNote: 'Forged ironwork and draft stables anchor industrious hamlets.',
+    enablesNote: 'Opens the 3-plot village build set and Layer 10 unique monument.',
+    visualModuleId: 'settle_smithy_hamlet',
     techEra: 'medieval',
   },
   {
@@ -684,10 +791,10 @@ export const LAYER_CATALOG: readonly LayerOptionDef[] = [
     allowedBiomes: ['temperate_grove', 'dry_steppe', 'coastal_marsh'],
     requiresAny: ['creature_woodland_fox', 'creature_steppe_ibex'],
     conditionPreference: { idealShelter: 46, idealMoisture: 48 },
-    title: 'Timber Palisade & Salvage Camp',
-    subtitle: 'Spiked log palisade, hearth smithy, canvas shelters, and folk',
-    ecologyNote: 'Gusts and shifting wilds inspire sturdy timber windbreaks.',
-    enablesNote: 'Prepares the island for a stone bell-tower or observatory.',
+    title: 'Hunting Camp & Anvil Yard',
+    subtitle: 'Hunting tents, commons campfires, smithy anvil, and folk',
+    ecologyNote: 'Gusts and shifting wilds inspire agile tents, fires, and forgecraft.',
+    enablesNote: 'Opens the 3-plot village build set and Layer 10 unique monument.',
     visualModuleId: 'settle_palisade_camp',
     techEra: 'medieval',
   },
@@ -698,69 +805,76 @@ export const LAYER_CATALOG: readonly LayerOptionDef[] = [
     allowedBiomes: ['volcanic_ashland', 'dry_steppe', 'fungal_hollow'],
     requiresAny: ['creature_steppe_ibex', 'creature_woodland_fox'],
     conditionPreference: { idealFertility: 55, idealShelter: 42 },
-    title: 'Dry-Stone Croft & Ruin Salvage',
-    subtitle: 'Fortified slate cottages, weathered stone arches, and market stall',
-    ecologyNote: 'Exposed basalt and old ruins become durable stone masonry.',
-    enablesNote: 'Supports a medieval brazier beacon or astronomer keep.',
+    title: 'Stone Croft & Market',
+    subtitle: 'Warm cottages, striped market & well, and commons campfires',
+    ecologyNote: 'Exposed basalt and clearings foster sturdy trading crofts.',
+    enablesNote: 'Opens the 3-plot village build set and Layer 10 unique monument.',
     visualModuleId: 'settle_stone_bastion',
     techEra: 'medieval',
   },
 
-  // SLOT 10: LEGACY (Pre-industrial / Medieval Max)
+  // SLOT 10: LATE-GAME UNIQUE BUILDINGS (1 of 3 per island)
   {
     id: 'legacy_windmill_festival',
     slot: 10,
-    stack: 'stillwater',
-    allowedBiomes: ['temperate_grove', 'dry_steppe'],
-    requiresAny: ['settle_garden_hall', 'settle_marsh_docks'],
+    stack: 'shared',
+    allowedBiomes: 'all',
+    requiresAny: [
+      'settle_garden_hall',
+      'settle_marsh_docks',
+      'settle_palisade_camp',
+      'settle_stone_bastion',
+      'settle_hunter_outpost',
+      'settle_smithy_hamlet',
+    ],
     conditionPreference: { idealShelter: 60, idealMoisture: 56 },
-    title: 'Guild Windmill & Lantern Festival',
-    subtitle: 'Sailcloth timber mill, oil lanterns, bunting, folk, and aurora',
-    ecologyNote: 'Abundant harvests turn the sails of a peaceful festival commons.',
-    enablesNote: 'Island ecology and craft reach enduring equilibrium.',
+    title: 'Windmill · Farmland & Creek',
+    subtitle: 'Turns the valley into tilled wheat farmland watered by a winding creek',
+    ecologyNote: 'Unique Building (1/1): Harvest winds power the mill and fresh creek waters.',
+    enablesNote: 'Adds fenced wheat farmland, footbridge, winding creek, and festival lanterns.',
     visualModuleId: 'legacy_windmill_festival',
-    techEra: 'medieval',
-  },
-  {
-    id: 'legacy_sky_shrine',
-    slot: 10,
-    stack: 'stillwater',
-    allowedBiomes: ['fungal_hollow', 'coastal_marsh', 'temperate_grove', 'volcanic_ashland'],
-    requiresAny: ['settle_garden_hall', 'settle_marsh_docks'],
-    conditionPreference: { idealShelter: 68, idealMoisture: 66 },
-    title: 'Sanctuary Shrine & Elder Oak',
-    subtitle: 'Carved timber gate, moss altar, oil lanterns, and aurora',
-    ecologyNote: 'Deep symbiosis crowns the island in quiet reverence.',
-    enablesNote: 'Protects ancient flora beneath twilight aurora ribbons.',
-    visualModuleId: 'legacy_sky_shrine',
-    techEra: 'medieval',
-  },
-  {
-    id: 'legacy_fire_beacon',
-    slot: 10,
-    stack: 'wildfire',
-    allowedBiomes: ['volcanic_ashland', 'coastal_marsh', 'fungal_hollow'],
-    requiresAny: ['settle_stone_bastion', 'settle_palisade_camp'],
-    conditionPreference: { idealMoisture: 52, idealShelter: 46 },
-    title: 'Brazier Beacon & Lateen Skiff',
-    subtitle: 'Stone beacon tower with roaring fire-brazier and sailing skiff',
-    ecologyNote: 'Resilient seafarers and watchmen light the horizon with fire.',
-    enablesNote: 'Guides travelers through ash gusts and coastal mist.',
-    visualModuleId: 'legacy_fire_beacon',
     techEra: 'medieval',
   },
   {
     id: 'legacy_stone_observatory',
     slot: 10,
-    stack: 'wildfire',
-    allowedBiomes: ['dry_steppe', 'temperate_grove', 'volcanic_ashland'],
-    requiresAny: ['settle_palisade_camp', 'settle_stone_bastion'],
-    conditionPreference: { idealShelter: 44, idealFertility: 54 },
-    title: "Astronomer's Keep & Standing Stones",
-    subtitle: 'Medieval stone tower, brass armillary rings, monoliths, and aurora',
-    ecologyNote: 'Clear open skies above fortified stone inspire stargazing.',
-    enablesNote: 'Marks seasons and recovery cycles across the sky.',
+    stack: 'shared',
+    allowedBiomes: 'all',
+    requiresAny: [
+      'settle_garden_hall',
+      'settle_marsh_docks',
+      'settle_palisade_camp',
+      'settle_stone_bastion',
+      'settle_hunter_outpost',
+      'settle_smithy_hamlet',
+    ],
+    conditionPreference: { idealShelter: 48, idealFertility: 56 },
+    title: 'Observatory · Starry Night & Islets',
+    subtitle: 'Tap tower to toggle Starry Night FX; summons smaller floating islets around the rim',
+    ecologyNote: 'Unique Building (1/1): Brass armillary and telescope align with orbiting rocklets.',
+    enablesNote: 'Tap the Observatory to toggle Starry Night sky FX and visual satellite islets.',
     visualModuleId: 'legacy_stone_observatory',
+    techEra: 'medieval',
+  },
+  {
+    id: 'legacy_temple',
+    slot: 10,
+    stack: 'shared',
+    allowedBiomes: 'all',
+    requiresAny: [
+      'settle_garden_hall',
+      'settle_marsh_docks',
+      'settle_palisade_camp',
+      'settle_stone_bastion',
+      'settle_hunter_outpost',
+      'settle_smithy_hamlet',
+    ],
+    conditionPreference: { idealShelter: 66, idealMoisture: 60 },
+    title: 'Temple · Holy Aura & Elder',
+    subtitle: 'Radiates a golden holy aura and welcomes a robed religious leader with cane and beard',
+    ecologyNote: 'Unique Building (1/1): Columned limestone sanctuary blessed beneath twilight skies.',
+    enablesNote: 'Produces a warm holy aura and a robed religious leader walking with cane and beard.',
+    visualModuleId: 'legacy_temple',
     techEra: 'medieval',
   },
 ];

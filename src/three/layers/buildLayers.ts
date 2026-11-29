@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { BIOME_DEFS, getOptionById } from '../../game/layerCatalog';
-import { BiomeId, LayerSlot, TendAction } from '../../types/world';
+import { BiomeId, LayerSlot, TendAction, VillageBuildId } from '../../types/world';
 import {
   ASHLAND_CLIFF_PRIMARY,
   ASHLAND_CLIFF_SECONDARY,
@@ -103,10 +103,12 @@ export interface TerrariumFeedbackCue {
 export interface LayersController {
   slotGroups: THREE.Group[];
   layerProgress: number[];
+  getObservatoryTapTarget: () => THREE.Mesh | null;
   triggerFeedback: (cue: TerrariumFeedbackCue) => void;
   update: (
     targetLayer: number,
     selectedOptions: Partial<Record<LayerSlot, string>>,
+    villageBuilds: readonly VillageBuildId[],
     biomeId: BiomeId | null,
     elapsed: number,
     delta: number,
@@ -157,10 +159,11 @@ const MODULE_SLOTS: Record<string, LayerSlot> = {
   settle_marsh_docks: 9,
   settle_palisade_camp: 9,
   settle_stone_bastion: 9,
+  settle_hunter_outpost: 9,
+  settle_smithy_hamlet: 9,
   legacy_windmill_festival: 10,
-  legacy_sky_shrine: 10,
-  legacy_fire_beacon: 10,
   legacy_stone_observatory: 10,
+  legacy_temple: 10,
 };
 
 function getAnchorForCue(
@@ -266,6 +269,8 @@ export function buildWorldLayers(
 
   const eco = buildEcologyModules(mats, trackGeo);
   const fauna = buildFaunaSettlementModules(mats, trackGeo);
+  localMaterials.push(...fauna.localMaterials);
+  slotGroups[8].add(fauna.villageCommonsGroup);
 
   const allModules: Record<string, THREE.Group> = {
     ...eco.modules,
@@ -483,17 +488,32 @@ export function buildWorldLayers(
     fungal_hollow: ['#85ffd6', '#d89eff'],
   };
 
-  // Cached per-slot selection strings to skip module visibility traversal on unchanged frames
+  // Cached per-slot selection strings & village pod list to skip visibility traversal on unchanged frames
   const prevSelectedBySlot: Array<string | undefined> = new Array(10).fill(undefined);
   const activeVisualSet = new Set<string>();
+  let prevVillageBuilds: VillageBuildId[] | null = null;
+  const activePodSet = new Set<VillageBuildId>();
+  const allPodKeys = Object.keys(fauna.villageBuildPods) as VillageBuildId[];
   const prevTargetFlags = Array.from({ length: 10 }, (_, i) => i + 1 <= initialLayer);
   const pulseRemaining = new Array<number>(10).fill(0);
   let lastTintKey = '';
   const tintTmp = new THREE.Color();
 
+  const getObservatoryTapTarget = (): THREE.Mesh | null => {
+    if (
+      fauna.observatoryTapTarget &&
+      slotGroups[9].visible &&
+      allModules['legacy_stone_observatory']?.visible
+    ) {
+      return fauna.observatoryTapTarget;
+    }
+    return null;
+  };
+
   const update = (
     targetLayer: number,
     selectedOptions: Partial<Record<LayerSlot, string>>,
+    villageBuilds: readonly VillageBuildId[],
     biomeId: BiomeId | null,
     elapsed: number,
     delta: number,
@@ -529,6 +549,28 @@ export function buildWorldLayers(
       }
       for (let i = 0; i < moduleKeys.length; i++) {
         moduleGroups[i].visible = activeVisualSet.has(moduleKeys[i]);
+      }
+    }
+
+    // 1a. Dirty-checked modular village build pods (zero per-frame heap allocations)
+    let buildsChanged = prevVillageBuilds === null || prevVillageBuilds.length !== villageBuilds.length;
+    if (!buildsChanged && prevVillageBuilds !== null) {
+      for (let i = 0; i < villageBuilds.length; i++) {
+        if (prevVillageBuilds[i] !== villageBuilds[i]) {
+          buildsChanged = true;
+          break;
+        }
+      }
+    }
+    if (buildsChanged) {
+      prevVillageBuilds = villageBuilds.slice();
+      activePodSet.clear();
+      for (let i = 0; i < villageBuilds.length; i++) {
+        activePodSet.add(villageBuilds[i]);
+      }
+      for (let i = 0; i < allPodKeys.length; i++) {
+        const podKey = allPodKeys[i];
+        fauna.villageBuildPods[podKey].visible = activePodSet.has(podKey);
       }
     }
 
@@ -1079,6 +1121,7 @@ export function buildWorldLayers(
         const mod = allModules[lt.moduleKey];
         if (mod && mod.visible) {
           pooledLanternLight.position.copy(lt.position);
+          pooledLanternLight.color.setHex(lt.color ?? 0xffbe70);
           pooledLanternLight.intensity =
             layerProgress[9] * THREE.MathUtils.lerp(0.15, 1.55, nightAmount);
           lanternLightActive = true;
@@ -1093,9 +1136,12 @@ export function buildWorldLayers(
     let fireLightActive = false;
     for (let i = 0; i < fauna.flames.length; i++) {
       const fl = fauna.flames[i];
-      const mod = allModules[fl.moduleKey];
-      const slotIdx = (MODULE_SLOTS[fl.moduleKey] ?? 9) - 1;
-      const active = Boolean(slotGroups[slotIdx].visible && mod && mod.visible);
+      const isCommons = fl.moduleKey === 'village_commons';
+      const slotIdx = isCommons ? 8 : (MODULE_SLOTS[fl.moduleKey] ?? 9) - 1;
+      const mod = isCommons ? fauna.villageCommonsGroup : allModules[fl.moduleKey];
+      const active = isCommons
+        ? Boolean(slotGroups[8].visible && (!fl.podId || fauna.villageBuildPods[fl.podId].visible))
+        : Boolean(slotGroups[slotIdx].visible && mod && mod.visible);
       if (!active) continue;
 
       const fireScale = 1 - rainFactor * 0.45;
@@ -1130,18 +1176,66 @@ export function buildWorldLayers(
     }
 
     if (slotGroups[9].visible) {
-      for (let i = 0; i < fauna.windmillRotors.length; i++) {
-        fauna.windmillRotors[i].rotation.z -=
-          dt * (0.95 + rainFactor * 1.2 + breezeFactor * 1.5) * animAmp;
+      if (allModules['legacy_windmill_festival']?.visible) {
+        for (let i = 0; i < fauna.windmillRotors.length; i++) {
+          fauna.windmillRotors[i].rotation.z -=
+            dt * (0.95 + rainFactor * 1.2 + breezeFactor * 1.5) * animAmp;
+        }
       }
-      for (let i = 0; i < fauna.armillaryRings.length; i++) {
-        fauna.armillaryRings[i].rotation.y += dt * 0.45 * animAmp;
-        fauna.armillaryRings[i].rotation.x = Math.sin(elapsed * 0.35) * 0.22;
+
+      if (allModules['legacy_stone_observatory']?.visible) {
+        for (let i = 0; i < fauna.armillaryRings.length; i++) {
+          fauna.armillaryRings[i].rotation.y += dt * 0.45 * animAmp;
+          fauna.armillaryRings[i].rotation.x = Math.sin(elapsed * 0.35) * 0.22;
+        }
+        for (let i = 0; i < fauna.observatoryIslets.length; i++) {
+          const isl = fauna.observatoryIslets[i];
+          const ang = isl.baseAngle + elapsed * isl.orbitSpeed * animAmp;
+          const bob = Math.sin(elapsed * isl.bobSpeed * animAmp + isl.phase) * 0.14;
+          isl.group.position.set(
+            Math.cos(ang) * isl.orbitRadius,
+            isl.baseY + bob,
+            Math.sin(ang) * isl.orbitRadius,
+          );
+          isl.group.rotation.y = -ang + Math.sin(elapsed * 0.25 + isl.phase) * 0.08;
+        }
+      }
+
+      if (fauna.templeAura && allModules['legacy_temple']?.visible) {
+        const ta = fauna.templeAura;
+        const pulse = 0.5 + 0.5 * Math.sin(elapsed * 2.2 * animAmp);
+        ta.haloRing.scale.setScalar(0.95 + pulse * 0.14);
+        ta.haloRing.rotation.z = elapsed * 0.25 * animAmp;
+        ta.haloMat.opacity = (0.34 + pulse * 0.26) * (1 + nightAmount * 0.35);
+        ta.auraMat.opacity = (0.1 + pulse * 0.1) * (1 + nightAmount * 0.45);
+        ta.auraDome.rotation.y = elapsed * 0.18 * animAmp;
+        ta.altarOrb.rotation.y = elapsed * 1.15 * animAmp;
+        ta.altarOrb.position.y = 1.74 + Math.sin(elapsed * 2.4 * animAmp) * 0.08;
+
+        _quatA.identity();
+        for (let m = 0; m < ta.moteSpecs.length; m++) {
+          const ms = ta.moteSpecs[m];
+          const cycle =
+            ((elapsed * ms.speed * animAmp * 0.35 + ms.phase / (Math.PI * 2)) % 1 + 1) % 1;
+          const ang = ms.phase + elapsed * ms.speed * animAmp;
+          const mx = Math.cos(ang) * ms.radius;
+          const mz = Math.sin(ang) * ms.radius;
+          const my = ms.baseY + cycle * 1.45;
+          const s = Math.max(0.05, Math.sin(cycle * Math.PI) * (0.8 + nightAmount * 0.45));
+          _vec3A.set(mx, my, mz);
+          _vec3B.set(s, s, s);
+          _mat4A.compose(_vec3A, _quatA, _vec3B);
+          ta.motes.setMatrixAt(m, _mat4A);
+        }
+        ta.motes.instanceMatrix.needsUpdate = true;
       }
     }
 
     for (let i = 0; i < fauna.floatingBoats.length; i++) {
       const fb = fauna.floatingBoats[i];
+      if (fb.podId && (!slotGroups[8].visible || !fauna.villageBuildPods[fb.podId].visible)) {
+        continue;
+      }
       if (fb.orbit) {
         const t = elapsed * 0.24 * animAmp + fb.phase;
         const r = ISLAND_RADIUS + 1.45;
@@ -1159,8 +1253,9 @@ export function buildWorldLayers(
 
     for (let i = 0; i < fauna.villagers.length; i++) {
       const item = fauna.villagers[i];
-      const mod = allModules[item.moduleKey];
-      const slotIdx = (MODULE_SLOTS[item.moduleKey] ?? 9) - 1;
+      const isCommons = item.moduleKey === 'village_commons';
+      const slotIdx = isCommons ? 8 : (MODULE_SLOTS[item.moduleKey] ?? 9) - 1;
+      const mod = isCommons ? fauna.villageCommonsGroup : allModules[item.moduleKey];
       if (!slotGroups[slotIdx].visible || !mod || !mod.visible) continue;
 
       const v = item.actor;
@@ -1200,5 +1295,5 @@ export function buildWorldLayers(
     islandGroup.remove(focalGroup);
   };
 
-  return { slotGroups, layerProgress, triggerFeedback, update, dispose };
+  return { slotGroups, layerProgress, getObservatoryTapTarget, triggerFeedback, update, dispose };
 }

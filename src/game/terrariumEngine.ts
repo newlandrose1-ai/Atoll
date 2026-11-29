@@ -2,6 +2,7 @@ import {
   ARCHIPELAGO_PERKS,
   BIOME_DEFS,
   getCompatibleOptionsForSlot,
+  getDefaultVillageBuilds,
   getOptionById,
   inferBiomeFromConditions,
   LAYER_CATALOG,
@@ -12,6 +13,8 @@ import {
   MIN_LAYER,
   resolveOptionForSlot,
   STACK_DEFS,
+  VILLAGE_BUILD_CATALOG,
+  VILLAGE_BUILD_LIMIT,
 } from './layerCatalog';
 import {
   ArchipelagoPerkDef,
@@ -30,6 +33,7 @@ import {
   TendAction,
   TerrariumAppState,
   TerrariumIslandState,
+  VillageBuildId,
   WeatherState,
 } from '../types/world';
 
@@ -684,6 +688,8 @@ export function createIsland(options?: {
       1: foundation.id,
     },
     queuedBranchChoices: {},
+    villageBuilds: [],
+    starryNightFx: false,
     conditions,
     weather: 'clear',
     weatherBoostUntilMs: null,
@@ -763,12 +769,18 @@ function unlockGatedLayers(
       ...current.chronicle,
     ].slice(0, 40);
 
+    const nextVillageBuilds =
+      nextSlot === 9 && current.villageBuilds.length === 0
+        ? getDefaultVillageBuilds(chosen.id, current.seed).slice(0, VILLAGE_BUILD_LIMIT)
+        : current.villageBuilds;
+
     current = {
       ...current,
       biomeId: nextBiomeId,
       unlockedLayer: nextSlot,
       selectedOptions: nextSelected,
       queuedBranchChoices: nextQueued,
+      villageBuilds: nextVillageBuilds,
       lastLayerAdvancedAt: eventTimeMs,
       chronicle: nextChronicle,
     };
@@ -942,7 +954,8 @@ export function getDevelopingBranchChoices(island: TerrariumIslandState): {
     island.selectedOptions,
   );
   const selectedId = island.queuedBranchChoices[nextSlot] ?? null;
-  return { slot: nextSlot, options: compatible.slice(0, 2), selectedId };
+  const maxShown = nextSlot >= 9 ? 6 : 2;
+  return { slot: nextSlot, options: compatible.slice(0, maxShown), selectedId };
 }
 
 /**
@@ -966,6 +979,111 @@ export function setBranchChoice(
     ...island,
     preferredBiome: slot === 3 && opt.biomeForkId ? opt.biomeForkId : island.preferredBiome,
     queuedBranchChoices: nextQueued,
+  };
+}
+
+const VALID_VILLAGE_BUILD_SET = new Set<VillageBuildId>(
+  VILLAGE_BUILD_CATALOG.map((b) => b.id),
+);
+
+/**
+ * Toggles a modular village building while enforcing the island VILLAGE_BUILD_LIMIT (3).
+ */
+export function toggleVillageBuild(
+  island: TerrariumIslandState,
+  buildId: VillageBuildId,
+): {
+  island: TerrariumIslandState;
+  status: 'added' | 'removed' | 'limit_reached' | 'locked';
+} {
+  if (island.unlockedLayer < 9 || !VALID_VILLAGE_BUILD_SET.has(buildId)) {
+    return { island, status: 'locked' };
+  }
+
+  const current = island.villageBuilds ?? [];
+  if (current.includes(buildId)) {
+    return {
+      island: {
+        ...island,
+        villageBuilds: current.filter((id) => id !== buildId),
+      },
+      status: 'removed',
+    };
+  }
+
+  if (current.length >= VILLAGE_BUILD_LIMIT) {
+    return { island, status: 'limit_reached' };
+  }
+
+  return {
+    island: {
+      ...island,
+      villageBuilds: [...current, buildId],
+    },
+    status: 'added',
+  };
+}
+
+/**
+ * Applies a curated 3-building Settlement preset or queues it before Layer 9.
+ */
+export function applySettlementPreset(
+  island: TerrariumIslandState,
+  settlementOptionId: string,
+): TerrariumIslandState {
+  const opt = getOptionById(settlementOptionId);
+  if (!opt || opt.slot !== 9) return island;
+  if (island.unlockedLayer < 9) {
+    return setBranchChoice(island, 9, settlementOptionId);
+  }
+  return {
+    ...island,
+    selectedOptions: {
+      ...island.selectedOptions,
+      9: settlementOptionId,
+    },
+    villageBuilds: getDefaultVillageBuilds(settlementOptionId, island.seed).slice(
+      0,
+      VILLAGE_BUILD_LIMIT,
+    ),
+  };
+}
+
+/**
+ * Selects the island's single unique late-game building (1 of 3: Windmill, Observatory, or Temple).
+ */
+export function selectUniqueMonument(
+  island: TerrariumIslandState,
+  optionId: string,
+): TerrariumIslandState {
+  const opt = getOptionById(optionId);
+  if (!opt || opt.slot !== 10) return island;
+
+  if (island.unlockedLayer < 10) {
+    return setBranchChoice(island, 10, optionId);
+  }
+
+  if (island.selectedOptions[10] === optionId) {
+    return island;
+  }
+
+  return {
+    ...island,
+    selectedOptions: {
+      ...island.selectedOptions,
+      10: optionId,
+    },
+    starryNightFx: optionId === 'legacy_stone_observatory' ? island.starryNightFx : false,
+  };
+}
+
+/**
+ * Toggles the Observatory's Starry Night sky FX.
+ */
+export function toggleStarryNightFx(island: TerrariumIslandState): TerrariumIslandState {
+  return {
+    ...island,
+    starryNightFx: !island.starryNightFx,
   };
 }
 
@@ -1248,6 +1366,7 @@ export function debugSetLayer(
     biomeId: targetLayer < 3 ? null : island.biomeId,
     growthPoints: threshold,
     selectedOptions: trimmedSelected,
+    villageBuilds: targetLayer < 9 ? [] : island.villageBuilds,
     lastSimulatedAt: nowMs,
   };
 }

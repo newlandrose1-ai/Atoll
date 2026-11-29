@@ -74,6 +74,15 @@ export interface AtollMaterialLibrary {
   villagerSkin: THREE.MeshStandardMaterial;
   villagerTunics: THREE.MeshStandardMaterial[];
   villagerHair: THREE.MeshStandardMaterial;
+  wheatGold: THREE.MeshStandardMaterial;
+  plowedSoil: THREE.MeshStandardMaterial;
+  ironDark: THREE.MeshStandardMaterial;
+  templeMarble: THREE.MeshStandardMaterial;
+  templeGold: THREE.MeshStandardMaterial;
+  leaderRobeBurgundy: THREE.MeshStandardMaterial;
+  leaderRobeCream: THREE.MeshStandardMaterial;
+  whiteBeard: THREE.MeshStandardMaterial;
+  creekBed: THREE.MeshStandardMaterial;
   updateWaterTime: (elapsed: number) => void;
   dispose: () => void;
 }
@@ -519,6 +528,18 @@ export function createMaterialLibrary(isSoftwareGl: boolean): AtollMaterialLibra
     std('#8fc1c7', 0.85, 0.0),
   ];
   const villagerHair = std('#6e5548', 0.86, 0.02);
+  const wheatGold = std('#e7c36a', 0.84, 0.0);
+  const plowedSoil = std('#785b48', 0.94, 0.0, { roughnessMap: soilGrainRoughness });
+  const ironDark = std('#484e59', 0.45, 0.65);
+  const templeMarble = std('#f6f1e6', 0.82, 0.04, { roughnessMap: plasterRoughness });
+  const templeGold = std('#efc464', 0.28, 0.68, {
+    emissive: new THREE.Color('#ffcf66'),
+    emissiveIntensity: 0.22,
+  });
+  const leaderRobeBurgundy = std('#8c3d52', 0.84, 0.02);
+  const leaderRobeCream = std('#f4ecdc', 0.85, 0.0);
+  const whiteBeard = std('#f2f0eb', 0.86, 0.0);
+  const creekBed = std('#7b9491', 0.88, 0.02, { roughnessMap: stoneRoughness });
 
   return {
     soil,
@@ -594,6 +615,15 @@ export function createMaterialLibrary(isSoftwareGl: boolean): AtollMaterialLibra
     villagerSkin,
     villagerTunics,
     villagerHair,
+    wheatGold,
+    plowedSoil,
+    ironDark,
+    templeMarble,
+    templeGold,
+    leaderRobeBurgundy,
+    leaderRobeCream,
+    whiteBeard,
+    creekBed,
     updateWaterTime: (elapsed: number) => {
       waterTimeUniform.value = elapsed;
     },
