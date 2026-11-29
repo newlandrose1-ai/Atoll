@@ -5,10 +5,13 @@ import {
   ChevronUp,
   Circle,
   Clock,
+  CloudFog,
+  CloudRain,
   Compass,
   Droplets,
   Eye,
   EyeOff,
+  Focus,
   Layers,
   LogOut,
   Menu,
@@ -18,6 +21,7 @@ import {
   SlidersHorizontal,
   Sparkles,
   Sprout,
+  Sun,
   Volume2,
   VolumeX,
   X,
@@ -31,6 +35,7 @@ import {
   MAX_LAYER,
   MILESTONE_CATALOG,
   STACK_DEFS,
+  SUB_ISLAND_CATALOG,
 } from '../game/layerCatalog';
 import {
   getDevelopingBranchChoices,
@@ -38,15 +43,18 @@ import {
   getIslandHarmonyRank,
   getIslandHealthSummary,
   getNextChargeWaitSeconds,
+  getSubIslandUnlockStatus,
   isHarmonicEquilibrium,
   MAX_TEND_CHARGES,
   nextThresholdForLayer,
 } from '../game/terrariumEngine';
+import { formatWeatherCycleLabel } from '../game/weatherCycle';
 import {
   BiomeId,
   LayerGateStatus,
   LayerSlot,
   StackId,
+  SubIslandId,
   TendAction,
   TerrariumIslandState,
   TimeInfo,
@@ -56,8 +64,19 @@ import {
 
 export interface HudFeedbackCue {
   seq: number;
-  kind: 'emerge' | 'biome' | 'tend' | 'steer' | 'milestone';
-  icon: 'moisture' | 'shelter' | 'soil' | 'nurture' | 'steer' | 'emerge' | 'biome' | 'milestone';
+  kind: 'emerge' | 'biome' | 'tend' | 'steer' | 'milestone' | 'weather';
+  icon:
+    | 'moisture'
+    | 'shelter'
+    | 'soil'
+    | 'nurture'
+    | 'steer'
+    | 'emerge'
+    | 'biome'
+    | 'milestone'
+    | 'weather_sun'
+    | 'weather_mist'
+    | 'weather_rain';
   title: string;
   detail: string;
 }
@@ -74,6 +93,8 @@ interface AtollHudProps {
   displayOptions: Partial<Record<LayerSlot, string>>;
   villageBuilds: readonly VillageBuildId[];
   starryNightFx: boolean;
+  focusSubIslandId: SubIslandId | null;
+  onFocusSubIsland: (id: SubIslandId | null) => void;
   previewLayer: LayerSlot | null;
   onChangePreviewLayer: (layer: LayerSlot | null) => void;
   previewStack: StackId | null;
@@ -84,6 +105,7 @@ interface AtollHudProps {
   overrideHours: number | null;
   onChangeOverrideHours: (hours: number | null) => void;
   weather: WeatherState;
+  weatherLabel?: string;
   overrideWeather: WeatherState | null;
   onChangeOverrideWeather: (weather: WeatherState | null) => void;
   hudCue: HudFeedbackCue | null;
@@ -131,6 +153,8 @@ export function AtollHud({
   displayOptions,
   villageBuilds,
   starryNightFx,
+  focusSubIslandId,
+  onFocusSubIsland,
   previewLayer,
   onChangePreviewLayer,
   previewStack,
@@ -141,6 +165,7 @@ export function AtollHud({
   overrideHours,
   onChangeOverrideHours,
   weather,
+  weatherLabel,
   overrideWeather,
   onChangeOverrideWeather,
   hudCue,
@@ -188,6 +213,10 @@ export function AtollHud({
   const health = getIslandHealthSummary(island, nowMs);
   const harmonyRank = getIslandHarmonyRank(island);
   const inHarmony = isHarmonicEquilibrium(island, nowMs);
+  const subIslandStatus = getSubIslandUnlockStatus(island, nowMs);
+  const focusedSubDef = focusSubIslandId
+    ? SUB_ISLAND_CATALOG.find((s) => s.id === focusSubIslandId) ?? null
+    : null;
   const nextChargeWait = getNextChargeWaitSeconds(island, nowMs, archipelagoMilestones);
   const isRechargingAll = island.tendCharges < 1;
   const developing = getDevelopingBranchChoices(island);
@@ -304,12 +333,14 @@ export function AtollHud({
 
   const textMutedClass = isDarkSky ? 'text-slate-300' : 'text-slate-600';
 
+  const resolvedWeatherLabel = weatherLabel ?? formatWeatherCycleLabel(weather);
+
   const weatherOptions: Array<{ value: WeatherState | null; label: string }> = [
     { value: null, label: 'Auto' },
-    { value: 'clear', label: 'Clear' },
-    { value: 'breeze', label: 'Breeze' },
-    { value: 'rain', label: 'Rain' },
+    { value: 'clear', label: 'Sunny' },
     { value: 'mist', label: 'Mist' },
+    { value: 'rain', label: 'Light Rain' },
+    { value: 'breeze', label: 'Breeze' },
     { value: 'drought', label: 'Dry' },
     { value: 'ash_wind', label: 'Ash' },
     { value: 'spores', label: 'Spores' },
@@ -465,7 +496,7 @@ export function AtollHud({
                   {biomeLabel} · {harmonyRank}
                 </div>
                 <div className={`tabular-nums ${textMutedClass}`}>
-                  {timeInfo.formattedTime} · {health.label} ({health.score}%)
+                  {timeInfo.formattedTime} · {resolvedWeatherLabel} · {health.label} ({health.score}%)
                 </div>
               </div>
 
@@ -630,6 +661,12 @@ export function AtollHud({
                 </span>
                 <span className={`tabular-nums ${textMutedClass}`}>
                   Layer {island.unlockedLayer}/10
+                  {island.unlockedLayer >= 10 &&
+                    ` · Sub-Islands ${
+                      subIslandStatus.unlocked
+                        ? 'Ready'
+                        : `${Math.floor(subIslandStatus.thrivingMs / 3_600_000)}/48h`
+                    }`}
                 </span>
               </div>
               <div className="grid grid-cols-4 gap-1.5">
@@ -783,10 +820,10 @@ export function AtollHud({
             <div className="mt-3 pt-3 border-t border-current/10">
               <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
                 <span className="text-xs font-semibold">Weather Preview</span>
-                <span className={`text-xs capitalize ${textMutedClass}`}>
+                <span className={`text-xs ${textMutedClass}`}>
                   {overrideWeather === null
-                    ? `Auto (${weather.replace('_', ' ')})`
-                    : overrideWeather.replace('_', ' ')}
+                    ? `Auto (${resolvedWeatherLabel})`
+                    : formatWeatherCycleLabel(overrideWeather)}
                 </span>
               </div>
               <div className="grid grid-cols-3 sm:grid-cols-4 gap-1.5">
@@ -971,6 +1008,9 @@ export function AtollHud({
               {hudCue.icon === 'soil' && <Sprout className="h-3.5 w-3.5 text-teal-500 shrink-0" />}
               {hudCue.icon === 'steer' && <Compass className="h-3.5 w-3.5 text-emerald-500 shrink-0" />}
               {hudCue.icon === 'milestone' && <BookOpen className="h-3.5 w-3.5 text-amber-500 shrink-0" />}
+              {hudCue.icon === 'weather_sun' && <Sun className="h-3.5 w-3.5 text-amber-400 shrink-0" />}
+              {hudCue.icon === 'weather_mist' && <CloudFog className="h-3.5 w-3.5 text-sky-400 shrink-0" />}
+              {hudCue.icon === 'weather_rain' && <CloudRain className="h-3.5 w-3.5 text-sky-500 shrink-0" />}
               {(hudCue.icon === 'nurture' ||
                 hudCue.icon === 'emerge' ||
                 hudCue.icon === 'biome') && (
@@ -980,6 +1020,28 @@ export function AtollHud({
             </span>
             <span className="opacity-60 hidden sm:inline" aria-hidden="true">·</span>
             <span className="opacity-85">{hudCue.detail}</span>
+          </div>
+        )}
+
+        {/* Sub-Island Focus Return Bar (only visible when zoomed onto a Sub-Island) */}
+        {focusedSubDef && !debugOpen && (
+          <div
+            className={`pointer-events-auto flex items-center gap-2 rounded-2xl border px-3 py-1.5 text-xs font-medium ${glassBarClass}`}
+          >
+            <Focus className="h-3.5 w-3.5 text-emerald-500 shrink-0" aria-hidden="true" />
+            <span className="font-semibold truncate">{focusedSubDef.name}</span>
+            <button
+              type="button"
+              onClick={() => onFocusSubIsland(null)}
+              className={`min-h-[36px] px-2.5 inline-flex items-center gap-1 rounded-xl text-xs font-semibold transition-colors ${
+                isDarkSky
+                  ? 'bg-emerald-500/22 text-emerald-200 hover:bg-emerald-500/32'
+                  : 'bg-emerald-700 text-white hover:bg-emerald-800'
+              }`}
+            >
+              <RotateCcw className="h-3 w-3 shrink-0" aria-hidden="true" />
+              <span>Main Island</span>
+            </button>
           </div>
         )}
 
@@ -1097,7 +1159,7 @@ export function AtollHud({
             <div className="flex items-start justify-between gap-2">
               <div className="min-w-0">
                 <p className={`text-xs font-medium leading-snug ${textMutedClass} tabular-nums`}>
-                  {biomeLabel} · {timeInfo.formattedTime} · {health.label} ({health.score}%)
+                  {biomeLabel} · {timeInfo.formattedTime} · {resolvedWeatherLabel} · {health.label} ({health.score}%)
                   {inHarmony && (
                     <span
                       className={`font-semibold ${
@@ -1247,7 +1309,7 @@ export function AtollHud({
               </div>
             )}
 
-            {/* Late-game Village Plot & Unique Landmark Shortcut */}
+            {/* Late-game Village Plot, Unique Landmark & Sub-Islands Shortcut */}
             {previewLayer === null && displayLayer >= 9 && (
               <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
                 <button
@@ -1284,8 +1346,74 @@ export function AtollHud({
                     <span>Starry Sky: {starryNightFx ? 'On' : 'Off'}</span>
                   </button>
                 )}
+
+                {displayLayer >= 10 && subIslandStatus.unlocked && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenEcology('layers')}
+                    className={`min-h-[42px] px-3 py-1.5 inline-flex items-center gap-1.5 rounded-xl text-xs font-semibold transition-colors ${
+                      isDarkSky
+                        ? 'bg-emerald-500/20 text-emerald-200 hover:bg-emerald-500/30'
+                        : 'bg-emerald-100 text-emerald-950 hover:bg-emerald-200/80'
+                    }`}
+                  >
+                    <Compass className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span className="tabular-nums">
+                      Sub-Islands ({island.grownSubIslands.length}/3)
+                    </span>
+                  </button>
+                )}
               </div>
             )}
+
+            {/* Quick Camera Focus Chips for Grown Sub-Islands */}
+            {previewLayer === null &&
+              displayLayer >= 10 &&
+              island.grownSubIslands.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                  <button
+                    type="button"
+                    aria-pressed={focusSubIslandId === null}
+                    onClick={() => onFocusSubIsland(null)}
+                    className={`min-h-[38px] px-2.5 py-1 rounded-xl text-xs font-semibold transition-colors ${
+                      focusSubIslandId === null
+                        ? isDarkSky
+                          ? 'bg-emerald-500 text-slate-950'
+                          : 'bg-emerald-700 text-white'
+                        : isDarkSky
+                          ? 'bg-slate-800 text-slate-200 hover:bg-slate-700'
+                          : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                    }`}
+                  >
+                    Main Isle
+                  </button>
+                  {island.grownSubIslands.map((subId) => {
+                    const def = SUB_ISLAND_CATALOG.find((s) => s.id === subId);
+                    if (!def) return null;
+                    const focused = focusSubIslandId === subId;
+                    return (
+                      <button
+                        key={subId}
+                        type="button"
+                        aria-pressed={focused}
+                        onClick={() => onFocusSubIsland(focused ? null : subId)}
+                        className={`min-h-[38px] px-2.5 py-1 inline-flex items-center gap-1.5 rounded-xl text-xs font-semibold transition-colors ${
+                          focused
+                            ? isDarkSky
+                              ? 'bg-emerald-500 text-slate-950'
+                              : 'bg-emerald-700 text-white'
+                            : isDarkSky
+                              ? 'bg-slate-800 text-slate-200 hover:bg-slate-700'
+                              : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                        }`}
+                      >
+                        <Focus className="h-3 w-3 shrink-0" aria-hidden="true" />
+                        <span>{def.name}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
 
             {/* Terrarium Actions */}
             <div className="grid grid-cols-4 gap-1.5">

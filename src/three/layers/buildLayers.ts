@@ -173,26 +173,28 @@ function getAnchorForCue(
 ): { radius: number; colorHex: string; priority: number } {
   if (cue.kind === 'milestone') {
     outPos.set(0, groundHeightAt(0, 0) + 0.14, 0);
-    return { radius: 4.35, colorHex: '#f5c451', priority: 4 };
+    return { radius: 5.25, colorHex: '#f5c451', priority: 4 };
   }
   if (cue.kind === 'biome') {
     const bHex = cue.biomeId ? BIOME_DEFS[cue.biomeId].accentHex : '#7edbb0';
-    outPos.set(0.25, groundHeightAt(0.25, 0.25) + 0.08, 0.25);
-    return { radius: 4.05, colorHex: bHex, priority: 4 };
+    outPos.set(0.3, groundHeightAt(0.3, 0.3) + 0.08, 0.3);
+    return { radius: 4.85, colorHex: bHex, priority: 4 };
   }
 
   if (cue.kind === 'tend') {
     if (cue.action === 'moisture') {
-      outPos.set(POND_CENTER_X * 0.75, groundHeightAt(1.1, 0.6) + 0.08, 0.6);
-      return { radius: 2.8, colorHex: '#8fd3f4', priority: 1 };
+      const mx = POND_CENTER_X * 0.75;
+      const mz = POND_CENTER_Z * 0.75;
+      outPos.set(mx, groundHeightAt(mx, mz) + 0.08, mz);
+      return { radius: 3.1, colorHex: '#8fd3f4', priority: 1 };
     }
     if (cue.action === 'shelter') {
-      outPos.set(-0.6, groundHeightAt(-0.6, -0.4) + 0.14, -0.4);
-      return { radius: 3.1, colorHex: '#f5cb86', priority: 1 };
+      outPos.set(-0.6, groundHeightAt(-0.6, -0.35) + 0.14, -0.35);
+      return { radius: 3.65, colorHex: '#f5cb86', priority: 1 };
     }
     if (cue.action === 'soil') {
       outPos.set(-0.3, groundHeightAt(-0.3, 0.3) + 0.08, 0.3);
-      return { radius: 2.85, colorHex: '#8ed6b5', priority: 1 };
+      return { radius: 3.35, colorHex: '#8ed6b5', priority: 1 };
     }
     // 'nurture' targets the currently developing slot area
     const targetSlot = cue.slot ?? 2;
@@ -215,32 +217,32 @@ function getAnchorForSlot(
     case 1:
     case 2:
       outPos.set(0, groundHeightAt(0, 0) + 0.07, 0);
-      return { radius: 3.05, colorHex, priority };
+      return { radius: 3.65, colorHex, priority };
     case 3:
       outPos.set(0.55, groundHeightAt(0.55, 0.35) + 0.07, 0.35);
-      return { radius: 3.6, colorHex, priority };
+      return { radius: 4.3, colorHex, priority };
     case 4:
       outPos.set(-0.35, groundHeightAt(-0.35, 0.35) + 0.08, 0.35);
-      return { radius: 2.8, colorHex, priority };
+      return { radius: 3.35, colorHex, priority };
     case 5:
       outPos.set(POND_CENTER_X, groundHeightAt(POND_CENTER_X, POND_CENTER_Z) + 0.09, POND_CENTER_Z);
-      return { radius: 1.8, colorHex, priority };
+      return { radius: 2.05, colorHex, priority };
     case 6:
       outPos.set(0.15, groundHeightAt(0.15, 0.15) + 0.42, 0.15);
-      return { radius: 2.85, colorHex, priority };
+      return { radius: 3.35, colorHex, priority };
     case 7:
       outPos.set(-0.4, groundHeightAt(-0.4, -0.3) + 0.35, -0.3);
-      return { radius: 3.8, colorHex, priority };
+      return { radius: 4.65, colorHex, priority };
     case 8:
-      outPos.set(1.85, groundHeightAt(1.85, -1.1) + 0.12, -1.1);
-      return { radius: 2.0, colorHex, priority };
+      outPos.set(2.35, groundHeightAt(2.35, -0.85) + 0.12, -0.85);
+      return { radius: 2.4, colorHex, priority };
     case 9:
       outPos.set(-0.6, groundHeightAt(-0.6, -0.4) + 0.12, -0.4);
-      return { radius: 2.95, colorHex, priority };
+      return { radius: 3.5, colorHex, priority };
     case 10:
     default:
-      outPos.set(-2.0, groundHeightAt(-2.0, -1.4) + 0.2, -1.4);
-      return { radius: 2.6, colorHex, priority };
+      outPos.set(-2.75, groundHeightAt(-2.75, -2.05) + 0.2, -2.05);
+      return { radius: 3.0, colorHex, priority };
   }
 }
 
@@ -926,7 +928,7 @@ export function buildWorldLayers(
           const t = ((elapsed * 0.75 + md.phase / (Math.PI * 2)) % 1 + 1) % 1;
           md.mesh.position.set(
             WATERFALL_EDGE_X + md.offsetX,
-            groundHeightAt(WATERFALL_EDGE_X, WATERFALL_EDGE_Z) - 0.1 - t * 2.15,
+            groundHeightAt(WATERFALL_EDGE_X, WATERFALL_EDGE_Z) - 0.1 - t * 2.55,
             WATERFALL_EDGE_Z + md.offsetZ,
           );
           md.mesh.scale.setScalar(Math.max(0.05, Math.sin(t * Math.PI) * 1.1 * streamScale));
@@ -1027,7 +1029,7 @@ export function buildWorldLayers(
         const t = elapsed * sp.speed * (0.8 + clampedVitality * 0.3) * animAmp + sp.phase;
         const sx = sp.cx + Math.cos(t) * sp.rx;
         const sz = sp.cz + Math.sin(t * 1.3) * sp.rz;
-        const sy = groundHeightAt(sx, sz) + 0.018;
+        const sy = groundHeightAt(sx, sz) + 0.014;
         const s = sp.scale * rainShrink * vitScale;
         _vec3A.set(sx, sy, sz);
         _vec3B.set(s, s * 0.72, s * 1.25);
@@ -1088,17 +1090,17 @@ export function buildWorldLayers(
           const hx = sc.centerX + Math.cos(t * 0.65) * sc.orbitRadius;
           const hz = sc.centerZ + Math.sin(t * 0.65) * sc.orbitRadius;
           const hop = Math.pow(Math.max(0, Math.sin(elapsed * 2.4 * animAmp + sc.phase)), 4) * 0.075;
-          sc.group.position.set(hx, groundHeightAt(hx, hz) + 0.036 + hop, hz);
+          sc.group.position.set(hx, groundHeightAt(hx, hz) + sc.yOffset + hop, hz);
           sc.group.rotation.y = Math.atan2(-Math.sin(t * 0.65), Math.cos(t * 0.65));
         } else if (sc.kind === 'crab') {
           const cx = sc.centerX + Math.sin(t) * sc.orbitRadius;
           const cz = sc.centerZ + Math.cos(t * 0.7) * sc.orbitRadius * 0.5;
-          sc.group.position.set(cx, groundHeightAt(cx, cz) + 0.055, cz);
+          sc.group.position.set(cx, groundHeightAt(cx, cz) + sc.yOffset, cz);
           sc.group.rotation.y = Math.sin(t * 0.5) * 0.6;
         } else {
           const nx = sc.centerX + Math.cos(t) * sc.orbitRadius;
           const nz = sc.centerZ + Math.sin(t) * sc.orbitRadius * 0.8;
-          sc.group.position.set(nx, sc.baseY, nz);
+          sc.group.position.set(nx, groundHeightAt(nx, nz) + sc.yOffset, nz);
           sc.group.rotation.y = Math.atan2(-Math.sin(t), Math.cos(t) * 0.8);
           if (sc.limbA) sc.limbA.rotation.y = Math.sin(elapsed * 7 * animAmp + sc.phase) * 0.35;
         }
@@ -1200,7 +1202,7 @@ export function buildWorldLayers(
           const t = elapsed * 0.45 * animAmp + lc.phase;
           const fx = lc.centerX + Math.cos(t) * lc.radius;
           const fz = lc.centerZ + Math.sin(t) * lc.radius;
-          lc.group.position.set(fx, groundHeightAt(fx, fz), fz);
+          lc.group.position.set(fx, groundHeightAt(fx, fz) - 0.008, fz);
           lc.group.rotation.y = Math.atan2(-Math.sin(t), Math.cos(t));
         } else if (lc.kind === 'turtle') {
           lc.group.rotation.z = Math.sin(elapsed * 1.1 * animAmp + lc.phase) * 0.04;

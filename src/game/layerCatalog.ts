@@ -9,6 +9,7 @@ import {
   MilestoneDef,
   StackDef,
   StackId,
+  SubIslandDef,
   VillageBuildDef,
   VillageBuildId,
 } from '../types/world';
@@ -18,6 +19,57 @@ export const MAX_LAYER: LayerSlot = 10;
 
 export const VILLAGE_BUILD_LIMIT = 3;
 export const UNIQUE_MONUMENT_LIMIT = 1;
+
+export const SUB_ISLAND_UNLOCK_HOURS = 48; // 2 in-game days thriving at Layer 10
+export const SUB_ISLAND_UNLOCK_MS = SUB_ISLAND_UNLOCK_HOURS * 3_600_000;
+export const MAX_SUB_ISLANDS = 3;
+
+export const SUB_ISLAND_CATALOG: readonly SubIslandDef[] = [
+  {
+    id: 'infinite_river',
+    name: 'Impossible Loop River',
+    subtitle: 'Tiered limestone aqueduct cycling a closed water stream without end',
+    station: {
+      angleRad: 0.72,
+      radius: 12.35,
+      yOffset: 0.34,
+      accentHex: '#67d4dc',
+    },
+  },
+  {
+    id: 'lava_caldera',
+    name: 'Ember Caldera & Drake',
+    subtitle: 'Glowing basalt crater tended by a wandering crested cinder drake',
+    station: {
+      angleRad: 2.38,
+      radius: 12.7,
+      yOffset: 0.14,
+      accentHex: '#f5844c',
+    },
+  },
+  {
+    id: 'luminescent_relic',
+    name: 'Luminescent Relic',
+    subtitle: 'Ancient carved monolith that awakens in radiance on touch or hover',
+    station: {
+      angleRad: -0.92,
+      radius: 12.25,
+      yOffset: 0.48,
+      accentHex: '#7de8d6',
+    },
+  },
+  {
+    id: 'astral_geode',
+    name: 'Resonant Geode Islet',
+    subtitle: 'Split quartz cavern with floating chime prisms that brighten on touch',
+    station: {
+      angleRad: -2.52,
+      radius: 12.55,
+      yOffset: 0.24,
+      accentHex: '#c69df2',
+    },
+  },
+];
 
 export const VILLAGE_BUILD_CATALOG: readonly VillageBuildDef[] = [
   {

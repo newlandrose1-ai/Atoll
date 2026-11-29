@@ -6,14 +6,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   isSoundMuted,
+  pauseWeatherAmbientAudio,
   playBuildPlotSound,
   playEmergeChime,
   playMilestoneChime,
   playObservatoryToggleSound,
   playRechargeTapSound,
+  playSubIslandSound,
   playTendSound,
   playUiSteerSound,
+  playWeatherTransitionSound,
   toggleSoundMuted,
+  unlockAudioContext,
 } from './audio/soundscape';
 import { AtollCanvas, CanvasFeedbackSignal } from './components/AtollCanvas';
 import { AtollHud, HudFeedbackCue } from './components/AtollHud';
@@ -26,8 +30,11 @@ import {
   getOptionById,
   LAYER_SLOTS,
   MAX_LAYER,
+  MAX_SUB_ISLANDS,
   MILESTONE_CATALOG,
   resolveOptionForSlot,
+  SUB_ISLAND_CATALOG,
+  SUB_ISLAND_UNLOCK_MS,
   VILLAGE_BUILD_CATALOG,
   VILLAGE_BUILD_LIMIT,
 } from './game/layerCatalog';
@@ -50,6 +57,7 @@ import {
   switchActiveIsland,
   tendIsland,
   toggleStarryNightFx,
+  toggleSubIsland,
   toggleVillageBuild,
   updateActiveIsland,
 } from './game/terrariumEngine';
@@ -58,16 +66,19 @@ import {
   loadTerrariumState,
   saveTerrariumState,
 } from './game/terrariumStorage';
+import { evaluateWeatherCycle } from './game/weatherCycle';
 import { getTimeInfo } from './three/sky';
 import {
   BiomeId,
   LayerSlot,
   StackId,
+  SubIslandId,
   TendAction,
   TerrariumAppState,
   TerrariumIslandState,
   TimeInfo,
   VillageBuildId,
+  WeatherCyclePhase,
   WeatherState,
 } from './types/world';
 
@@ -87,6 +98,7 @@ export default function App() {
   const [exitedAtMs, setExitedAtMs] = useState<number | null>(null);
   const [overrideHours, setOverrideHours] = useState<number | null>(null);
   const [overrideWeather, setOverrideWeather] = useState<WeatherState | null>(null);
+  const [focusSubIslandId, setFocusSubIslandId] = useState<SubIslandId | null>(null);
   const [resetCameraSignal, setResetCameraSignal] = useState<number>(0);
   const [timeInfo, setTimeInfo] = useState<TimeInfo>(() => getTimeInfo(null));
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
@@ -169,6 +181,18 @@ export default function App() {
     };
   }, []);
 
+  useEffect(() => {
+    const wakeAudio = () => {
+      unlockAudioContext();
+    };
+    window.addEventListener('pointerdown', wakeAudio, { passive: true });
+    window.addEventListener('keydown', wakeAudio, { passive: true });
+    return () => {
+      window.removeEventListener('pointerdown', wakeAudio);
+      window.removeEventListener('keydown', wakeAudio);
+    };
+  }, []);
+
   const announceMilestoneOrAdvance = useCallback(
     (prevIsle: TerrariumIslandState, nextIsle: TerrariumIslandState): boolean => {
       if (nextIsle.unlockedLayer > prevIsle.unlockedLayer) {
@@ -199,6 +223,23 @@ export default function App() {
             { kind: 'emerge', slot },
           );
         }
+        return true;
+      }
+
+      if (
+        (prevIsle.maxLayerThrivingMs ?? 0) < SUB_ISLAND_UNLOCK_MS &&
+        (nextIsle.maxLayerThrivingMs ?? 0) >= SUB_ISLAND_UNLOCK_MS
+      ) {
+        playSubIslandSound('unlock');
+        emitFeedback(
+          {
+            kind: 'milestone',
+            icon: 'milestone',
+            title: 'Sub-Islands Awakened',
+            detail: 'Thrived 2 days at Layer 10 — grow spectacle islets in Guide',
+          },
+          { kind: 'milestone', biomeId: nextIsle.biomeId },
+        );
         return true;
       }
 
@@ -616,6 +657,80 @@ export default function App() {
     }
   }, [emitFeedback]);
 
+  const handleToggleSubIsland = useCallback(
+    (subId: SubIslandId) => {
+      const now = Date.now();
+      const prev = appStateRef.current;
+      const prevIsle = getActiveIsland(prev);
+      const res = toggleSubIsland(prevIsle, subId, now);
+      const def = SUB_ISLAND_CATALOG.find((s) => s.id === subId);
+
+      if (res.island !== prevIsle) {
+        const next = updateActiveIsland(prev, () => res.island);
+        saveTerrariumState(next);
+        setAppState(next);
+      }
+
+      if (res.status === 'limit_reached') {
+        playBuildPlotSound('limit');
+        emitFeedback({
+          kind: 'tend',
+          icon: 'steer',
+          title: `Sub-Island Limit (${MAX_SUB_ISLANDS}/${MAX_SUB_ISLANDS})`,
+          detail: 'Remove a companion islet to grow another',
+        });
+      } else if (res.status === 'added' && def) {
+        playSubIslandSound('grow');
+        setFocusSubIslandId(subId);
+        emitFeedback({
+          kind: 'emerge',
+          icon: 'emerge',
+          title: `Grew Sub-Island · ${def.name}`,
+          detail: 'Tap islet or use Zoom to inspect closely',
+        });
+      } else if (res.status === 'removed' && def) {
+        playSubIslandSound('remove');
+        setFocusSubIslandId((cur) => (cur === subId ? null : cur));
+        emitFeedback({
+          kind: 'steer',
+          icon: 'steer',
+          title: `Removed · ${def.name}`,
+          detail: `${res.island.grownSubIslands.length}/${MAX_SUB_ISLANDS} companion islets active`,
+        });
+      }
+    },
+    [emitFeedback],
+  );
+
+  const handleInteractSubIsland = useCallback(
+    (subId: SubIslandId) => {
+      const def = SUB_ISLAND_CATALOG.find((s) => s.id === subId);
+      setFocusSubIslandId(subId);
+      if (subId === 'luminescent_relic' || subId === 'astral_geode') {
+        playSubIslandSound('relic');
+      } else {
+        playSubIslandSound('interact');
+      }
+      if (def) {
+        const detail =
+          subId === 'luminescent_relic'
+            ? 'Ancient monolith runes illuminated'
+            : subId === 'astral_geode'
+              ? 'Floating crystal prisms resonated'
+              : subId === 'lava_caldera'
+                ? 'Embers flared around the cinder drake'
+                : 'Impossible loop surge quickened';
+        emitFeedback({
+          kind: 'biome',
+          icon: 'nurture',
+          title: def.name,
+          detail,
+        });
+      }
+    },
+    [emitFeedback],
+  );
+
   const handleCreateIsland = useCallback(
     (params: { stackId: StackId; preferredBiome: BiomeId | null; name?: string }) => {
       const now = Date.now();
@@ -628,6 +743,7 @@ export default function App() {
       setPreviewStack(null);
       setPreviewBiome(null);
       setOverrideWeather(null);
+      setFocusSubIslandId(null);
       playEmergeChime(1, false);
       emitFeedback(
         {
@@ -655,6 +771,7 @@ export default function App() {
     setPreviewStack(null);
     setPreviewBiome(null);
     setOverrideWeather(null);
+    setFocusSubIslandId(null);
     setHudCue(null);
     playUiSteerSound();
   }, []);
@@ -677,6 +794,7 @@ export default function App() {
         setPreviewStack(null);
         setPreviewBiome(null);
         setOverrideWeather(null);
+        setFocusSubIslandId(null);
       }
 
       const nextActive = getActiveIsland(next);
@@ -762,6 +880,7 @@ export default function App() {
     setPreviewStack(null);
     setPreviewBiome(null);
     setOverrideWeather(null);
+    setFocusSubIslandId(null);
     setHudCue(null);
   }, []);
 
@@ -824,7 +943,102 @@ export default function App() {
     return getDefaultVillageBuilds(displayOptions[9], activeIsland.seed);
   }, [displayLayer, previewStack, previewBiome, previewLayer, activeIsland, displayOptions]);
 
-  const activeWeather = overrideWeather ?? activeIsland.weather;
+  const weatherCycleSample = useMemo(
+    () =>
+      evaluateWeatherCycle({
+        conditions: activeIsland.conditions,
+        biomeId: displayBiomeId ?? activeIsland.biomeId,
+        nowMs,
+        seed: activeIsland.seed,
+        weatherBoostUntilMs: activeIsland.weatherBoostUntilMs,
+        recoveryUntilMs: activeIsland.recoveryUntilMs,
+        weatherClockOffsetMs: activeIsland.weatherClockOffsetMs ?? 0,
+        overrideWeather,
+      }),
+    [
+      activeIsland.conditions,
+      activeIsland.biomeId,
+      activeIsland.seed,
+      activeIsland.weatherBoostUntilMs,
+      activeIsland.recoveryUntilMs,
+      activeIsland.weatherClockOffsetMs,
+      displayBiomeId,
+      nowMs,
+      overrideWeather,
+    ],
+  );
+
+  const activeWeather = weatherCycleSample.weather;
+  const lastTrackedWeatherRef = useRef<{
+    islandId: string;
+    phase: WeatherCyclePhase;
+  } | null>(null);
+
+  useEffect(() => {
+    if (exitedAtMs !== null) {
+      pauseWeatherAmbientAudio();
+      lastTrackedWeatherRef.current = null;
+      return;
+    }
+
+    const prev = lastTrackedWeatherRef.current;
+    const nextPhase = weatherCycleSample.phase;
+    if (!prev || prev.islandId !== activeIsland.islandId) {
+      lastTrackedWeatherRef.current = {
+        islandId: activeIsland.islandId,
+        phase: nextPhase,
+      };
+      return;
+    }
+
+    if (prev.phase !== nextPhase) {
+      lastTrackedWeatherRef.current = {
+        islandId: activeIsland.islandId,
+        phase: nextPhase,
+      };
+      playWeatherTransitionSound(nextPhase);
+
+      // Gentle non-blocking whisper when weather shifts (never overrides higher-priority emergence/milestone cues)
+      setHudCue((cur) => {
+        if (cur && (cur.kind === 'emerge' || cur.kind === 'biome' || cur.kind === 'milestone' || cur.kind === 'tend')) {
+          return cur;
+        }
+        const seq = ++cueSeqRef.current;
+        if (cueTimerRef.current !== null) {
+          window.clearTimeout(cueTimerRef.current);
+        }
+        cueTimerRef.current = window.setTimeout(() => {
+          setHudCue((latest) => (latest && latest.seq === seq ? null : latest));
+        }, 2700);
+        if (nextPhase === 'light_rain') {
+          return {
+            seq,
+            kind: 'weather',
+            icon: 'weather_rain',
+            title: 'Light Rain',
+            detail: 'Soft drizzle settling over the island',
+          };
+        }
+        if (nextPhase === 'misty') {
+          return {
+            seq,
+            kind: 'weather',
+            icon: 'weather_mist',
+            title: weatherCycleSample.label,
+            detail: 'Cool coastal haze drifting along the rim',
+          };
+        }
+        return {
+          seq,
+          kind: 'weather',
+          icon: 'weather_sun',
+          title: weatherCycleSample.label,
+          detail: 'Warm daylight clearing across the canopy',
+        };
+      });
+    }
+  }, [activeIsland.islandId, exitedAtMs, weatherCycleSample.label, weatherCycleSample.phase]);
+
   const observatoryStarryActive =
     displayLayer >= 10 &&
     displayOptions[10] === 'legacy_stone_observatory' &&
@@ -837,6 +1051,13 @@ export default function App() {
   const gateStatus = getLayerGateStatus(activeIsland, nowMs);
   const vitalityFactor = getVitalityFactor(activeIsland, nowMs, appState.archipelagoMilestones);
   const unlockedPerks = getUnlockedPerks(appState.archipelagoMilestones);
+
+  const effectiveFocusSubIslandId =
+    displayLayer >= 10 &&
+    focusSubIslandId !== null &&
+    activeIsland.grownSubIslands.includes(focusSubIslandId)
+      ? focusSubIslandId
+      : null;
 
   return (
     <main className="relative w-full h-full overflow-hidden bg-slate-200">
@@ -855,8 +1076,16 @@ export default function App() {
             selectedOptions={displayOptions}
             villageBuilds={displayVillageBuilds}
             starryNightFx={activeIsland.starryNightFx}
+            grownSubIslands={activeIsland.grownSubIslands}
+            focusSubIslandId={effectiveFocusSubIslandId}
             biomeId={displayBiomeId}
             weather={activeWeather}
+            overrideWeather={overrideWeather}
+            conditions={activeIsland.conditions}
+            islandSeed={activeIsland.seed}
+            weatherBoostUntilMs={activeIsland.weatherBoostUntilMs}
+            recoveryUntilMs={activeIsland.recoveryUntilMs}
+            weatherClockOffsetMs={activeIsland.weatherClockOffsetMs ?? 0}
             vitalityFactor={vitalityFactor}
             overrideHours={overrideHours}
             reducedMotion={reducedMotion}
@@ -864,6 +1093,7 @@ export default function App() {
             feedbackSignal={canvasFeedback}
             onTimeUpdate={handleTimeUpdate}
             onTapObservatory={handleToggleStarryNightFx}
+            onInteractSubIsland={handleInteractSubIsland}
           />
           <AtollHud
             island={activeIsland}
@@ -877,6 +1107,8 @@ export default function App() {
             displayOptions={displayOptions}
             villageBuilds={displayVillageBuilds}
             starryNightFx={activeIsland.starryNightFx}
+            focusSubIslandId={effectiveFocusSubIslandId}
+            onFocusSubIsland={setFocusSubIslandId}
             previewLayer={previewLayer}
             onChangePreviewLayer={setPreviewLayer}
             previewStack={previewStack}
@@ -887,6 +1119,7 @@ export default function App() {
             overrideHours={overrideHours}
             onChangeOverrideHours={setOverrideHours}
             weather={activeWeather}
+            weatherLabel={weatherCycleSample.label}
             overrideWeather={overrideWeather}
             onChangeOverrideWeather={setOverrideWeather}
             hudCue={hudCue}
@@ -900,7 +1133,10 @@ export default function App() {
             onResetAll={handleResetAll}
             debugOpen={debugOpen}
             onToggleDebug={togglePreview}
-            onResetCamera={() => setResetCameraSignal((n) => n + 1)}
+            onResetCamera={() => {
+              setFocusSubIslandId(null);
+              setResetCameraSignal((n) => n + 1);
+            }}
             onRequestExit={() => setActiveOverlay('exit_confirm')}
             soundMuted={soundMuted}
             onToggleSoundMuted={handleToggleSoundMuted}
@@ -915,6 +1151,7 @@ export default function App() {
             archipelagoMilestones={appState.archipelagoMilestones}
             nowMs={nowMs}
             overrideHours={overrideHours}
+            focusSubIslandId={effectiveFocusSubIslandId}
             onSwitchIsland={handleSwitchIsland}
             onDeleteIsland={handleDeleteIsland}
             onSetPreferredBiome={handleSetPreferredBiome}
@@ -923,6 +1160,8 @@ export default function App() {
             onApplySettlementPreset={handleApplySettlementPreset}
             onSelectUniqueMonument={handleSelectUniqueMonument}
             onToggleStarryNightFx={handleToggleStarryNightFx}
+            onToggleSubIsland={handleToggleSubIsland}
+            onFocusSubIsland={setFocusSubIslandId}
             onOpenNewIsland={() => openNewIsland('islands')}
             onClose={() => setActiveOverlay('none')}
           />

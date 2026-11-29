@@ -1,7 +1,10 @@
 import {
   getDefaultVillageBuilds,
   getOptionById,
+  MAX_SUB_ISLANDS,
   MILESTONE_CATALOG,
+  SUB_ISLAND_CATALOG,
+  SUB_ISLAND_UNLOCK_MS,
   VILLAGE_BUILD_CATALOG,
   VILLAGE_BUILD_LIMIT,
 } from './layerCatalog';
@@ -16,6 +19,7 @@ import {
   ConditionSnapshot,
   LayerSlot,
   StackId,
+  SubIslandId,
   TerrariumAppState,
   TerrariumIslandState,
   VillageBuildId,
@@ -137,6 +141,32 @@ const VALID_VILLAGE_BUILDS = new Set<VillageBuildId>(
   VILLAGE_BUILD_CATALOG.map((b) => b.id),
 );
 
+const VALID_SUB_ISLANDS = new Set<SubIslandId>(
+  SUB_ISLAND_CATALOG.map((s) => s.id),
+);
+
+function sanitizeSubIslands(
+  rawSubs: unknown,
+  unlockedLayer: LayerSlot,
+  maxLayerThrivingMs: number,
+): SubIslandId[] {
+  if (unlockedLayer < 10 || maxLayerThrivingMs < SUB_ISLAND_UNLOCK_MS || !Array.isArray(rawSubs)) {
+    return [];
+  }
+  const out: SubIslandId[] = [];
+  for (let i = 0; i < rawSubs.length && out.length < MAX_SUB_ISLANDS; i++) {
+    const id = rawSubs[i];
+    if (
+      typeof id === 'string' &&
+      VALID_SUB_ISLANDS.has(id as SubIslandId) &&
+      !out.includes(id as SubIslandId)
+    ) {
+      out.push(id as SubIslandId);
+    }
+  }
+  return out;
+}
+
 function sanitizeVillageBuilds(
   rawBuilds: unknown,
   unlockedLayer: LayerSlot,
@@ -193,6 +223,17 @@ function sanitizeIsland(
     selectedOptions[10] === 'legacy_stone_observatory'
       ? raw.starryNightFx
       : false;
+  const maxLayerThrivingMs =
+    typeof raw.maxLayerThrivingMs === 'number' &&
+    Number.isFinite(raw.maxLayerThrivingMs) &&
+    raw.maxLayerThrivingMs >= 0
+      ? raw.maxLayerThrivingMs
+      : 0;
+  const grownSubIslands = sanitizeSubIslands(
+    raw.grownSubIslands,
+    unlockedLayer,
+    maxLayerThrivingMs,
+  );
 
   const tendCharges =
     typeof raw.tendCharges === 'number' && Number.isFinite(raw.tendCharges)
@@ -222,10 +263,14 @@ function sanitizeIsland(
     queuedBranchChoices,
     villageBuilds,
     starryNightFx,
+    maxLayerThrivingMs,
+    grownSubIslands,
     conditions: sanitizeConditions(raw.conditions, fallback.conditions),
     weather: sanitizeWeather(raw.weather),
     weatherBoostUntilMs:
       typeof raw.weatherBoostUntilMs === 'number' ? raw.weatherBoostUntilMs : null,
+    weatherClockOffsetMs:
+      typeof raw.weatherClockOffsetMs === 'number' ? raw.weatherClockOffsetMs : 0,
     recoveryUntilMs:
       typeof raw.recoveryUntilMs === 'number' ? raw.recoveryUntilMs : null,
     activePressureLabel:

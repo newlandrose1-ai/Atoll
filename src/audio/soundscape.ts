@@ -1,4 +1,4 @@
-import { LayerSlot, TendAction } from '../types/world';
+import { LayerSlot, TendAction, WeatherCyclePhase } from '../types/world';
 
 const SOUND_MUTED_KEY = 'atoll_sound_muted_v1';
 
@@ -48,6 +48,9 @@ export function setSoundMuted(muted: boolean): boolean {
   } catch {
     // Ignore storage restriction errors
   }
+  if (!muted) {
+    getReadyAudio();
+  }
   if (masterGain && audioCtx) {
     try {
       masterGain.gain.setTargetAtTime(muted ? 0 : 0.24, audioCtx.currentTime, 0.03);
@@ -85,6 +88,243 @@ function getReadyAudio(): { ctx: AudioContext; out: GainNode } | null {
     return { ctx: audioCtx, out: masterGain };
   } catch {
     return null;
+  }
+}
+
+export function unlockAudioContext(): void {
+  if (isSoundMuted()) return;
+  getReadyAudio();
+}
+
+// --- Subtle Continuous Weather Ambient Bed & Phase Transition Triggers ---
+let ambientStarted = false;
+let mistBedGain: GainNode | null = null;
+let rainBedGain: GainNode | null = null;
+let lastWeatherSfxAt = 0;
+
+function ensureAmbientBed(): boolean {
+  if (ambientStarted && mistBedGain && rainBedGain) return true;
+  const ready = getReadyAudio();
+  if (!ready || ready.ctx.state !== 'running') return false;
+
+  const { ctx, out } = ready;
+  try {
+    // 2.5s seamless pink-tinted noise buffer for organic wind/mist & light drizzle texture
+    const length = Math.floor(ctx.sampleRate * 2.5);
+    const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    let b0 = 0;
+    let b1 = 0;
+    let b2 = 0;
+    for (let i = 0; i < length; i++) {
+      const white = Math.random() * 2 - 1;
+      b0 = 0.99765 * b0 + white * 0.099046;
+      b1 = 0.963 * b1 + white * 0.2965164;
+      b2 = 0.57 * b2 + white * 1.0526913;
+      const pink = (b0 + b1 + b2 + white * 0.1848) * 0.11;
+      data[i] = Math.max(-1, Math.min(1, pink));
+    }
+    // Crossfade start/end 400 samples for seamless loop
+    const fadeSamples = Math.min(400, Math.floor(length * 0.05));
+    for (let i = 0; i < fadeSamples; i++) {
+      const w = i / fadeSamples;
+      const endIdx = length - fadeSamples + i;
+      data[i] = data[i] * w + data[endIdx] * (1 - w);
+    }
+
+    const src = ctx.createBufferSource();
+    src.buffer = buffer;
+    src.loop = true;
+
+    // Warm coastal mist air bed
+    const mistFilter = ctx.createBiquadFilter();
+    mistFilter.type = 'lowpass';
+    mistFilter.frequency.value = 380;
+    mistFilter.Q.value = 0.7;
+    const mGain = ctx.createGain();
+    mGain.gain.value = 0;
+    src.connect(mistFilter);
+    mistFilter.connect(mGain);
+    mGain.connect(out);
+
+    // Light rain drizzle shimmer bed
+    const rainBand = ctx.createBiquadFilter();
+    rainBand.type = 'bandpass';
+    rainBand.frequency.value = 1420;
+    rainBand.Q.value = 0.58;
+    const rainSoftener = ctx.createBiquadFilter();
+    rainSoftener.type = 'lowpass';
+    rainSoftener.frequency.value = 3100;
+    const rGain = ctx.createGain();
+    rGain.gain.value = 0;
+    src.connect(rainBand);
+    rainBand.connect(rainSoftener);
+    rainSoftener.connect(rGain);
+    rGain.connect(out);
+
+    src.start();
+    mistBedGain = mGain;
+    rainBedGain = rGain;
+    ambientStarted = true;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function playFilteredAirSwell(
+  centerHz: number,
+  q: number,
+  durationSec: number,
+  peakGain: number,
+): void {
+  const ready = getReadyAudio();
+  if (!ready || ready.ctx.state !== 'running') return;
+  const { ctx, out } = ready;
+
+  try {
+    const length = Math.max(1024, Math.floor(ctx.sampleRate * durationSec));
+    const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
+    const ch = buffer.getChannelData(0);
+    let last = 0;
+    for (let i = 0; i < length; i++) {
+      const white = Math.random() * 2 - 1;
+      last = (last + 0.04 * white) / 1.04;
+      ch[i] = last * 2.4;
+    }
+
+    const src = ctx.createBufferSource();
+    src.buffer = buffer;
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.value = centerHz;
+    filter.Q.value = q;
+
+    const gain = ctx.createGain();
+    const t0 = ctx.currentTime;
+    gain.gain.setValueAtTime(0.0001, t0);
+    gain.gain.linearRampToValueAtTime(peakGain, t0 + durationSec * 0.36);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t0 + durationSec);
+
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(out);
+    src.start(t0);
+    src.stop(t0 + durationSec + 0.04);
+    src.onended = () => {
+      try {
+        src.disconnect();
+        filter.disconnect();
+        gain.disconnect();
+      } catch {
+        // Ignore teardown race
+      }
+    };
+  } catch {
+    // Ignore audio buffer errors
+  }
+}
+
+export function updateWeatherAmbientAudio(
+  mistAmount: number,
+  rainAmount: number,
+  active: boolean,
+): void {
+  if (!active || isSoundMuted()) {
+    pauseWeatherAmbientAudio();
+    return;
+  }
+  if (!ambientStarted) {
+    if (mistAmount < 0.08 && rainAmount < 0.08) return;
+    if (!ensureAmbientBed()) return;
+  }
+  if (!audioCtx || audioCtx.state !== 'running' || !mistBedGain || !rainBedGain) return;
+
+  try {
+    const now = audioCtx.currentTime;
+    const targetMist = Math.max(0, Math.min(1, mistAmount)) * 0.032;
+    const targetRain = Math.max(0, Math.min(1, rainAmount)) * 0.052;
+    mistBedGain.gain.setTargetAtTime(targetMist, now, 0.85);
+    rainBedGain.gain.setTargetAtTime(targetRain, now, 0.85);
+  } catch {
+    // Ignore audio context state races
+  }
+}
+
+export function pauseWeatherAmbientAudio(): void {
+  if (!ambientStarted || !audioCtx || !mistBedGain || !rainBedGain) return;
+  try {
+    const now = audioCtx.currentTime;
+    mistBedGain.gain.setTargetAtTime(0, now, 0.18);
+    rainBedGain.gain.setTargetAtTime(0, now, 0.18);
+  } catch {
+    // Ignore teardown race
+  }
+}
+
+export function playWeatherTransitionSound(phase: WeatherCyclePhase): void {
+  if (isSoundMuted()) return;
+  const ready = getReadyAudio();
+  if (!ready || ready.ctx.state !== 'running') return;
+
+  const nowMs = Date.now();
+  if (nowMs - lastWeatherSfxAt < 2500) return;
+  lastWeatherSfxAt = nowMs;
+
+  if (phase === 'sunny') {
+    // Warm sunlit clearing: soft airy breeze swell + gentle open-fifth chime
+    playFilteredAirSwell(620, 0.9, 1.5, 0.032);
+    playTone(523.25, {
+      type: 'sine',
+      overtoneLevel: 0.14,
+      delay: 0.06,
+      attack: 0.025,
+      decay: 0.72,
+      peak: 0.065,
+    });
+    playTone(783.99, {
+      type: 'sine',
+      overtoneLevel: 0.12,
+      delay: 0.18,
+      attack: 0.025,
+      decay: 0.88,
+      peak: 0.055,
+    });
+  } else if (phase === 'misty') {
+    // Soft coastal mist roll-in: low-passed mist swell + muted dreamy harmonic
+    playFilteredAirSwell(340, 0.75, 2.1, 0.045);
+    playTone(293.66, {
+      type: 'sine',
+      overtoneLevel: 0.08,
+      delay: 0.12,
+      attack: 0.05,
+      decay: 0.9,
+      peak: 0.05,
+    });
+    playTone(440.0, {
+      type: 'sine',
+      overtoneLevel: 0.06,
+      delay: 0.28,
+      attack: 0.05,
+      decay: 1.05,
+      peak: 0.042,
+    });
+  } else {
+    // Light rain onset: gentle drizzle air + organic staggered droplet plinks
+    playFilteredAirSwell(1180, 0.65, 1.9, 0.038);
+    const drops = [659.25, 880.0, 587.33, 1046.5, 783.99];
+    drops.forEach((hz, idx) => {
+      playTone(hz, {
+        type: 'sine',
+        overtoneLevel: 0.05,
+        delay: 0.08 + idx * 0.145,
+        attack: 0.006,
+        decay: 0.26,
+        peak: 0.045 - idx * 0.004,
+        glideTo: hz * 1.18,
+      });
+    });
   }
 }
 
@@ -310,4 +550,59 @@ export function playUiSteerSound(): void {
     decay: 0.24,
     peak: 0.06,
   });
+}
+
+export function playSubIslandSound(kind: 'unlock' | 'grow' | 'remove' | 'relic' | 'interact'): void {
+  if (kind === 'unlock') {
+    const chord = [392.0, 523.25, 659.25, 783.99, 1046.5];
+    chord.forEach((hz, i) => {
+      playTone(hz, {
+        type: 'sine',
+        overtoneType: 'triangle',
+        overtoneRatio: 2.0,
+        overtoneLevel: 0.22,
+        delay: i * 0.085,
+        attack: 0.016,
+        decay: 0.95 + i * 0.1,
+        peak: 0.085,
+      });
+    });
+  } else if (kind === 'grow') {
+    playTone(392.0, { type: 'triangle', overtoneLevel: 0.12, attack: 0.012, decay: 0.48, peak: 0.085 });
+    playTone(587.33, { delay: 0.075, attack: 0.014, decay: 0.62, peak: 0.085 });
+    playTone(880.0, { delay: 0.16, attack: 0.014, decay: 0.78, peak: 0.075 });
+  } else if (kind === 'remove') {
+    playTone(523.25, { type: 'sine', overtoneLevel: 0.06, attack: 0.01, decay: 0.3, peak: 0.07 });
+    playTone(392.0, { delay: 0.06, attack: 0.01, decay: 0.34, peak: 0.06 });
+  } else if (kind === 'relic') {
+    // Ethereal glowing fifth shimmer for Luminescent Relic / Geode
+    playTone(523.25, {
+      type: 'sine',
+      overtoneType: 'triangle',
+      overtoneRatio: 2.005,
+      overtoneLevel: 0.24,
+      attack: 0.018,
+      decay: 0.95,
+      peak: 0.085,
+    });
+    playTone(783.99, {
+      type: 'sine',
+      overtoneLevel: 0.18,
+      delay: 0.06,
+      attack: 0.018,
+      decay: 1.05,
+      peak: 0.075,
+    });
+    playTone(1046.5, {
+      type: 'sine',
+      overtoneLevel: 0.08,
+      delay: 0.14,
+      attack: 0.02,
+      decay: 1.15,
+      peak: 0.06,
+    });
+  } else {
+    playTone(587.33, { type: 'sine', overtoneLevel: 0.14, attack: 0.01, decay: 0.45, peak: 0.075 });
+    playTone(880.0, { delay: 0.065, attack: 0.012, decay: 0.52, peak: 0.065 });
+  }
 }

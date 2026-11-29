@@ -1,4 +1,4 @@
-import { Check, Circle, Lock, Sparkles, Trash2, X } from 'lucide-react';
+import { Check, Circle, Focus, Lock, Sparkles, Trash2, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import {
   ARCHIPELAGO_PERKS,
@@ -7,8 +7,10 @@ import {
   getOptionById,
   LAYER_CATALOG,
   LAYER_SLOTS,
+  MAX_SUB_ISLANDS,
   MILESTONE_CATALOG,
   STACK_DEFS,
+  SUB_ISLAND_CATALOG,
   VILLAGE_BUILD_CATALOG,
   VILLAGE_BUILD_LIMIT,
 } from '../game/layerCatalog';
@@ -18,8 +20,15 @@ import {
   getIslandHealthSummary,
   getLayerGateStatus,
   getMilestoneProgressChecklist,
+  getSubIslandUnlockStatus,
 } from '../game/terrariumEngine';
-import { BiomeId, LayerSlot, TerrariumIslandState, VillageBuildId } from '../types/world';
+import {
+  BiomeId,
+  LayerSlot,
+  SubIslandId,
+  TerrariumIslandState,
+  VillageBuildId,
+} from '../types/world';
 import { useModalFocusTrap } from './useModalFocusTrap';
 
 export type EcologyTab = 'layers' | 'journal' | 'chronicle' | 'islands';
@@ -34,6 +43,7 @@ interface EcologyDrawerProps {
   archipelagoMilestones: string[];
   nowMs: number;
   overrideHours: number | null;
+  focusSubIslandId: SubIslandId | null;
   onSwitchIsland: (islandId: string) => void;
   onDeleteIsland: (islandId: string) => void;
   onSetPreferredBiome: (biomeId: BiomeId | null) => void;
@@ -42,6 +52,8 @@ interface EcologyDrawerProps {
   onApplySettlementPreset: (settlementOptionId: string) => void;
   onSelectUniqueMonument: (optionId: string) => void;
   onToggleStarryNightFx: () => void;
+  onToggleSubIsland: (subIslandId: SubIslandId) => void;
+  onFocusSubIsland: (subIslandId: SubIslandId | null) => void;
   onOpenNewIsland: () => void;
   onClose: () => void;
 }
@@ -71,6 +83,7 @@ export function EcologyDrawer({
   archipelagoMilestones,
   nowMs,
   overrideHours,
+  focusSubIslandId,
   onSwitchIsland,
   onDeleteIsland,
   onSetPreferredBiome,
@@ -79,6 +92,8 @@ export function EcologyDrawer({
   onApplySettlementPreset,
   onSelectUniqueMonument,
   onToggleStarryNightFx,
+  onToggleSubIsland,
+  onFocusSubIsland,
   onOpenNewIsland,
   onClose,
 }: EcologyDrawerProps) {
@@ -109,6 +124,7 @@ export function EcologyDrawer({
   const health = getIslandHealthSummary(island, nowMs);
   const harmonyRank = getIslandHarmonyRank(island);
   const gateStatus = getLayerGateStatus(island, nowMs);
+  const subIslandStatus = getSubIslandUnlockStatus(island, nowMs);
 
   const accentTitleClass = isDarkSky ? 'text-emerald-300' : 'text-emerald-700';
 
@@ -402,6 +418,123 @@ export function EcologyDrawer({
                       })}
                     </div>
                   </div>
+                </div>
+              )}
+
+              {island.unlockedLayer >= 10 && (
+                <div className={`rounded-2xl border p-3.5 space-y-2.5 ${rowSurface}`}>
+                  <div className="flex flex-wrap items-baseline justify-between gap-2">
+                    <h3 className="font-display text-sm font-semibold">Companion Sub-Islands</h3>
+                    <span className="text-xs opacity-75 tabular-nums">
+                      {subIslandStatus.unlocked
+                        ? `${island.grownSubIslands.length}/${MAX_SUB_ISLANDS} Active`
+                        : `${Math.floor(subIslandStatus.thrivingMs / 3_600_000)}/48h Thriving`}
+                    </span>
+                  </div>
+
+                  {!subIslandStatus.unlocked ? (
+                    <>
+                      <div
+                        className={`h-1.5 w-full rounded-full overflow-hidden ${
+                          isDarkSky ? 'bg-slate-900/80' : 'bg-slate-200'
+                        }`}
+                      >
+                        <div
+                          className="h-full w-full origin-left rounded-full bg-amber-400 transition-transform duration-300 motion-reduce:transition-none"
+                          style={{ transform: `scaleX(${subIslandStatus.progressPct / 100})` }}
+                        />
+                      </div>
+                      <p className="text-xs opacity-80 leading-snug">
+                        Keep {island.islandName} thriving at Layer 10 for 2 in-game days ({subIslandStatus.remainingHours}h remaining) to grow decorative spectacle sub-islands nearby.
+                        {!subIslandStatus.thrivingActive && ' Raise ecosystem health to Thriving (≥76%) to advance.'}
+                      </p>
+                    </>
+                  ) : (
+                    <>
+                      <p className="text-xs opacity-80 leading-snug">
+                        Grow up to {MAX_SUB_ISLANDS} miniature spectacle islets around {island.islandName}. Tap any islet or use Zoom to inspect it up close.
+                      </p>
+                      <div className="space-y-1.5">
+                        {SUB_ISLAND_CATALOG.map((sub) => {
+                          const grown = island.grownSubIslands.includes(sub.id);
+                          const focused = focusSubIslandId === sub.id;
+                          const atLimit = !grown && island.grownSubIslands.length >= MAX_SUB_ISLANDS;
+                          return (
+                            <div
+                              key={sub.id}
+                              className={`rounded-xl border flex items-stretch gap-1.5 p-1 transition-colors ${
+                                grown
+                                  ? isDarkSky
+                                    ? 'bg-emerald-500/18 border-emerald-400/70'
+                                    : 'bg-emerald-50 border-emerald-600/50'
+                                  : atLimit
+                                    ? isDarkSky
+                                      ? 'bg-slate-900/40 border-white/8 opacity-65'
+                                      : 'bg-white/70 border-slate-200/70 opacity-70'
+                                    : isDarkSky
+                                      ? 'bg-slate-900/70 border-white/12'
+                                      : 'bg-white border-slate-200'
+                              }`}
+                            >
+                              <button
+                                type="button"
+                                aria-pressed={grown}
+                                onClick={() => onToggleSubIsland(sub.id)}
+                                className="flex-1 min-w-0 min-h-[46px] px-2.5 py-1.5 text-left rounded-lg"
+                              >
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="inline-flex items-center gap-1.5 min-w-0">
+                                    <span
+                                      className="h-2.5 w-2.5 rounded-sm shrink-0 border border-black/15"
+                                      style={{ backgroundColor: sub.station.accentHex }}
+                                      aria-hidden="true"
+                                    />
+                                    <span className="text-xs font-semibold leading-snug truncate">
+                                      {sub.name}
+                                    </span>
+                                  </span>
+                                  {grown && (
+                                    <Check
+                                      className={`h-3.5 w-3.5 shrink-0 ${
+                                        isDarkSky ? 'text-emerald-300' : 'text-emerald-700'
+                                      }`}
+                                      aria-hidden="true"
+                                    />
+                                  )}
+                                </div>
+                                <p className="mt-0.5 text-[11px] opacity-80 leading-snug">
+                                  {sub.subtitle}
+                                </p>
+                              </button>
+
+                              {grown && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    onFocusSubIsland(focused ? null : sub.id);
+                                    onClose();
+                                  }}
+                                  aria-label={focused ? `Return from ${sub.name}` : `Zoom to ${sub.name}`}
+                                  className={`min-h-[44px] px-2.5 inline-flex items-center gap-1 rounded-lg text-xs font-semibold shrink-0 transition-colors ${
+                                    focused
+                                      ? isDarkSky
+                                        ? 'bg-emerald-400 text-slate-950'
+                                        : 'bg-emerald-700 text-white'
+                                      : isDarkSky
+                                        ? 'bg-slate-800 text-emerald-300 hover:bg-slate-700'
+                                        : 'bg-white text-emerald-800 border border-emerald-600/25 hover:bg-emerald-100'
+                                  }`}
+                                >
+                                  <Focus className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                                  <span>{focused ? 'Viewing' : 'Zoom'}</span>
+                                </button>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </>
+                  )}
                 </div>
               )}
 

@@ -18,6 +18,22 @@ export type WeatherState =
   | 'ash_wind'
   | 'spores';
 
+export type WeatherCyclePhase = 'sunny' | 'misty' | 'light_rain';
+
+export interface WeatherCycleSample {
+  weather: WeatherState;
+  phase: WeatherCyclePhase;
+  label: string;
+  cycleProgress: number; // 0 - 1 across sunny -> misty -> light rain
+  sunFactor: number; // 0 - 1
+  mistFactor: number; // 0 - 1
+  rainFactor: number; // 0 - 1
+  breezeFactor: number; // 0 - 1
+  droughtFactor: number; // 0 - 1
+  ashFactor: number; // 0 - 1
+  sporeFactor: number; // 0 - 1
+}
+
 export type DayPhase = 'Night' | 'Dawn' | 'Daylight' | 'Golden Hour' | 'Dusk';
 
 export type TendAction = 'moisture' | 'shelter' | 'soil' | 'nurture';
@@ -38,6 +54,24 @@ export interface VillageBuildDef {
   id: VillageBuildId;
   name: string;
   subtitle: string;
+}
+
+export type SubIslandId =
+  | 'infinite_river'
+  | 'lava_caldera'
+  | 'luminescent_relic'
+  | 'astral_geode';
+
+export interface SubIslandDef {
+  id: SubIslandId;
+  name: string;
+  subtitle: string;
+  station: {
+    angleRad: number;
+    radius: number;
+    yOffset: number;
+    accentHex: string;
+  };
 }
 
 export interface TimeInfo {
@@ -183,9 +217,12 @@ export interface TerrariumIslandState {
   queuedBranchChoices: Partial<Record<LayerSlot, string>>;
   villageBuilds: VillageBuildId[];
   starryNightFx: boolean;
+  maxLayerThrivingMs: number;
+  grownSubIslands: SubIslandId[];
   conditions: ConditionSnapshot;
   weather: WeatherState;
   weatherBoostUntilMs: number | null;
+  weatherClockOffsetMs?: number;
   recoveryUntilMs: number | null;
   activePressureLabel: string | null;
   createdAt: number;

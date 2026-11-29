@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { pauseWeatherAmbientAudio, updateWeatherAmbientAudio } from '../audio/soundscape';
+import { evaluateWeatherCycle } from '../game/weatherCycle';
 import { createIslandBase } from '../three/islandBase';
 import {
   buildWorldLayers,
@@ -9,13 +11,18 @@ import {
   TerrariumFeedbackCue,
 } from '../three/layers/buildLayers';
 import { createMaterialLibrary } from '../three/materials';
+import { createSkySystem, getHoursFloat, getNightAmount, getTimeInfo } from '../three/sky';
+import { createSubIslandsSystem, SubIslandsController } from '../three/subIslands';
 import {
-  createSkySystem,
-  getHoursFloat,
-  getNightAmount,
-  getTimeInfo,
-} from '../three/sky';
-import { BiomeId, LayerSlot, TimeInfo, VillageBuildId, WeatherState } from '../types/world';
+  BiomeId,
+  ConditionSnapshot,
+  LayerSlot,
+  SubIslandId,
+  TimeInfo,
+  VillageBuildId,
+  WeatherCycleSample,
+  WeatherState,
+} from '../types/world';
 
 export type CanvasFeedbackSignal = TerrariumFeedbackCue & { seq: number };
 
@@ -24,8 +31,16 @@ interface AtollCanvasProps {
   selectedOptions: Partial<Record<LayerSlot, string>>;
   villageBuilds: readonly VillageBuildId[];
   starryNightFx: boolean;
+  grownSubIslands?: readonly SubIslandId[];
+  focusSubIslandId?: SubIslandId | null;
   biomeId: BiomeId | null;
   weather: WeatherState;
+  overrideWeather?: WeatherState | null;
+  conditions: ConditionSnapshot;
+  islandSeed: number;
+  weatherBoostUntilMs: number | null;
+  recoveryUntilMs: number | null;
+  weatherClockOffsetMs?: number;
   vitalityFactor?: number;
   overrideHours: number | null;
   reducedMotion: boolean;
@@ -33,6 +48,7 @@ interface AtollCanvasProps {
   feedbackSignal?: CanvasFeedbackSignal | null;
   onTimeUpdate: (info: TimeInfo) => void;
   onTapObservatory?: () => void;
+  onInteractSubIsland?: (id: SubIslandId) => void;
 }
 
 function detectSoftwareWebGL(): boolean {
@@ -51,7 +67,7 @@ function detectSoftwareWebGL(): boolean {
 }
 
 function computeInitialCameraPos(aspect: number): THREE.Vector3 {
-  const dist = aspect < 0.75 ? 18.8 : aspect < 1.0 ? 16.4 : 14.6;
+  const dist = aspect < 0.75 ? 21.8 : aspect < 1.0 ? 19.2 : 17.0;
   return new THREE.Vector3(dist * 0.68, dist * 0.44, dist * 0.72);
 }
 
@@ -60,8 +76,16 @@ export function AtollCanvas({
   selectedOptions,
   villageBuilds,
   starryNightFx,
+  grownSubIslands = [],
+  focusSubIslandId = null,
   biomeId,
   weather,
+  overrideWeather = null,
+  conditions,
+  islandSeed,
+  weatherBoostUntilMs,
+  recoveryUntilMs,
+  weatherClockOffsetMs = 0,
   vitalityFactor = 1.0,
   overrideHours,
   reducedMotion,
@@ -69,8 +93,13 @@ export function AtollCanvas({
   feedbackSignal,
   onTimeUpdate,
   onTapObservatory,
+  onInteractSubIsland,
 }: AtollCanvasProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
+  const sunOverlayRef = useRef<HTMLDivElement | null>(null);
+  const mistOverlayRef = useRef<HTMLDivElement | null>(null);
+  const rainOverlayRef = useRef<HTMLDivElement | null>(null);
+  const rainStreaksRef = useRef<HTMLDivElement | null>(null);
   const [contextError, setContextError] = useState(false);
 
   const layerRef = useRef(layer);
@@ -85,11 +114,35 @@ export function AtollCanvas({
   const starryNightFxRef = useRef(starryNightFx);
   starryNightFxRef.current = starryNightFx;
 
+  const grownSubIslandsRef = useRef(grownSubIslands);
+  grownSubIslandsRef.current = grownSubIslands;
+
+  const focusSubIslandIdRef = useRef(focusSubIslandId);
+  focusSubIslandIdRef.current = focusSubIslandId;
+
   const biomeIdRef = useRef(biomeId);
   biomeIdRef.current = biomeId;
 
   const weatherRef = useRef(weather);
   weatherRef.current = weather;
+
+  const overrideWeatherRef = useRef(overrideWeather);
+  overrideWeatherRef.current = overrideWeather;
+
+  const conditionsRef = useRef(conditions);
+  conditionsRef.current = conditions;
+
+  const islandSeedRef = useRef(islandSeed);
+  islandSeedRef.current = islandSeed;
+
+  const weatherBoostRef = useRef(weatherBoostUntilMs);
+  weatherBoostRef.current = weatherBoostUntilMs;
+
+  const recoveryUntilRef = useRef(recoveryUntilMs);
+  recoveryUntilRef.current = recoveryUntilMs;
+
+  const weatherOffsetRef = useRef(weatherClockOffsetMs);
+  weatherOffsetRef.current = weatherClockOffsetMs;
 
   const vitalityRef = useRef(vitalityFactor);
   vitalityRef.current = vitalityFactor;
@@ -106,16 +159,31 @@ export function AtollCanvas({
   const onTapObservatoryRef = useRef(onTapObservatory);
   onTapObservatoryRef.current = onTapObservatory;
 
+  const onInteractSubIslandRef = useRef(onInteractSubIsland);
+  onInteractSubIslandRef.current = onInteractSubIsland;
+
   const controlsRef = useRef<OrbitControls | null>(null);
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
   const layersCtrlRef = useRef<LayersController | null>(null);
+  const subIslandsCtrlRef = useRef<SubIslandsController | null>(null);
   const resetAnimRef = useRef(false);
+  const prevFocusRef = useRef<SubIslandId | null>(focusSubIslandId);
 
   useEffect(() => {
     if (resetCameraSignal > 0) {
       resetAnimRef.current = true;
     }
   }, [resetCameraSignal]);
+
+  useEffect(() => {
+    if (prevFocusRef.current !== focusSubIslandId) {
+      prevFocusRef.current = focusSubIslandId;
+      resetAnimRef.current = true;
+      if (focusSubIslandId && subIslandsCtrlRef.current) {
+        subIslandsCtrlRef.current.triggerInteract(focusSubIslandId);
+      }
+    }
+  }, [focusSubIslandId]);
 
   useEffect(() => {
     if (feedbackSignal && feedbackSignal.seq > 0 && layersCtrlRef.current) {
@@ -168,7 +236,7 @@ export function AtollCanvas({
     roomEnv.dispose();
     pmremGenerator.dispose();
 
-    const camera = new THREE.PerspectiveCamera(42, aspect, 0.2, 160);
+    const camera = new THREE.PerspectiveCamera(42, aspect, 0.14, 200);
     camera.position.copy(computeInitialCameraPos(aspect));
     cameraRef.current = camera;
 
@@ -178,11 +246,11 @@ export function AtollCanvas({
     controls.enableDamping = !isSoftwareGl;
     controls.dampingFactor = 0.055;
     controls.rotateSpeed = 0.72;
-    controls.zoomSpeed = 0.85;
-    controls.minDistance = 7.8;
-    controls.maxDistance = 27.5;
-    controls.minPolarAngle = Math.PI * 0.14;
-    controls.maxPolarAngle = Math.PI * 0.62;
+    controls.zoomSpeed = 0.92;
+    controls.minDistance = 4.0;
+    controls.maxDistance = 42.0;
+    controls.minPolarAngle = Math.PI * 0.12;
+    controls.maxPolarAngle = Math.PI * 0.64;
     controls.touches = {
       ONE: THREE.TOUCH.ROTATE,
       TWO: THREE.TOUCH.DOLLY_ROTATE,
@@ -205,6 +273,8 @@ export function AtollCanvas({
       island.triggerImpulse,
     );
     layersCtrlRef.current = layers;
+    const subIslands = createSubIslandsSystem(scene, mats);
+    subIslandsCtrlRef.current = subIslands;
 
     if (!isSoftwareGl) {
       renderer.compile(scene, camera);
@@ -220,7 +290,7 @@ export function AtollCanvas({
     renderer.domElement.addEventListener('webglcontextlost', handleContextLost);
     renderer.domElement.addEventListener('webglcontextrestored', handleContextRestored);
 
-    // Raycast tap detection on Observatory (distinguishes crisp click/tap <6px from orbit drag)
+    // Raycast tap detection on Observatory + Sub-Islands (distinguishes crisp tap <6px from orbit drag)
     const raycaster = new THREE.Raycaster();
     const pointerNdc = new THREE.Vector2();
     let downPointerId: number | null = null;
@@ -250,10 +320,24 @@ export function AtollCanvas({
       if (downPointerId !== e.pointerId) return;
       downPointerId = null;
       if (Math.hypot(e.clientX - downX, e.clientY - downY) >= 6) return;
-      const tapTarget = layers.getObservatoryTapTarget();
-      if (!tapTarget) return;
       if (!updatePointerNdc(e.clientX, e.clientY)) return;
       raycaster.setFromCamera(pointerNdc, camera);
+
+      const subTargets = subIslands.getInteractiveTargets();
+      if (subTargets.length > 0) {
+        const subHits = raycaster.intersectObjects(subTargets, false);
+        if (subHits.length > 0) {
+          const hitSubId = subHits[0].object.userData?.subIslandId as SubIslandId | undefined;
+          if (hitSubId) {
+            subIslands.triggerInteract(hitSubId);
+            onInteractSubIslandRef.current?.(hitSubId);
+            return;
+          }
+        }
+      }
+
+      const tapTarget = layers.getObservatoryTapTarget();
+      if (!tapTarget) return;
       const hits = raycaster.intersectObject(tapTarget, false);
       if (hits.length > 0) {
         island.triggerImpulse(0.28);
@@ -266,27 +350,46 @@ export function AtollCanvas({
       const now = performance.now();
       if (now - lastHoverCheckMs < 50) return;
       lastHoverCheckMs = now;
-      const tapTarget = layers.getObservatoryTapTarget();
-      if (!tapTarget) {
-        if (cursorIsPointer) {
-          renderer.domElement.style.cursor = '';
-          cursorIsPointer = false;
-        }
-        return;
-      }
       if (!updatePointerNdc(e.clientX, e.clientY)) return;
       raycaster.setFromCamera(pointerNdc, camera);
-      const hits = raycaster.intersectObject(tapTarget, false);
-      const nextPointer = hits.length > 0;
+
+      let hoveredSub: SubIslandId | null = null;
+      const subTargets = subIslands.getInteractiveTargets();
+      if (subTargets.length > 0) {
+        const subHits = raycaster.intersectObjects(subTargets, false);
+        if (subHits.length > 0) {
+          hoveredSub = (subHits[0].object.userData?.subIslandId as SubIslandId | undefined) ?? null;
+        }
+      }
+      subIslands.setHovered(hoveredSub);
+
+      let obsHover = false;
+      if (!hoveredSub) {
+        const tapTarget = layers.getObservatoryTapTarget();
+        if (tapTarget) {
+          obsHover = raycaster.intersectObject(tapTarget, false).length > 0;
+        }
+      }
+
+      const nextPointer = hoveredSub !== null || obsHover;
       if (nextPointer !== cursorIsPointer) {
         renderer.domElement.style.cursor = nextPointer ? 'pointer' : '';
         cursorIsPointer = nextPointer;
       }
     };
 
+    const handlePointerLeave = () => {
+      subIslands.setHovered(null);
+      if (cursorIsPointer) {
+        renderer.domElement.style.cursor = '';
+        cursorIsPointer = false;
+      }
+    };
+
     renderer.domElement.addEventListener('pointerdown', handlePointerDown);
     renderer.domElement.addEventListener('pointerup', handlePointerUp);
     renderer.domElement.addEventListener('pointermove', handlePointerMove);
+    renderer.domElement.addEventListener('pointerleave', handlePointerLeave);
 
     const handleResize = () => {
       if (!container) return;
@@ -336,12 +439,27 @@ export function AtollCanvas({
     }
 
     const targetResetPos = new THREE.Vector3();
-    let rainFactor = weatherRef.current === 'rain' ? 1 : 0;
-    let breezeFactor = weatherRef.current === 'breeze' ? 1 : 0;
-    let mistFactor = weatherRef.current === 'mist' ? 1 : 0;
-    let droughtFactor = weatherRef.current === 'drought' ? 1 : 0;
-    let ashFactor = weatherRef.current === 'ash_wind' ? 1 : 0;
-    let sporeFactor = weatherRef.current === 'spores' ? 1 : 0;
+    const focusAnchorPos = new THREE.Vector3();
+    const targetLookPos = new THREE.Vector3();
+    const cycleSample: WeatherCycleSample = evaluateWeatherCycle({
+      conditions: conditionsRef.current,
+      biomeId: biomeIdRef.current,
+      nowMs: Date.now(),
+      seed: islandSeedRef.current,
+      weatherBoostUntilMs: weatherBoostRef.current,
+      recoveryUntilMs: recoveryUntilRef.current,
+      weatherClockOffsetMs: weatherOffsetRef.current,
+      overrideWeather: overrideWeatherRef.current,
+    });
+    let sunFactor = cycleSample.sunFactor;
+    let rainFactor = cycleSample.rainFactor;
+    let breezeFactor = cycleSample.breezeFactor;
+    let mistFactor = cycleSample.mistFactor;
+    let droughtFactor = cycleSample.droughtFactor;
+    let ashFactor = cycleSample.ashFactor;
+    let sporeFactor = cycleSample.sporeFactor;
+    let lastOverlayPushElapsed = -1;
+    let lastAudioPushElapsed = -1;
     let starryNightFactor =
       starryNightFxRef.current &&
       layerRef.current >= 10 &&
@@ -375,28 +493,90 @@ export function AtollCanvas({
         onTimeUpdateRef.current(getTimeInfo(override));
       }
 
+      subIslands.update(
+        layerRef.current >= 10 ? grownSubIslandsRef.current : [],
+        elapsed,
+        delta,
+        nightAmount,
+        reducedMotionRef.current,
+      );
+
+      const activeFocusId = focusSubIslandIdRef.current;
+      const hasFocusedSub =
+        activeFocusId !== null && subIslands.getAnchorWorldPosition(activeFocusId, focusAnchorPos);
+      if (hasFocusedSub) {
+        targetLookPos.set(focusAnchorPos.x, focusAnchorPos.y + 0.34, focusAnchorPos.z);
+        controls.minDistance = 2.1;
+      } else {
+        targetLookPos.set(0, 0.1, 0);
+        controls.minDistance = 4.0;
+      }
+
+      controls.target.x = THREE.MathUtils.damp(controls.target.x, targetLookPos.x, 5.2, delta);
+      controls.target.y = THREE.MathUtils.damp(controls.target.y, targetLookPos.y, 5.2, delta);
+      controls.target.z = THREE.MathUtils.damp(controls.target.z, targetLookPos.z, 5.2, delta);
+
       if (resetAnimRef.current) {
-        targetResetPos.copy(computeInitialCameraPos(camera.aspect));
+        if (hasFocusedSub) {
+          const radLen = Math.max(0.001, Math.hypot(focusAnchorPos.x, focusAnchorPos.z));
+          const ux = focusAnchorPos.x / radLen;
+          const uz = focusAnchorPos.z / radLen;
+          const framingDist = camera.aspect < 0.75 ? 5.6 : 4.55;
+          targetResetPos.set(
+            focusAnchorPos.x + ux * framingDist + uz * 1.15,
+            focusAnchorPos.y + framingDist * 0.52,
+            focusAnchorPos.z + uz * framingDist - ux * 1.15,
+          );
+        } else {
+          targetResetPos.copy(computeInitialCameraPos(camera.aspect));
+        }
+
         camera.position.x = THREE.MathUtils.damp(camera.position.x, targetResetPos.x, 5, delta);
         camera.position.y = THREE.MathUtils.damp(camera.position.y, targetResetPos.y, 5, delta);
         camera.position.z = THREE.MathUtils.damp(camera.position.z, targetResetPos.z, 5, delta);
-        controls.target.x = THREE.MathUtils.damp(controls.target.x, 0, 5, delta);
-        controls.target.y = THREE.MathUtils.damp(controls.target.y, 0.1, 5, delta);
-        controls.target.z = THREE.MathUtils.damp(controls.target.z, 0, 5, delta);
-        if (camera.position.distanceTo(targetResetPos) < 0.04) {
+        if (camera.position.distanceTo(targetResetPos) < 0.06) {
           resetAnimRef.current = false;
         }
       }
 
       controls.update();
 
-      const w = weatherRef.current;
-      rainFactor = THREE.MathUtils.damp(rainFactor, w === 'rain' ? 1 : 0, 2.6, delta);
-      breezeFactor = THREE.MathUtils.damp(breezeFactor, w === 'breeze' ? 1 : 0, 2.6, delta);
-      mistFactor = THREE.MathUtils.damp(mistFactor, w === 'mist' ? 1 : 0, 2.6, delta);
-      droughtFactor = THREE.MathUtils.damp(droughtFactor, w === 'drought' ? 1 : 0, 2.6, delta);
-      ashFactor = THREE.MathUtils.damp(ashFactor, w === 'ash_wind' ? 1 : 0, 2.6, delta);
-      sporeFactor = THREE.MathUtils.damp(sporeFactor, w === 'spores' ? 1 : 0, 2.6, delta);
+      evaluateWeatherCycle(
+        {
+          conditions: conditionsRef.current,
+          biomeId: biomeIdRef.current,
+          nowMs: Date.now(),
+          seed: islandSeedRef.current,
+          weatherBoostUntilMs: weatherBoostRef.current,
+          recoveryUntilMs: recoveryUntilRef.current,
+          weatherClockOffsetMs: weatherOffsetRef.current,
+          overrideWeather: overrideWeatherRef.current,
+        },
+        cycleSample,
+      );
+      const weatherDampSpeed = overrideWeatherRef.current !== null ? 2.4 : 1.35;
+      sunFactor = THREE.MathUtils.damp(sunFactor, cycleSample.sunFactor, weatherDampSpeed, delta);
+      rainFactor = THREE.MathUtils.damp(rainFactor, cycleSample.rainFactor, weatherDampSpeed, delta);
+      breezeFactor = THREE.MathUtils.damp(
+        breezeFactor,
+        cycleSample.breezeFactor,
+        weatherDampSpeed,
+        delta,
+      );
+      mistFactor = THREE.MathUtils.damp(mistFactor, cycleSample.mistFactor, weatherDampSpeed, delta);
+      droughtFactor = THREE.MathUtils.damp(
+        droughtFactor,
+        cycleSample.droughtFactor,
+        weatherDampSpeed,
+        delta,
+      );
+      ashFactor = THREE.MathUtils.damp(ashFactor, cycleSample.ashFactor, weatherDampSpeed, delta);
+      sporeFactor = THREE.MathUtils.damp(
+        sporeFactor,
+        cycleSample.sporeFactor,
+        weatherDampSpeed,
+        delta,
+      );
 
       const starryTarget =
         starryNightFxRef.current &&
@@ -454,7 +634,29 @@ export function AtollCanvas({
         biomeIdRef.current,
         reducedMotionRef.current,
         starryNightFactor,
+        sunFactor,
       );
+
+      // Update subtle GPU-composited screen-space atmospheric overlays at ~12Hz (zero React re-renders)
+      if (elapsed - lastOverlayPushElapsed >= 0.08 || lastOverlayPushElapsed < 0) {
+        lastOverlayPushElapsed = elapsed;
+        const sunOp =
+          sunFactor * (1 - nightAmount * 0.88) * (1 - starryNightFactor) * (1 - rainFactor * 0.85) * 0.24;
+        const mistBreath = reducedMotionRef.current ? 1 : 0.92 + 0.08 * Math.sin(elapsed * 0.45);
+        const mistOp = mistFactor * (nightAmount > 0.5 ? 0.26 : 0.4) * mistBreath;
+        const rainOp = rainFactor * 0.34;
+        const streakOp = rainFactor * (reducedMotionRef.current ? 0.08 : 0.16);
+
+        if (sunOverlayRef.current) sunOverlayRef.current.style.opacity = sunOp.toFixed(3);
+        if (mistOverlayRef.current) mistOverlayRef.current.style.opacity = mistOp.toFixed(3);
+        if (rainOverlayRef.current) rainOverlayRef.current.style.opacity = rainOp.toFixed(3);
+        if (rainStreaksRef.current) rainStreaksRef.current.style.opacity = streakOp.toFixed(3);
+      }
+
+      if (elapsed - lastAudioPushElapsed >= 0.2 || lastAudioPushElapsed < 0) {
+        lastAudioPushElapsed = elapsed;
+        updateWeatherAmbientAudio(mistFactor, rainFactor, true);
+      }
 
       renderer.toneMappingExposure = THREE.MathUtils.lerp(
         1.06,
@@ -474,6 +676,7 @@ export function AtollCanvas({
       if (disposed) return;
       if (document.hidden) {
         paused = true;
+        pauseWeatherAmbientAudio();
         cancelAnimationFrame(frameId);
         clearTimeout(frameId);
       } else if (paused) {
@@ -492,7 +695,9 @@ export function AtollCanvas({
 
     return () => {
       disposed = true;
+      pauseWeatherAmbientAudio();
       layersCtrlRef.current = null;
+      subIslandsCtrlRef.current = null;
       cancelAnimationFrame(frameId);
       clearTimeout(frameId);
       document.removeEventListener('visibilitychange', handleVisibility);
@@ -503,9 +708,11 @@ export function AtollCanvas({
       renderer.domElement.removeEventListener('pointerdown', handlePointerDown);
       renderer.domElement.removeEventListener('pointerup', handlePointerUp);
       renderer.domElement.removeEventListener('pointermove', handlePointerMove);
+      renderer.domElement.removeEventListener('pointerleave', handlePointerLeave);
       renderer.domElement.removeEventListener('webglcontextlost', handleContextLost);
       renderer.domElement.removeEventListener('webglcontextrestored', handleContextRestored);
 
+      subIslands.dispose();
       layers.dispose();
       island.dispose();
       sky.dispose();
@@ -522,6 +729,53 @@ export function AtollCanvas({
   return (
     <div className="relative w-full h-full overflow-hidden">
       <div ref={mountRef} className="w-full h-full touch-none" />
+      {/* Subtle GPU-composited Atmospheric Weather Overlay Shifts */}
+      <div
+        ref={sunOverlayRef}
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 opacity-0"
+        style={{
+          background:
+            'radial-gradient(110% 85% at 82% 10%, rgba(255, 224, 152, 0.52) 0%, rgba(255, 208, 124, 0.16) 44%, transparent 74%)',
+        }}
+      />
+      <div
+        ref={mistOverlayRef}
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 opacity-0"
+        style={{
+          background:
+            'radial-gradient(92% 76% at 50% 48%, transparent 40%, rgba(224, 237, 246, 0.42) 80%, rgba(202, 222, 236, 0.62) 100%), linear-gradient(to top, rgba(218, 233, 244, 0.34) 0%, transparent 46%)',
+        }}
+      />
+      <div
+        ref={rainOverlayRef}
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 opacity-0"
+        style={{
+          background:
+            'linear-gradient(180deg, rgba(102, 130, 164, 0.42) 0%, rgba(126, 154, 184, 0.16) 54%, rgba(92, 118, 150, 0.3) 100%)',
+        }}
+      />
+      <div
+        ref={rainStreaksRef}
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 opacity-0 overflow-hidden"
+        style={{
+          maskImage:
+            'linear-gradient(180deg, rgba(0,0,0,0.4) 0%, rgba(0,0,0,0.85) 55%, transparent 100%)',
+          WebkitMaskImage:
+            'linear-gradient(180deg, rgba(0,0,0,0.4) 0%, rgba(0,0,0,0.85) 55%, transparent 100%)',
+        }}
+      >
+        <div
+          className={reducedMotion ? 'absolute -inset-16' : 'atoll-drizzle-drift absolute -inset-16'}
+          style={{
+            backgroundImage:
+              'repeating-linear-gradient(104deg, transparent 0 34px, rgba(224, 240, 255, 0.24) 34px 35px, transparent 35px 68px)',
+          }}
+        />
+      </div>
       {contextError && (
         <div
           role="alert"

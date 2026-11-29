@@ -119,12 +119,26 @@ input[type='range'].atoll-slider:hover::-moz-range-thumb {
   animation: atoll-enter 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
+@keyframes atoll-drizzle-drift {
+  0% {
+    transform: translate3d(0, -48px, 0);
+  }
+  100% {
+    transform: translate3d(-12px, 48px, 0);
+  }
+}
+
+.atoll-drizzle-drift {
+  animation: atoll-drizzle-drift 1.05s linear infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   input[type='range'].atoll-slider::-webkit-slider-thumb,
   input[type='range'].atoll-slider::-moz-range-thumb {
     transition: none;
   }
-  .atoll-enter {
+  .atoll-enter,
+  .atoll-drizzle-drift {
     animation: none;
   }
 }

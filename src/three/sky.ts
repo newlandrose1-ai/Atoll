@@ -232,6 +232,7 @@ export interface SkySystem {
     biomeId: BiomeId | null,
     reducedMotion: boolean,
     starryNightFactor?: number,
+    sunFactor?: number,
   ) => void;
   dispose: () => void;
 }
@@ -544,7 +545,7 @@ export function createSkySystem(scene: THREE.Scene, _isSoftwareGl: boolean): Sky
   const rainDrops: Array<{ x: number; y: number; z: number; speed: number }> = [];
   for (let i = 0; i < rainCount; i++) {
     const angle = rng() * Math.PI * 2;
-    const rad = Math.sqrt(rng()) * 8.6;
+    const rad = Math.sqrt(rng()) * 10.2;
     rainDrops.push({
       x: Math.cos(angle) * rad,
       y: -2 + rng() * 13.5,
@@ -572,7 +573,7 @@ export function createSkySystem(scene: THREE.Scene, _isSoftwareGl: boolean): Sky
   const motes: Array<{ x: number; y: number; z: number; speed: number; phase: number }> = [];
   for (let i = 0; i < moteCount; i++) {
     const angle = rng() * Math.PI * 2;
-    const rad = Math.sqrt(rng()) * 6.8;
+    const rad = Math.sqrt(rng()) * 8.0;
     motes.push({
       x: Math.cos(angle) * rad,
       y: 0.2 + rng() * 4.8,
@@ -601,9 +602,9 @@ export function createSkySystem(scene: THREE.Scene, _isSoftwareGl: boolean): Sky
   const windWisps: Array<{ x: number; y: number; z: number; speed: number; phase: number; len: number }> = [];
   for (let i = 0; i < windCount; i++) {
     windWisps.push({
-      x: (rng() - 0.5) * 14.5,
+      x: (rng() - 0.5) * 18.0,
       y: 0.35 + rng() * 3.6,
-      z: (rng() - 0.5) * 11.5,
+      z: (rng() - 0.5) * 14.0,
       speed: 1.8 + rng() * 1.6,
       phase: rng() * Math.PI * 2,
       len: 0.7 + rng() * 0.75,
@@ -617,7 +618,7 @@ export function createSkySystem(scene: THREE.Scene, _isSoftwareGl: boolean): Sky
   scene.add(hemiLight);
 
   const keyLight = new THREE.DirectionalLight('#fff5e0', 1.72);
-  keyLight.position.set(11, 15, 9);
+  keyLight.position.set(13, 17, 10);
   keyLight.castShadow = !_isSoftwareGl;
   if (!_isSoftwareGl) {
     const hiResShadow =
@@ -627,8 +628,8 @@ export function createSkySystem(scene: THREE.Scene, _isSoftwareGl: boolean): Sky
     const shadowSize = hiResShadow ? 2048 : 1024;
     keyLight.shadow.mapSize.set(shadowSize, shadowSize);
     keyLight.shadow.camera.near = 2;
-    keyLight.shadow.camera.far = 36;
-    const d = 8.0;
+    keyLight.shadow.camera.far = 42;
+    const d = 10.2;
     keyLight.shadow.camera.left = -d;
     keyLight.shadow.camera.right = d;
     keyLight.shadow.camera.top = d;
@@ -666,10 +667,12 @@ export function createSkySystem(scene: THREE.Scene, _isSoftwareGl: boolean): Sky
     biomeId: BiomeId | null,
     reducedMotion: boolean,
     starryNightFactor = 0,
+    sunFactor = 0,
   ) => {
     const dt = Math.min(delta, 0.08);
     const animAmp = reducedMotion ? 0.2 : 1.0;
     const starryMix = THREE.MathUtils.clamp(starryNightFactor, 0, 1);
+    const sunMix = THREE.MathUtils.clamp(sunFactor, 0, 1) * (1 - nightAmount * 0.85);
 
     let s0 = SKY_STOPS[0];
     let s1 = SKY_STOPS[SKY_STOPS.length - 1];
@@ -754,8 +757,8 @@ export function createSkySystem(scene: THREE.Scene, _isSoftwareGl: boolean): Sky
     const starryKeyIntensity = THREE.MathUtils.lerp(baseKeyIntensity, 0.96, starryMix * 0.78);
     keyLight.intensity =
       starryKeyIntensity *
-      (1 - rainFactor * 0.45 - mistFactor * 0.2 - ashFactor * 0.15) *
-      (1 + droughtFactor * 0.12 + breezeFactor * 0.04);
+      (1 - rainFactor * 0.42 - mistFactor * 0.18 - ashFactor * 0.15) *
+      (1 + droughtFactor * 0.12 + breezeFactor * 0.04 + sunMix * 0.08);
 
     hemiLight.color
       .copy(s0.hemiSky)
@@ -793,7 +796,7 @@ export function createSkySystem(scene: THREE.Scene, _isSoftwareGl: boolean): Sky
       celestialRainFade *
       (1 - starryMix * 0.92);
     sunMat.opacity = sunAlpha;
-    sunHaloMat.opacity = 0.24 * sunAlpha;
+    sunHaloMat.opacity = (0.24 + sunMix * 0.09) * sunAlpha;
     sunMesh.visible = sunAlpha > 0.015;
 
     const moonAngle = sunAngle + Math.PI;
@@ -902,15 +905,20 @@ export function createSkySystem(scene: THREE.Scene, _isSoftwareGl: boolean): Sky
 
     rainMesh.visible = rainFactor > 0.02;
     if (rainMesh.visible) {
-      rainMat.opacity = rainFactor * 0.52;
-      const rainScaleY = 0.9 + rainFactor * 0.35;
-      for (let i = 0; i < rainCount; i++) {
+      const activeDropCount = Math.max(
+        28,
+        Math.min(rainCount, Math.round(rainCount * (0.22 + rainFactor * 0.78))),
+      );
+      rainMesh.count = activeDropCount;
+      rainMat.opacity = rainFactor * 0.48;
+      const rainScaleY = 0.82 + rainFactor * 0.38;
+      for (let i = 0; i < activeDropCount; i++) {
         const drop = rainDrops[i];
         drop.y -= drop.speed * dt * animAmp;
         drop.x -= 1.2 * dt * animAmp;
         if (drop.y < -2.6) {
           drop.y = 11.2;
-          if (drop.x < -8.8) drop.x += 17.6;
+          if (drop.x < -10.4) drop.x += 20.8;
         }
         _vec3A.set(drop.x, drop.y, drop.z);
         _vec3B.set(1, rainScaleY, 1);
@@ -946,7 +954,7 @@ export function createSkySystem(scene: THREE.Scene, _isSoftwareGl: boolean): Sky
           m.x +
           Math.sin(elapsed * 0.8 + m.phase) * 0.35 +
           (nextMode === 'ash' ? elapsed * 0.28 : 0);
-        const wrappedX = ((driftX + 7) % 14 + 14) % 14 - 7;
+        const wrappedX = ((driftX + 8.5) % 17 + 17) % 17 - 8.5;
         const mz = m.z + Math.cos(elapsed * 0.7 + m.phase) * 0.25;
         const s = 0.65 + 0.45 * Math.sin(elapsed * 2.1 + m.phase);
         _vec3A.set(wrappedX, m.y, mz);
@@ -971,7 +979,7 @@ export function createSkySystem(scene: THREE.Scene, _isSoftwareGl: boolean): Sky
       for (let i = 0; i < windCount; i++) {
         const w = windWisps[i];
         w.x += w.speed * speedMult * dt * animAmp;
-        if (w.x > 7.6) w.x = -7.6;
+        if (w.x > 9.2) w.x = -9.2;
         const yPos =
           windMode === 'breeze'
             ? w.y + Math.sin(elapsed * 1.4 + w.phase) * 0.18 * animAmp

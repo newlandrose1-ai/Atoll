@@ -59,8 +59,8 @@ interface FloatingPebble {
 }
 
 function buildSculptedSoilCapGeometry(): THREE.BufferGeometry {
-  const angularSegs = 44;
-  const radialRings = 10;
+  const angularSegs = 56;
+  const radialRings = 16;
 
   const positions: number[] = [];
   const colors: number[] = [];
@@ -137,7 +137,7 @@ function buildSculptedSoilCapGeometry(): THREE.BufferGeometry {
     const oz = positions[(outerRowStart + seg) * 3 + 2];
     const a = (seg / angularSegs) * Math.PI * 2;
     const lipJitter = 0.975 + 0.014 * Math.sin(a * 7 + 0.4);
-    pushVert(ox * lipJitter, oy - 0.14, oz * lipJitter, 0.78, 0.75, 0.72);
+    pushVert(ox * lipJitter, oy - 0.18, oz * lipJitter, 0.78, 0.75, 0.72);
   }
   for (let seg = 0; seg < angularSegs; seg++) {
     const t0 = outerRowStart + seg;
@@ -158,14 +158,14 @@ function buildSculptedSoilCapGeometry(): THREE.BufferGeometry {
 }
 
 function buildStratifiedCliffGeometry(): THREE.BufferGeometry {
-  const angularSegs = 28;
+  const angularSegs = 34;
   const tiers = [
     { radScale: 0.99, yOffset: -0.08, tint: [1.04, 1.03, 1.02], jitter: 0.04 },
-    { radScale: 0.95, yOffset: -0.52, tint: [0.97, 0.96, 0.98], jitter: 0.06 },
-    { radScale: 0.84, yOffset: -1.18, tint: [0.89, 0.88, 0.93], jitter: 0.08 },
-    { radScale: 0.68, yOffset: -2.05, tint: [0.8, 0.79, 0.87], jitter: 0.09 },
-    { radScale: 0.45, yOffset: -3.05, tint: [0.7, 0.7, 0.8], jitter: 0.08 },
-    { radScale: 0.21, yOffset: -3.98, tint: [0.6, 0.61, 0.73], jitter: 0.06 },
+    { radScale: 0.95, yOffset: -0.58, tint: [0.97, 0.96, 0.98], jitter: 0.06 },
+    { radScale: 0.84, yOffset: -1.34, tint: [0.89, 0.88, 0.93], jitter: 0.08 },
+    { radScale: 0.68, yOffset: -2.32, tint: [0.8, 0.79, 0.87], jitter: 0.09 },
+    { radScale: 0.45, yOffset: -3.44, tint: [0.7, 0.7, 0.8], jitter: 0.08 },
+    { radScale: 0.21, yOffset: -4.48, tint: [0.6, 0.61, 0.73], jitter: 0.06 },
   ];
 
   const positions: number[] = [];
@@ -220,7 +220,7 @@ function buildStratifiedCliffGeometry(): THREE.BufferGeometry {
 
   // Bottom spire tip apex
   const apexIdx = positions.length / 3;
-  pushVert(-0.15, -4.62, 0.1, 0.52, 0.54, 0.66, 0.5, 1.0);
+  pushVert(-0.18, -5.22, 0.12, 0.52, 0.54, 0.66, 0.5, 1.0);
   const lastRow = (tiers.length - 1) * stride;
   for (let seg = 0; seg < angularSegs; seg++) {
     indices.push(lastRow + seg, lastRow + seg + 1, apexIdx);
@@ -265,14 +265,14 @@ export function createIslandBase(
   const rockRaw = new THREE.Group();
   const rng = createRng(3071);
   const strataSpecs = [
-    { x: -2.25, z: 1.55, r: 1.95, h: 2.95, rotY: 0.4, mat: mats.rockSecondary },
-    { x: 2.45, z: -1.15, r: 1.85, h: 2.75, rotY: 1.2, mat: mats.rockSecondary },
-    { x: -0.55, z: -2.55, r: 2.15, h: 3.1, rotY: 2.1, mat: mats.rockPrimary },
-    { x: 1.35, z: 2.35, r: 1.75, h: 2.55, rotY: 0.8, mat: mats.rockPrimary },
-    { x: -3.45, z: -1.35, r: 1.48, h: 2.25, rotY: 1.7, mat: mats.rockSecondary },
-    { x: 3.5, z: 0.95, r: 1.35, h: 2.05, rotY: 2.6, mat: mats.rockPebble },
-    { x: -1.9, z: -3.1, r: 1.55, h: 2.4, rotY: 0.9, mat: mats.rockPrimary },
-    { x: 0.45, z: 3.45, r: 1.42, h: 2.15, rotY: 1.9, mat: mats.rockSecondary },
+    { x: -2.65, z: 1.85, r: 2.28, h: 3.35, rotY: 0.4, mat: mats.rockSecondary },
+    { x: 2.9, z: -1.35, r: 2.15, h: 3.15, rotY: 1.2, mat: mats.rockSecondary },
+    { x: -0.65, z: -3.05, r: 2.5, h: 3.55, rotY: 2.1, mat: mats.rockPrimary },
+    { x: 1.6, z: 2.75, r: 2.05, h: 2.95, rotY: 0.8, mat: mats.rockPrimary },
+    { x: -4.1, z: -1.6, r: 1.72, h: 2.55, rotY: 1.7, mat: mats.rockSecondary },
+    { x: 4.15, z: 1.15, r: 1.58, h: 2.35, rotY: 2.6, mat: mats.rockPebble },
+    { x: -2.25, z: -3.65, r: 1.82, h: 2.75, rotY: 0.9, mat: mats.rockPrimary },
+    { x: 0.55, z: 4.1, r: 1.68, h: 2.45, rotY: 1.9, mat: mats.rockSecondary },
   ];
 
   strataSpecs.forEach((s) => {
@@ -281,45 +281,45 @@ export function createIslandBase(
     m.rotation.x = Math.PI + (rng() - 0.5) * 0.16;
     m.rotation.z = (rng() - 0.5) * 0.16;
     m.rotation.y = s.rotY;
-    m.position.set(s.x, -0.32 - s.h * 0.45, s.z);
+    m.position.set(s.x, -0.34 - s.h * 0.45, s.z);
     m.castShadow = true;
     m.receiveShadow = true;
     rockRaw.add(m);
   });
 
   // Waterfall Plunge Shelf jutting out beneath the SE waterfall notch
-  const ledgeGeo = new THREE.CylinderGeometry(0.68, 0.42, 0.55, 7);
+  const ledgeGeo = new THREE.CylinderGeometry(0.76, 0.48, 0.6, 7);
   const waterfallShelf = new THREE.Mesh(ledgeGeo, mats.rockSecondary);
   waterfallShelf.position.set(
     WATERFALL_EDGE_X * 0.96,
-    groundHeightAt(WATERFALL_EDGE_X, WATERFALL_EDGE_Z) - 2.38,
+    groundHeightAt(WATERFALL_EDGE_X, WATERFALL_EDGE_Z) - 2.68,
     WATERFALL_EDGE_Z * 0.96,
   );
-  waterfallShelf.scale.set(1.18, 1.0, 0.92);
+  waterfallShelf.scale.set(1.2, 1.0, 0.94);
   waterfallShelf.rotation.y = WATERFALL_CLIFF_ANGLE;
   waterfallShelf.castShadow = true;
   waterfallShelf.receiveShadow = true;
   rockRaw.add(waterfallShelf);
 
   // Rocky cliff rim boulders following the organic perimeter
-  const rimGeo = new THREE.SphereGeometry(0.46, 7, 5);
-  for (let i = 0; i < 20; i++) {
-    const angle = (i / 20) * Math.PI * 2 + (rng() - 0.5) * 0.16;
+  const rimGeo = new THREE.SphereGeometry(0.48, 7, 5);
+  for (let i = 0; i < 24; i++) {
+    const angle = (i / 24) * Math.PI * 2 + (rng() - 0.5) * 0.14;
     let aDiff = Math.abs((angle - WATERFALL_CLIFF_ANGLE) % (Math.PI * 2));
     if (aDiff > Math.PI) aDiff = Math.PI * 2 - aDiff;
     if (aDiff < 0.25) continue;
 
     const rimR = islandRadiusAt(angle);
-    const dist = rimR * (0.93 + rng() * 0.06);
+    const dist = rimR * (0.935 + rng() * 0.055);
     const rx = Math.cos(angle) * dist;
     const rz = Math.sin(angle) * dist;
 
     const boulder = new THREE.Mesh(rimGeo, i % 2 === 0 ? mats.rockSecondary : mats.rockPebble);
-    const sx = 0.72 + rng() * 0.85;
-    const sy = 0.45 + rng() * 0.45;
-    const sz = 0.65 + rng() * 0.75;
+    const sx = 0.75 + rng() * 0.85;
+    const sy = 0.46 + rng() * 0.44;
+    const sz = 0.68 + rng() * 0.75;
     boulder.scale.set(sx, sy, sz);
-    boulder.position.set(rx, groundHeightAt(rx, rz) - 0.14, rz);
+    boulder.position.set(rx, groundHeightAt(rx, rz) - 0.16, rz);
     boulder.rotation.set(rng() * 0.4, rng() * Math.PI, rng() * 0.4);
     boulder.castShadow = true;
     boulder.receiveShadow = true;
@@ -333,9 +333,9 @@ export function createIslandBase(
   const isletCapGeo = trackGeo(new THREE.CylinderGeometry(0.64, 0.58, 0.16, 7));
 
   const isletSpecs = [
-    { x: -6.9, y: -0.65, z: 2.9, s: 1.05, spin: 0.03 },
-    { x: 6.75, y: -0.95, z: -2.6, s: 0.88, spin: -0.025 },
-    { x: -2.4, y: -1.55, z: -6.8, s: 0.76, spin: 0.02 },
+    { x: -8.15, y: -0.68, z: 3.35, s: 1.05, spin: 0.03 },
+    { x: 7.95, y: -0.98, z: -3.05, s: 0.88, spin: -0.025 },
+    { x: -2.85, y: -1.6, z: -7.95, s: 0.76, spin: 0.02 },
   ];
   isletSpecs.forEach((islet, idx) => {
     const grp = new THREE.Group();
@@ -364,12 +364,12 @@ export function createIslandBase(
 
   const pebbleGeo = trackGeo(new THREE.SphereGeometry(0.24, 6, 5));
   const pebbleCoords = [
-    { x: -1.35, y: -4.15, z: 1.05, s: 1.1 },
-    { x: 1.25, y: -4.45, z: -0.75, s: 0.9 },
-    { x: 0.15, y: -4.95, z: 0.2, s: 0.78 },
-    { x: -2.65, y: -3.2, z: -1.65, s: 1.15 },
-    { x: 2.85, y: -2.95, z: 1.45, s: 0.95 },
-    { x: -0.5, y: -3.65, z: 2.4, s: 0.82 },
+    { x: -1.65, y: -4.65, z: 1.25, s: 1.15 },
+    { x: 1.5, y: -4.95, z: -0.9, s: 0.95 },
+    { x: 0.2, y: -5.45, z: 0.25, s: 0.82 },
+    { x: -3.15, y: -3.6, z: -1.95, s: 1.2 },
+    { x: 3.35, y: -3.35, z: 1.75, s: 1.0 },
+    { x: -0.65, y: -4.15, z: 2.85, s: 0.88 },
   ];
   const pebbleInstances = new THREE.InstancedMesh(
     pebbleGeo,
@@ -396,13 +396,13 @@ export function createIslandBase(
   // 3. Drifting Low-Poly Cloud Banks (merged per cloud: 35 puffs -> 7 draw calls)
   const clouds: CloudActor[] = [];
   const cloudDefs = [
-    { x: -10.5, y: 5.2, z: -7.5, scale: 1.18, speed: 0.24 },
-    { x: 5.5, y: 6.4, z: -11.5, scale: 1.45, speed: 0.18 },
-    { x: -4.2, y: 4.3, z: 9.8, scale: 1.0, speed: 0.28 },
-    { x: 11.2, y: 5.1, z: 4.5, scale: 1.12, speed: 0.21 },
-    { x: -13.5, y: 6.9, z: 1.8, scale: 1.3, speed: 0.16 },
-    { x: 13.8, y: -1.4, z: -6.8, scale: 1.25, speed: 0.14 },
-    { x: -12.8, y: -1.8, z: 6.2, scale: 1.15, speed: 0.15 },
+    { x: -12.5, y: 5.5, z: -9.0, scale: 1.22, speed: 0.24 },
+    { x: 6.5, y: 6.8, z: -13.2, scale: 1.48, speed: 0.18 },
+    { x: -5.0, y: 4.6, z: 11.4, scale: 1.05, speed: 0.28 },
+    { x: 13.0, y: 5.4, z: 5.2, scale: 1.16, speed: 0.21 },
+    { x: -15.2, y: 7.2, z: 2.2, scale: 1.34, speed: 0.16 },
+    { x: 15.8, y: -1.5, z: -7.8, scale: 1.28, speed: 0.14 },
+    { x: -14.6, y: -1.9, z: 7.4, scale: 1.18, speed: 0.15 },
   ];
 
   const puffOffsets = [
@@ -435,7 +435,7 @@ export function createIslandBase(
       speed: def.speed,
       baseY: def.y,
       bobPhase: idx * 1.3,
-      orbitLimit: 20.5,
+      orbitLimit: 24.0,
     });
   });
 

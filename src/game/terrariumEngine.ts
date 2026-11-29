@@ -9,13 +9,17 @@ import {
   LAYER_SLOTS,
   LAYER_THRESHOLDS,
   MAX_LAYER,
+  MAX_SUB_ISLANDS,
   MILESTONE_CATALOG,
   MIN_LAYER,
   resolveOptionForSlot,
   STACK_DEFS,
+  SUB_ISLAND_CATALOG,
+  SUB_ISLAND_UNLOCK_MS,
   VILLAGE_BUILD_CATALOG,
   VILLAGE_BUILD_LIMIT,
 } from './layerCatalog';
+import { evaluateWeatherCycle } from './weatherCycle';
 import {
   ArchipelagoPerkDef,
   BiomeId,
@@ -30,6 +34,7 @@ import {
   MilestoneDef,
   StabilityPhase,
   StackId,
+  SubIslandId,
   TendAction,
   TerrariumAppState,
   TerrariumIslandState,
@@ -222,60 +227,18 @@ export function deriveWeatherState(
   weatherBoostUntilMs: number | null,
   recoveryUntilMs: number | null,
   nowMs: number,
+  seed = 0,
+  weatherClockOffsetMs = 0,
 ): WeatherState {
-  if (weatherBoostUntilMs !== null && nowMs < weatherBoostUntilMs) {
-    return 'rain';
-  }
-  if (conditions.moisture < 24) {
-    return 'drought';
-  }
-  if (recoveryUntilMs !== null && nowMs < recoveryUntilMs) {
-    if (biomeId === 'volcanic_ashland') return 'ash_wind';
-    if (biomeId === 'fungal_hollow') return 'spores';
-    if (biomeId === 'dry_steppe') return 'drought';
-    if (biomeId === 'coastal_marsh') return 'rain';
-    return 'mist';
-  }
-
-  const hour = new Date(nowMs).getHours();
-  const isMorning = hour >= 5 && hour < 9;
-  const isAfternoon = hour >= 12 && hour < 17;
-  const isEveningOrNight = hour >= 18 || hour < 5;
-
-  if (biomeId === 'volcanic_ashland') {
-    if (conditions.shelter < 46 || (isAfternoon && conditions.shelter < 58)) {
-      return 'ash_wind';
-    }
-    if (conditions.moisture < 30) return 'drought';
-    return isAfternoon ? 'breeze' : 'clear';
-  }
-  if (biomeId === 'fungal_hollow') {
-    if ((conditions.moisture > 56 && conditions.shelter > 60) || isEveningOrNight) {
-      return 'spores';
-    }
-    if (isMorning && conditions.moisture > 52) return 'mist';
-    return 'clear';
-  }
-  if (biomeId === 'coastal_marsh') {
-    if (isMorning && conditions.moisture > 64) return 'mist';
-    if (conditions.moisture > 84 && conditions.shelter < 52) return 'mist';
-    return 'breeze';
-  }
-  if (biomeId === 'dry_steppe') {
-    if (conditions.moisture < 34 || (isAfternoon && conditions.moisture < 40)) {
-      return 'drought';
-    }
-    if (conditions.shelter < 54 || isAfternoon) return 'breeze';
-    return 'clear';
-  }
-  if (biomeId === 'temperate_grove') {
-    if (isMorning && conditions.moisture >= 56) return 'mist';
-    if (conditions.shelter < 56) return 'breeze';
-  }
-  if (conditions.moisture > 80 && conditions.shelter > 60) {
-    return 'mist';
-  }
-  return 'clear';
+  return evaluateWeatherCycle({
+    conditions,
+    biomeId,
+    nowMs,
+    seed,
+    weatherBoostUntilMs,
+    recoveryUntilMs,
+    weatherClockOffsetMs,
+  }).weather;
 }
 
 function createBiomePressure(
@@ -716,9 +679,12 @@ export function createIsland(options?: {
     queuedBranchChoices: {},
     villageBuilds: [],
     starryNightFx: false,
+    maxLayerThrivingMs: 0,
+    grownSubIslands: [],
     conditions,
-    weather: 'clear',
+    weather: deriveWeatherState(conditions, null, null, null, nowMs, seed, 0),
     weatherBoostUntilMs: null,
+    weatherClockOffsetMs: 0,
     recoveryUntilMs: null,
     activePressureLabel: null,
     createdAt: nowMs,
@@ -834,6 +800,8 @@ export function advanceIslandByTime(
       chargeSynced.weatherBoostUntilMs,
       chargeSynced.recoveryUntilMs,
       nowMs,
+      chargeSynced.seed,
+      chargeSynced.weatherClockOffsetMs ?? 0,
     );
     const expiredRecovery =
       chargeSynced.recoveryUntilMs !== null && nowMs >= chargeSynced.recoveryUntilMs;
@@ -930,11 +898,77 @@ export function advanceIslandByTime(
     clearedBoost,
     recoveryUntilMs,
     nowMs,
+    chargeSynced.seed,
+    chargeSynced.weatherClockOffsetMs ?? 0,
   );
+
+  // Track thriving duration once the island reaches Layer 10 (unlocks Sub-Islands at 2 in-game days)
+  let nextThrivingMs = chargeSynced.maxLayerThrivingMs ?? 0;
+  if (chargeSynced.unlockedLayer >= MAX_LAYER && dtMs > 0) {
+    let thrivingCreditMs = 0;
+    if (dtMinutes < 25) {
+      const liveHealth = getIslandHealthSummary(
+        {
+          ...chargeSynced,
+          conditions: nextConditions,
+          weather: nextWeather,
+          recoveryUntilMs,
+          activePressureLabel,
+        },
+        nowMs,
+      );
+      if (liveHealth.phase === 'thriving') {
+        thrivingCreditMs = dtMs;
+      }
+    } else {
+      const calmWeather = deriveWeatherState(
+        nextConditions,
+        chargeSynced.biomeId,
+        clearedBoost,
+        null,
+        nowMs,
+        chargeSynced.seed,
+        chargeSynced.weatherClockOffsetMs ?? 0,
+      );
+      const calmHealth = getIslandHealthSummary(
+        {
+          ...chargeSynced,
+          conditions: nextConditions,
+          weather: calmWeather,
+          recoveryUntilMs: null,
+          activePressureLabel: null,
+        },
+        nowMs,
+      );
+      if (calmHealth.phase === 'thriving') {
+        const hadDisturbance = chargeSynced.recoveryUntilMs !== null || recoveryUntilMs !== null;
+        thrivingCreditMs = hadDisturbance ? Math.max(0, dtMs - 30 * 60_000) : dtMs;
+      }
+    }
+
+    if (thrivingCreditMs > 0) {
+      const prevThrivingMs = nextThrivingMs;
+      nextThrivingMs = prevThrivingMs + thrivingCreditMs;
+      if (prevThrivingMs < SUB_ISLAND_UNLOCK_MS && nextThrivingMs >= SUB_ISLAND_UNLOCK_MS) {
+        nextChronicle = [
+          {
+            id: `subunlock_${nowMs}`,
+            timestampMs: nowMs,
+            slot: MAX_LAYER,
+            title: 'Sub-Islands Awakened',
+            detail: `${chargeSynced.islandName} thrived for 2 in-game days at Layer 10 — miniature companion sub-islands can now be grown around the atoll.`,
+            kind: 'milestone' as const,
+          },
+          ...nextChronicle,
+        ].slice(0, 40);
+      }
+    }
+  }
 
   let updated: TerrariumIslandState = {
     ...chargeSynced,
     growthPoints: Math.round(nextGrowth * 100) / 100,
+    maxLayerThrivingMs: nextThrivingMs,
     conditions: nextConditions,
     weather: nextWeather,
     weatherBoostUntilMs: clearedBoost,
@@ -1114,6 +1148,109 @@ export function toggleStarryNightFx(island: TerrariumIslandState): TerrariumIsla
   };
 }
 
+const VALID_SUB_ISLAND_SET = new Set<SubIslandId>(
+  SUB_ISLAND_CATALOG.map((s) => s.id),
+);
+
+export interface SubIslandUnlockStatus {
+  isMaxLayer: boolean;
+  unlocked: boolean;
+  thrivingActive: boolean;
+  thrivingMs: number;
+  requiredMs: number;
+  progressPct: number;
+  remainingHours: number;
+}
+
+/**
+ * Evaluates whether the island has thrived for 2 in-game days at Layer 10 to unlock sub-islands.
+ */
+export function getSubIslandUnlockStatus(
+  island: TerrariumIslandState,
+  nowMs: number = Date.now(),
+): SubIslandUnlockStatus {
+  const isMaxLayer = island.unlockedLayer >= MAX_LAYER;
+  const thrivingMs = Math.max(0, island.maxLayerThrivingMs ?? 0);
+  const unlocked = isMaxLayer && thrivingMs >= SUB_ISLAND_UNLOCK_MS;
+  const health = getIslandHealthSummary(island, nowMs);
+  const thrivingActive = isMaxLayer && health.phase === 'thriving';
+  const progressPct = isMaxLayer
+    ? Math.max(0, Math.min(100, (thrivingMs / SUB_ISLAND_UNLOCK_MS) * 100))
+    : 0;
+  const remainingHours = unlocked
+    ? 0
+    : Math.max(0, Math.ceil((SUB_ISLAND_UNLOCK_MS - thrivingMs) / 3_600_000));
+
+  return {
+    isMaxLayer,
+    unlocked,
+    thrivingActive,
+    thrivingMs,
+    requiredMs: SUB_ISLAND_UNLOCK_MS,
+    progressPct,
+    remainingHours,
+  };
+}
+
+/**
+ * Grows or removes a decorative miniature sub-island once Layer 10 thriving unlock (48h) is reached.
+ */
+export function toggleSubIsland(
+  island: TerrariumIslandState,
+  subIslandId: SubIslandId,
+  nowMs: number = Date.now(),
+): {
+  island: TerrariumIslandState;
+  status: 'added' | 'removed' | 'limit_reached' | 'locked';
+} {
+  if (!VALID_SUB_ISLAND_SET.has(subIslandId)) {
+    return { island, status: 'locked' };
+  }
+  const unlock = getSubIslandUnlockStatus(island, nowMs);
+  if (!unlock.unlocked) {
+    return { island, status: 'locked' };
+  }
+
+  const current = island.grownSubIslands ?? [];
+  if (current.includes(subIslandId)) {
+    return {
+      island: {
+        ...island,
+        grownSubIslands: current.filter((id) => id !== subIslandId),
+      },
+      status: 'removed',
+    };
+  }
+
+  if (current.length >= MAX_SUB_ISLANDS) {
+    return { island, status: 'limit_reached' };
+  }
+
+  const subDef = SUB_ISLAND_CATALOG.find((s) => s.id === subIslandId);
+  const nextChronicle: ChronicleEntry[] = subDef
+    ? [
+        {
+          id: `subgrow_${nowMs}_${subIslandId}`,
+          timestampMs: nowMs,
+          slot: MAX_LAYER,
+          title: `Grew Sub-Island · ${subDef.name}`,
+          detail: subDef.subtitle,
+          kind: 'emerge' as const,
+        },
+        ...island.chronicle,
+      ].slice(0, 40)
+    : island.chronicle;
+
+  return {
+    island: {
+      ...island,
+      grownSubIslands: [...current, subIslandId],
+      chronicle: nextChronicle,
+    },
+    status: 'added',
+  };
+}
+
 /**
  * Player tending actions consume 1 Tending Charge to shape Moisture, Shelter, Soil Fertility,
  * or encourage emergence while respecting threshold-gated layers.
@@ -1208,6 +1345,8 @@ export function tendIsland(
     weatherBoostUntilMs,
     recoveryUntilMs,
     nowMs,
+    settled.seed,
+    settled.weatherClockOffsetMs ?? 0,
   );
 
   const tendLog: ChronicleEntry = {
@@ -1356,8 +1495,14 @@ export function debugAdvanceHours(
 ): TerrariumIslandState {
   const virtualLast = island.lastSimulatedAt - hours * 3_600_000;
   const virtualChargeAt = (island.lastTendChargeAt ?? nowMs) - hours * 3_600_000;
+  const nextWeatherOffset = (island.weatherClockOffsetMs ?? 0) + Math.round(hours * 105_000);
   return advanceIslandByTime(
-    { ...island, lastSimulatedAt: virtualLast, lastTendChargeAt: virtualChargeAt },
+    {
+      ...island,
+      lastSimulatedAt: virtualLast,
+      lastTendChargeAt: virtualChargeAt,
+      weatherClockOffsetMs: nextWeatherOffset,
+    },
     nowMs,
     archipelagoMilestones,
     overrideHours,
@@ -1396,6 +1541,8 @@ export function debugSetLayer(
     growthPoints: threshold,
     selectedOptions: trimmedSelected,
     villageBuilds: targetLayer < 9 ? [] : island.villageBuilds,
+    maxLayerThrivingMs: targetLayer < 10 ? 0 : island.maxLayerThrivingMs,
+    grownSubIslands: targetLayer < 10 ? [] : island.grownSubIslands,
     lastSimulatedAt: nowMs,
   };
 }
