@@ -55,6 +55,8 @@ export interface VillagerActor {
 export interface FlameAnim {
   outer: THREE.Mesh;
   inner: THREE.Mesh;
+  glowSprite?: THREE.Sprite;
+  glowMat?: THREE.SpriteMaterial;
   lightPos: THREE.Vector3;
   lightColor: number;
   lightDistance: number;
@@ -79,6 +81,8 @@ export interface TempleAuraAnim {
   auraDome: THREE.Mesh;
   haloMat: THREE.MeshBasicMaterial;
   auraMat: THREE.MeshBasicMaterial;
+  glowSprite: THREE.Sprite;
+  glowMat: THREE.SpriteMaterial;
   motes: THREE.InstancedMesh;
   moteSpecs: Array<{ radius: number; speed: number; phase: number; baseY: number }>;
   altarOrb: THREE.Mesh;
@@ -104,6 +108,8 @@ export interface FaunaSettlementResult {
   }>;
   lanternLightTargets: Array<{ moduleKey: string; position: THREE.Vector3; color?: number }>;
   observatoryTapTarget: THREE.Mesh | null;
+  observatoryGlowSprite: THREE.Sprite | null;
+  observatoryGlowMat: THREE.SpriteMaterial | null;
   observatoryIslets: ObservatoryIsletAnim[];
   templeAura: TempleAuraAnim | null;
   localMaterials: THREE.Material[];
@@ -126,6 +132,8 @@ export function buildFaunaSettlementModules(
   const observatoryIslets: ObservatoryIsletAnim[] = [];
   const localMaterials: THREE.Material[] = [];
   let observatoryTapTarget: THREE.Mesh | null = null;
+  let observatoryGlowSprite: THREE.Sprite | null = null;
+  let observatoryGlowMat: THREE.SpriteMaterial | null = null;
   let templeAura: TempleAuraAnim | null = null;
   const rng = createRng(8291);
 
@@ -240,10 +248,26 @@ export function buildFaunaSettlementModules(
       }
     }
 
+    const glowMat = new THREE.SpriteMaterial({
+      map: mats.glowHaloTexture,
+      color: 0xffa654,
+      transparent: true,
+      opacity: 0.32,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    localMaterials.push(glowMat);
+    const glowSprite = new THREE.Sprite(glowMat);
+    glowSprite.position.set(0, 0.24, 0);
+    glowSprite.scale.setScalar(1.05);
+    campGroup.add(glowSprite);
+
     parent.add(campGroup);
     flames.push({
       outer,
       inner,
+      glowSprite,
+      glowMat,
       lightPos: new THREE.Vector3(x, fireY + 0.45, z),
       lightColor: 0xff9f4d,
       lightDistance: 5.5,
@@ -1294,9 +1318,25 @@ export function buildFaunaSettlementModules(
     );
     forgeFlameInner.position.set(ax + 0.21, groundHeightAt(ax, az) + 0.34, az - 0.15);
     villageBuildPods.anvil.add(forgeFlameInner);
+    const forgeGlowMat = new THREE.SpriteMaterial({
+      map: mats.glowHaloTexture,
+      color: 0xff9248,
+      transparent: true,
+      opacity: 0.28,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    localMaterials.push(forgeGlowMat);
+    const forgeGlowSprite = new THREE.Sprite(forgeGlowMat);
+    forgeGlowSprite.position.set(ax + 0.21, groundHeightAt(ax, az) + 0.44, az - 0.15);
+    forgeGlowSprite.scale.setScalar(0.8);
+    villageBuildPods.anvil.add(forgeGlowSprite);
+
     flames.push({
       outer: forgeFlameOuter,
       inner: forgeFlameInner,
+      glowSprite: forgeGlowSprite,
+      glowMat: forgeGlowMat,
       lightPos: new THREE.Vector3(ax + 0.21, groundHeightAt(ax, az) + 0.48, az - 0.15),
       lightColor: 0xff8b45,
       lightDistance: 4.5,
@@ -1966,6 +2006,20 @@ export function buildFaunaSettlementModules(
     obs.add(tapCollider);
     observatoryTapTarget = tapCollider;
 
+    observatoryGlowMat = new THREE.SpriteMaterial({
+      map: mats.glowHaloTexture,
+      color: 0x9ec4ff,
+      transparent: true,
+      opacity: 0.22,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    localMaterials.push(observatoryGlowMat);
+    observatoryGlowSprite = new THREE.Sprite(observatoryGlowMat);
+    observatoryGlowSprite.position.set(0, 1.82, 0);
+    observatoryGlowSprite.scale.setScalar(1.35);
+    obs.add(observatoryGlowSprite);
+
     g.add(obs);
 
     const monoRaw = new THREE.Group();
@@ -2184,11 +2238,27 @@ export function buildFaunaSettlementModules(
       baseY: 0.25 + (i % 6) * 0.22,
     }));
 
+    const templeGlowMat = new THREE.SpriteMaterial({
+      map: mats.glowHaloTexture,
+      color: 0xffe28a,
+      transparent: true,
+      opacity: 0.34,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    localMaterials.push(templeGlowMat);
+    const templeGlowSprite = new THREE.Sprite(templeGlowMat);
+    templeGlowSprite.position.set(0, 1.74, 0);
+    templeGlowSprite.scale.setScalar(1.55);
+    temple.add(templeGlowSprite);
+
     templeAura = {
       haloRing,
       auraDome,
       haloMat,
       auraMat,
+      glowSprite: templeGlowSprite,
+      glowMat: templeGlowMat,
       motes: auraMotes,
       moteSpecs,
       altarOrb,
@@ -2364,6 +2434,8 @@ export function buildFaunaSettlementModules(
     floatingBoats,
     lanternLightTargets,
     observatoryTapTarget,
+    observatoryGlowSprite,
+    observatoryGlowMat,
     observatoryIslets,
     templeAura,
     localMaterials,

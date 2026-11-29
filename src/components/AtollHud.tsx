@@ -18,6 +18,8 @@ import {
   SlidersHorizontal,
   Sparkles,
   Sprout,
+  Volume2,
+  VolumeX,
   X,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
@@ -36,6 +38,7 @@ import {
   getIslandHarmonyRank,
   getIslandHealthSummary,
   getNextChargeWaitSeconds,
+  isHarmonicEquilibrium,
   MAX_TEND_CHARGES,
   nextThresholdForLayer,
 } from '../game/terrariumEngine';
@@ -96,6 +99,8 @@ interface AtollHudProps {
   onToggleDebug: () => void;
   onResetCamera: () => void;
   onRequestExit: () => void;
+  soundMuted: boolean;
+  onToggleSoundMuted: () => void;
 }
 
 function formatSliderHour(hours: number): string {
@@ -151,6 +156,8 @@ export function AtollHud({
   onToggleDebug,
   onResetCamera,
   onRequestExit,
+  soundMuted,
+  onToggleSoundMuted,
 }: AtollHudProps) {
   const isDarkSky =
     timeInfo.nightAmount > 0.42 || weather === 'rain' || weather === 'ash_wind';
@@ -180,6 +187,7 @@ export function AtollHud({
 
   const health = getIslandHealthSummary(island, nowMs);
   const harmonyRank = getIslandHarmonyRank(island);
+  const inHarmony = isHarmonicEquilibrium(island, nowMs);
   const nextChargeWait = getNextChargeWaitSeconds(island, nowMs, archipelagoMilestones);
   const isRechargingAll = island.tendCharges < 1;
   const developing = getDevelopingBranchChoices(island);
@@ -397,6 +405,21 @@ export function AtollHud({
 
             <button
               type="button"
+              onClick={onToggleSoundMuted}
+              aria-label={soundMuted ? 'Unmute ambient sound' : 'Mute ambient sound'}
+              aria-pressed={soundMuted}
+              title={soundMuted ? 'Unmute sound (V)' : 'Mute sound (V)'}
+              className={`min-h-[38px] min-w-[38px] px-2 inline-flex items-center justify-center rounded-xl text-xs font-semibold transition-colors ${subtleHoverClass}`}
+            >
+              {soundMuted ? (
+                <VolumeX className="h-3.5 w-3.5 shrink-0 opacity-75" aria-hidden="true" />
+              ) : (
+                <Volume2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              )}
+            </button>
+
+            <button
+              type="button"
               onClick={() => {
                 setMenuOpen(false);
                 onOpenEcology('layers');
@@ -520,6 +543,23 @@ export function AtollHud({
               >
                 <RotateCcw className="h-4 w-4 opacity-80 shrink-0" aria-hidden="true" />
                 <span>Reset View</span>
+              </button>
+
+              <button
+                role="menuitem"
+                type="button"
+                onClick={onToggleSoundMuted}
+                className={`w-full min-h-[42px] px-2.5 flex items-center justify-between gap-2 rounded-xl text-xs font-medium whitespace-nowrap transition-colors ${subtleHoverClass}`}
+              >
+                <span className="inline-flex items-center gap-2">
+                  {soundMuted ? (
+                    <VolumeX className="h-4 w-4 opacity-80 shrink-0" aria-hidden="true" />
+                  ) : (
+                    <Volume2 className="h-4 w-4 opacity-80 shrink-0" aria-hidden="true" />
+                  )}
+                  <span>{soundMuted ? 'Sound: Muted' : 'Sound: On'}</span>
+                </span>
+                <span className={`text-[11px] ${textMutedClass}`}>V</span>
               </button>
 
               <button
@@ -1058,6 +1098,15 @@ export function AtollHud({
               <div className="min-w-0">
                 <p className={`text-xs font-medium leading-snug ${textMutedClass} tabular-nums`}>
                   {biomeLabel} · {timeInfo.formattedTime} · {health.label} ({health.score}%)
+                  {inHarmony && (
+                    <span
+                      className={`font-semibold ${
+                        isDarkSky ? 'text-emerald-300' : 'text-emerald-700'
+                      }`}
+                    >
+                      {' · +15% Harmony'}
+                    </span>
+                  )}
                 </p>
                 <p className="text-xs opacity-85 leading-snug tabular-nums mt-0.5">
                   Moisture {Math.round(island.conditions.moisture)}% · Shelter {Math.round(island.conditions.shelter)}% · Fertility {Math.round(island.conditions.fertility)}% · Tends {island.tendCharges}/{MAX_TEND_CHARGES}
@@ -1262,6 +1311,7 @@ export function AtollHud({
               >
                 <Droplets className="h-3.5 w-3.5 shrink-0" />
                 <span>Mist</span>
+                <span className="hidden sm:inline text-[10px] opacity-55 font-normal">M</span>
               </button>
 
               <button
@@ -1286,6 +1336,7 @@ export function AtollHud({
               >
                 <Shield className="h-3.5 w-3.5 shrink-0" />
                 <span>Shelter</span>
+                <span className="hidden sm:inline text-[10px] opacity-55 font-normal">S</span>
               </button>
 
               <button
@@ -1310,6 +1361,7 @@ export function AtollHud({
               >
                 <Sprout className="h-3.5 w-3.5 shrink-0" />
                 <span>Soil</span>
+                <span className="hidden sm:inline text-[10px] opacity-55 font-normal">F</span>
               </button>
 
               <button
@@ -1334,6 +1386,9 @@ export function AtollHud({
                 <span className="tabular-nums">
                   {isRechargingAll ? `Wait ${nextChargeWait}s` : 'Nurture'}
                 </span>
+                {!isRechargingAll && (
+                  <span className="hidden sm:inline text-[10px] opacity-60 font-normal">N</span>
+                )}
               </button>
             </div>
           </nav>

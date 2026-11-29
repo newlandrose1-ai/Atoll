@@ -118,6 +118,7 @@ export interface LayersController {
     droughtFactor: number,
     reducedMotion: boolean,
     vitalityFactor?: number,
+    starryNightFactor?: number,
   ) => void;
   dispose: () => void;
 }
@@ -247,6 +248,7 @@ export function buildWorldLayers(
   islandGroup: THREE.Group,
   mats: AtollMaterialLibrary,
   initialLayer = 1,
+  onFeedbackImpulse?: (strength: number, tiltX?: number, tiltZ?: number) => void,
 ): LayersController {
   const geometries: THREE.BufferGeometry[] = [];
   const localMaterials: THREE.Material[] = [];
@@ -358,6 +360,21 @@ export function buildWorldLayers(
   const cueOrigin = new THREE.Vector3();
 
   const triggerFeedback = (cue: TerrariumFeedbackCue) => {
+    if (onFeedbackImpulse) {
+      if (cue.kind === 'biome') onFeedbackImpulse(0.55, 0.08, -0.05);
+      else if (cue.kind === 'milestone') onFeedbackImpulse(0.42);
+      else if (cue.kind === 'emerge') onFeedbackImpulse(0.35);
+      else if (cue.kind === 'tend') {
+        onFeedbackImpulse(
+          0.18,
+          cue.action === 'shelter' ? 0.04 : 0,
+          cue.action === 'moisture' ? -0.04 : 0,
+        );
+      } else {
+        onFeedbackImpulse(0.12);
+      }
+    }
+
     const meta = getAnchorForCue(cue, _vec3B);
     // Avoid overlapping or downgrading a stronger emergence/biome ring in the same moment
     if (cueRemaining > 0.75 && meta.priority < activeCuePriority) {
@@ -373,6 +390,30 @@ export function buildWorldLayers(
     moteMat.color.set(meta.colorHex);
     focalGroup.position.copy(cueOrigin);
   };
+
+  // Pooled Pond Rain Ripples (1 InstancedMesh draw call active during rain when Slot 3 water is visible)
+  const RAIN_RIPPLE_COUNT = 4;
+  const rainRippleGeo = trackGeo(new THREE.RingGeometry(0.14, 0.175, 18));
+  rainRippleGeo.rotateX(-Math.PI / 2);
+  const rainRippleMat = new THREE.MeshBasicMaterial({
+    color: '#eef9ff',
+    transparent: true,
+    opacity: 0,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  localMaterials.push(rainRippleMat);
+  const rainRipples = new THREE.InstancedMesh(rainRippleGeo, rainRippleMat, RAIN_RIPPLE_COUNT);
+  rainRipples.frustumCulled = false;
+  rainRipples.visible = false;
+  slotGroups[2].add(rainRipples);
+  const rainRippleSpecs = [
+    { dx: -0.26, dz: 0.18, phase: 0.0 },
+    { dx: 0.24, dz: -0.22, phase: 0.27 },
+    { dx: -0.1, dz: -0.32, phase: 0.54 },
+    { dx: 0.28, dz: 0.24, phase: 0.79 },
+  ];
+  const pondBaseRippleY = groundHeightAt(POND_CENTER_X, POND_CENTER_Z) + 0.088;
 
   // High-density Instanced Ambient Micro-Life (104 animated tiny bugs/fireflies in 2 draw calls)
   const microRng = createRng(5591);
@@ -494,6 +535,16 @@ export function buildWorldLayers(
   let prevVillageBuilds: VillageBuildId[] | null = null;
   const activePodSet = new Set<VillageBuildId>();
   const allPodKeys = Object.keys(fauna.villageBuildPods) as VillageBuildId[];
+  const podProgress: Record<VillageBuildId, number> = {
+    cottages: 0,
+    campfire: 0,
+    hunting_tents: 0,
+    anvil: 0,
+    stable: 0,
+    market_stall: 0,
+    reed_docks: 0,
+    herb_gardens: 0,
+  };
   const prevTargetFlags = Array.from({ length: 10 }, (_, i) => i + 1 <= initialLayer);
   const pulseRemaining = new Array<number>(10).fill(0);
   let lastTintKey = '';
@@ -523,6 +574,7 @@ export function buildWorldLayers(
     droughtFactor: number,
     reducedMotion: boolean,
     vitalityFactor = 1.0,
+    starryNightFactor = 0,
   ) => {
     const dt = Math.min(delta, 0.08);
     const animAmp = reducedMotion ? 0.15 : 1.0;
@@ -552,7 +604,7 @@ export function buildWorldLayers(
       }
     }
 
-    // 1a. Dirty-checked modular village build pods (zero per-frame heap allocations)
+    // 1a. Dirty-checked modular village build pods + smooth emergence/retraction
     let buildsChanged = prevVillageBuilds === null || prevVillageBuilds.length !== villageBuilds.length;
     if (!buildsChanged && prevVillageBuilds !== null) {
       for (let i = 0; i < villageBuilds.length; i++) {
@@ -563,14 +615,41 @@ export function buildWorldLayers(
       }
     }
     if (buildsChanged) {
+      const isInitialBuildSync = prevVillageBuilds === null;
       prevVillageBuilds = villageBuilds.slice();
       activePodSet.clear();
       for (let i = 0; i < villageBuilds.length; i++) {
         activePodSet.add(villageBuilds[i]);
       }
+      if (isInitialBuildSync) {
+        for (let i = 0; i < allPodKeys.length; i++) {
+          const podKey = allPodKeys[i];
+          const isActive = activePodSet.has(podKey);
+          podProgress[podKey] = isActive ? 1 : 0;
+          fauna.villageBuildPods[podKey].visible = isActive;
+          fauna.villageBuildPods[podKey].scale.setScalar(1);
+          fauna.villageBuildPods[podKey].position.y = 0;
+        }
+      }
+    }
+
+    if (slotGroups[8].visible) {
       for (let i = 0; i < allPodKeys.length; i++) {
         const podKey = allPodKeys[i];
-        fauna.villageBuildPods[podKey].visible = activePodSet.has(podKey);
+        const target = activePodSet.has(podKey) ? 1 : 0;
+        const cur = podProgress[podKey];
+        if (Math.abs(cur - target) > 0.002) {
+          const next = reducedMotion ? target : THREE.MathUtils.damp(cur, target, 7.5, dt);
+          podProgress[podKey] = Math.abs(next - target) < 0.004 ? target : next;
+          const p = podProgress[podKey];
+          const grp = fauna.villageBuildPods[podKey];
+          grp.visible = p > 0.008;
+          if (grp.visible) {
+            const sc = target === 1 ? easeOutBack(p) : easeOutCubic(p);
+            grp.scale.setScalar(Math.max(0.001, sc));
+            grp.position.y = (1 - easeOutCubic(p)) * -0.14;
+          }
+        }
       }
     }
 
@@ -891,6 +970,28 @@ export function buildWorldLayers(
           wave.visible = pondScale > 0.45 && t < 0.92;
         }
       }
+
+      rainRipples.visible = rainFactor > 0.16 && pondScale > 0.48 && !reducedMotion;
+      if (rainRipples.visible) {
+        rainRippleMat.opacity = THREE.MathUtils.clamp((rainFactor - 0.16) * 0.58, 0, 0.46);
+        _quatA.identity();
+        for (let i = 0; i < RAIN_RIPPLE_COUNT; i++) {
+          const rp = rainRippleSpecs[i];
+          const t = ((elapsed * 0.95 + rp.phase) % 1 + 1) % 1;
+          const sc = (0.4 + t * 1.45) * (1 - t * 0.15);
+          _vec3A.set(
+            POND_CENTER_X + rp.dx * pondScale,
+            pondBaseRippleY - droughtFactor * 0.022,
+            POND_CENTER_Z + rp.dz * pondScale,
+          );
+          _vec3B.set(sc, 1, sc);
+          _mat4A.compose(_vec3A, _quatA, _vec3B);
+          rainRipples.setMatrixAt(i, _mat4A);
+        }
+        rainRipples.instanceMatrix.needsUpdate = true;
+      }
+    } else if (rainRipples.visible) {
+      rainRipples.visible = false;
     }
 
     // 4. Instanced Ambient Micro-Life Palette Update + Crawling Skimmers (Slot 4+) & Air Swarmers (Slot 5+)
@@ -1149,6 +1250,11 @@ export function buildWorldLayers(
         1 + Math.sin(elapsed * 11 * animAmp) * 0.14 + Math.cos(elapsed * 17) * 0.08;
       fl.outer.scale.set(fireScale, flicker * fireScale, fireScale);
       fl.inner.scale.set(fireScale, (0.95 + (flicker - 1) * 1.2) * fireScale, fireScale);
+      if (fl.glowMat && fl.glowSprite) {
+        fl.glowMat.opacity =
+          (0.18 + nightAmount * 0.34) * fireScale * (0.86 + (flicker - 1) * 0.6);
+        fl.glowSprite.scale.setScalar((0.92 + flicker * 0.14) * fireScale);
+      }
 
       // Prefer the tall beacon light if both hearth and beacon are active
       if (!fireLightActive || fl.isBeacon) {
@@ -1188,6 +1294,14 @@ export function buildWorldLayers(
           fauna.armillaryRings[i].rotation.y += dt * 0.45 * animAmp;
           fauna.armillaryRings[i].rotation.x = Math.sin(elapsed * 0.35) * 0.22;
         }
+        if (fauna.observatoryGlowMat && fauna.observatoryGlowSprite) {
+          const obsPulse = 0.88 + 0.12 * Math.sin(elapsed * 1.8 * animAmp);
+          fauna.observatoryGlowMat.opacity =
+            (0.14 + nightAmount * 0.22 + starryNightFactor * 0.42) * obsPulse;
+          fauna.observatoryGlowSprite.scale.setScalar(
+            1.15 + starryNightFactor * 0.55 + Math.sin(elapsed * 1.8 * animAmp) * 0.06,
+          );
+        }
         for (let i = 0; i < fauna.observatoryIslets.length; i++) {
           const isl = fauna.observatoryIslets[i];
           const ang = isl.baseAngle + elapsed * isl.orbitSpeed * animAmp;
@@ -1211,6 +1325,9 @@ export function buildWorldLayers(
         ta.auraDome.rotation.y = elapsed * 0.18 * animAmp;
         ta.altarOrb.rotation.y = elapsed * 1.15 * animAmp;
         ta.altarOrb.position.y = 1.74 + Math.sin(elapsed * 2.4 * animAmp) * 0.08;
+        ta.glowSprite.position.y = ta.altarOrb.position.y;
+        ta.glowSprite.scale.setScalar(1.4 + pulse * 0.24);
+        ta.glowMat.opacity = (0.24 + pulse * 0.22) * (1 + nightAmount * 0.35);
 
         _quatA.identity();
         for (let m = 0; m < ta.moteSpecs.length; m++) {

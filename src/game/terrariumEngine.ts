@@ -162,6 +162,19 @@ export function getAmbientTargets(biomeId: BiomeId | null): ConditionSnapshot {
   }
 }
 
+export function isHarmonicEquilibrium(
+  island: TerrariumIslandState,
+  nowMs: number = Date.now(),
+): boolean {
+  if (island.recoveryUntilMs !== null && nowMs < island.recoveryUntilMs) {
+    return false;
+  }
+  const targets = getAmbientTargets(island.biomeId ?? island.preferredBiome);
+  const mFit = 1 - Math.min(1, Math.abs(island.conditions.moisture - targets.moisture) / 62);
+  const sFit = 1 - Math.min(1, Math.abs(island.conditions.shelter - targets.shelter) / 62);
+  return mFit >= 0.72 && sFit >= 0.72 && island.conditions.fertility >= 68;
+}
+
 export function computeGrowthRatePerMinute(
   conditions: ConditionSnapshot,
   stackId: StackId = 'stillwater',
@@ -169,6 +182,7 @@ export function computeGrowthRatePerMinute(
   biomeId: BiomeId | null = null,
   archipelagoMilestones: readonly string[] = [],
   unlockedLayer: LayerSlot = 1,
+  villageBuilds: readonly VillageBuildId[] = [],
 ): number {
   const targets = getAmbientTargets(biomeId);
   const mFit = 1 - Math.min(1, Math.abs(conditions.moisture - targets.moisture) / 62);
@@ -187,7 +201,19 @@ export function computeGrowthRatePerMinute(
     perkMult *= 1.12;
   }
 
-  return Math.round(baseRate * stackMult * recoveryMult * perkMult * 1000) / 1000;
+  const harmonyMult =
+    !recoveryActive && mFit >= 0.72 && sFit >= 0.72 && conditions.fertility >= 68
+      ? 1.15
+      : 1.0;
+  const villageMult =
+    unlockedLayer >= 9 && villageBuilds.length > 0
+      ? 1 + Math.min(3, villageBuilds.length) * 0.03
+      : 1.0;
+
+  return (
+    Math.round(baseRate * stackMult * recoveryMult * perkMult * harmonyMult * villageMult * 1000) /
+    1000
+  );
 }
 
 export function deriveWeatherState(
@@ -888,6 +914,7 @@ export function advanceIslandByTime(
     effectiveBiome,
     archipelagoMilestones,
     chargeSynced.unlockedLayer,
+    chargeSynced.villageBuilds,
   );
   const maxGrowth = LAYER_THRESHOLDS[MAX_LAYER - 1] + 24;
   const nextGrowth = Math.min(maxGrowth, chargeSynced.growthPoints + dtMinutes * avgRate);
@@ -1258,10 +1285,12 @@ export function getIslandHealthSummary(
   }
 
   if (score >= 76) {
+    const inHarmony = isHarmonicEquilibrium(island, nowMs);
     return {
       label: 'Thriving',
-      detail:
-        island.stackId === 'stillwater'
+      detail: inHarmony
+        ? 'Harmonic balance · +15% growth'
+        : island.stackId === 'stillwater'
           ? 'Rich symbiosis'
           : 'Vigorous succession',
       phase: 'thriving',

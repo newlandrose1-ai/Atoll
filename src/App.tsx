@@ -4,6 +4,17 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  isSoundMuted,
+  playBuildPlotSound,
+  playEmergeChime,
+  playMilestoneChime,
+  playObservatoryToggleSound,
+  playRechargeTapSound,
+  playTendSound,
+  playUiSteerSound,
+  toggleSoundMuted,
+} from './audio/soundscape';
 import { AtollCanvas, CanvasFeedbackSignal } from './components/AtollCanvas';
 import { AtollHud, HudFeedbackCue } from './components/AtollHud';
 import { EcologyDrawer, EcologyTab } from './components/EcologyDrawer';
@@ -81,6 +92,7 @@ export default function App() {
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [hudCue, setHudCue] = useState<HudFeedbackCue | null>(null);
   const [canvasFeedback, setCanvasFeedback] = useState<CanvasFeedbackSignal | null>(null);
+  const [soundMuted, setSoundMutedState] = useState<boolean>(() => isSoundMuted());
   const [reducedMotion, setReducedMotion] = useState<boolean>(() =>
     typeof window !== 'undefined'
       ? window.matchMedia('(prefers-reduced-motion: reduce)').matches
@@ -116,6 +128,10 @@ export default function App() {
 
   const togglePreview = useCallback(() => {
     setActiveOverlay((prev) => (prev === 'preview' ? 'none' : 'preview'));
+  }, []);
+
+  const handleToggleSoundMuted = useCallback(() => {
+    setSoundMutedState(toggleSoundMuted());
   }, []);
 
   const cueSeqRef = useRef(0);
@@ -160,6 +176,7 @@ export default function App() {
         const opt = getOptionById(nextIsle.selectedOptions[slot]);
         if (slot === 3 && nextIsle.biomeId) {
           const biomeName = BIOME_DEFS[nextIsle.biomeId].name;
+          playEmergeChime(3, true);
           emitFeedback(
             {
               kind: 'biome',
@@ -171,6 +188,7 @@ export default function App() {
           );
         } else {
           const slotMeta = LAYER_SLOTS[slot - 1];
+          playEmergeChime(slot, false);
           emitFeedback(
             {
               kind: 'emerge',
@@ -189,6 +207,7 @@ export default function App() {
         const newId = nextIsle.discoveredMilestones.find((id) => !prevSet.has(id));
         const def = MILESTONE_CATALOG.find((m) => m.id === newId);
         if (def) {
+          playMilestoneChime();
           emitFeedback(
             {
               kind: 'milestone',
@@ -274,32 +293,6 @@ export default function App() {
     return () => mq.removeEventListener('change', onChange);
   }, []);
 
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (exitedAtMs !== null) return;
-
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        if (activeOverlay === 'ecology' || activeOverlay === 'preview' || activeOverlay === 'exit_confirm') {
-          setActiveOverlay('none');
-        } else if (activeOverlay === 'new_island') {
-          closeNewIsland();
-        } else {
-          setActiveOverlay('exit_confirm');
-        }
-        return;
-      }
-
-      if (activeOverlay === 'none' || activeOverlay === 'preview') {
-        if (e.key === 'd' || e.key === 'D') {
-          togglePreview();
-        }
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activeOverlay, closeNewIsland, exitedAtMs, togglePreview]);
-
   const handleTimeUpdate = useCallback((info: TimeInfo) => {
     setTimeInfo((prev) => {
       if (
@@ -330,6 +323,7 @@ export default function App() {
 
       if (nextIsle.totalTends === prevIsle.totalTends) {
         const waitSec = getNextChargeWaitSeconds(nextIsle, now, next.archipelagoMilestones);
+        playRechargeTapSound();
         emitFeedback({
           kind: 'tend',
           icon: 'steer',
@@ -340,6 +334,7 @@ export default function App() {
       }
 
       if (!announceMilestoneOrAdvance(prevIsle, nextIsle)) {
+        playTendSound(action);
         const gate = getLayerGateStatus(nextIsle, now);
         const developingSlot = (
           nextIsle.unlockedLayer < MAX_LAYER ? nextIsle.unlockedLayer + 1 : MAX_LAYER
@@ -408,6 +403,69 @@ export default function App() {
     [announceMilestoneOrAdvance, emitFeedback],
   );
 
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (exitedAtMs !== null) return;
+
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        if (activeOverlay === 'ecology' || activeOverlay === 'preview' || activeOverlay === 'exit_confirm') {
+          setActiveOverlay('none');
+        } else if (activeOverlay === 'new_island') {
+          closeNewIsland();
+        } else {
+          setActiveOverlay('exit_confirm');
+        }
+        return;
+      }
+
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      const inInput =
+        target?.tagName === 'INPUT' ||
+        target?.tagName === 'TEXTAREA' ||
+        target?.tagName === 'SELECT' ||
+        target?.isContentEditable;
+      if (inInput) return;
+
+      const k = e.key.toLowerCase();
+      if (activeOverlay === 'none' || activeOverlay === 'preview') {
+        if (k === 'd') {
+          togglePreview();
+          return;
+        }
+        if (k === 'v') {
+          handleToggleSoundMuted();
+          return;
+        }
+      }
+
+      if (activeOverlay === 'none') {
+        if (k === 'm') {
+          handleTend('moisture');
+        } else if (k === 's') {
+          handleTend('shelter');
+        } else if (k === 'f') {
+          handleTend('soil');
+        } else if (k === 'n') {
+          handleTend('nurture');
+        } else if (k === 'g') {
+          openEcology('layers');
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    activeOverlay,
+    closeNewIsland,
+    exitedAtMs,
+    handleTend,
+    handleToggleSoundMuted,
+    openEcology,
+    togglePreview,
+  ]);
+
   const handleChooseBranch = useCallback(
     (slot: LayerSlot, optionId: string) => {
       const prev = appStateRef.current;
@@ -418,6 +476,7 @@ export default function App() {
       }
       const opt = getOptionById(optionId);
       if (opt) {
+        playUiSteerSound();
         const label = opt.biomeForkId ? BIOME_DEFS[opt.biomeForkId].name : opt.title;
         emitFeedback(
           {
@@ -445,6 +504,7 @@ export default function App() {
         setAppState(next);
       }
       if (res.status === 'limit_reached') {
+        playBuildPlotSound('limit');
         emitFeedback({
           kind: 'tend',
           icon: 'steer',
@@ -452,6 +512,7 @@ export default function App() {
           detail: 'Remove a village building to place another',
         });
       } else if ((res.status === 'added' || res.status === 'removed') && def) {
+        playBuildPlotSound(res.status === 'added' ? 'add' : 'remove');
         emitFeedback(
           {
             kind: 'steer',
@@ -478,6 +539,7 @@ export default function App() {
       }
       const opt = getOptionById(settlementOptionId);
       if (opt) {
+        playBuildPlotSound('add');
         emitFeedback(
           {
             kind: 'steer',
@@ -503,6 +565,11 @@ export default function App() {
       const opt = getOptionById(optionId);
       const nextIsle = getActiveIsland(next);
       if (opt) {
+        if (nextIsle.unlockedLayer >= 10) {
+          playEmergeChime(10, false);
+        } else {
+          playUiSteerSound();
+        }
         emitFeedback(
           {
             kind: 'steer',
@@ -534,6 +601,7 @@ export default function App() {
       saveTerrariumState(next);
       setAppState(next);
       const nextIsle = getActiveIsland(next);
+      playObservatoryToggleSound(nextIsle.starryNightFx);
       emitFeedback(
         {
           kind: 'biome',
@@ -560,6 +628,7 @@ export default function App() {
       setPreviewStack(null);
       setPreviewBiome(null);
       setOverrideWeather(null);
+      playEmergeChime(1, false);
       emitFeedback(
         {
           kind: 'steer',
@@ -587,6 +656,7 @@ export default function App() {
     setPreviewBiome(null);
     setOverrideWeather(null);
     setHudCue(null);
+    playUiSteerSound();
   }, []);
 
   const handleDeleteIsland = useCallback(
@@ -639,6 +709,7 @@ export default function App() {
         saveTerrariumState(next);
         return next;
       });
+      playUiSteerSound();
       emitFeedback(
         {
           kind: 'steer',
@@ -831,6 +902,8 @@ export default function App() {
             onToggleDebug={togglePreview}
             onResetCamera={() => setResetCameraSignal((n) => n + 1)}
             onRequestExit={() => setActiveOverlay('exit_confirm')}
+            soundMuted={soundMuted}
+            onToggleSoundMuted={handleToggleSoundMuted}
           />
           <EcologyDrawer
             open={ecologyOpen}

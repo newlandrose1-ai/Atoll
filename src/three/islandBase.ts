@@ -30,6 +30,7 @@ import {
 export interface IslandBase {
   islandGroup: THREE.Group;
   cloudsGroup: THREE.Group;
+  triggerImpulse: (strength: number, tiltX?: number, tiltZ?: number) => void;
   update: (
     elapsed: number,
     delta: number,
@@ -441,6 +442,21 @@ export function createIslandBase(
   scene.add(islandGroup);
   scene.add(cloudsGroup);
 
+  // Subtle buoyant spring state for tactile tending / emergence / monument settle
+  let springY = 0;
+  let springVelY = 0;
+  let tiltX = 0;
+  let tiltVelX = 0;
+  let tiltZ = 0;
+  let tiltVelZ = 0;
+
+  const triggerImpulse = (strength: number, pushTiltX = 0, pushTiltZ = 0) => {
+    const clampedStrength = THREE.MathUtils.clamp(strength, -1.2, 1.2);
+    springVelY = THREE.MathUtils.clamp(springVelY - clampedStrength * 0.68, -0.85, 0.85);
+    tiltVelX = THREE.MathUtils.clamp(tiltVelX + pushTiltX * 0.09, -0.14, 0.14);
+    tiltVelZ = THREE.MathUtils.clamp(tiltVelZ + pushTiltZ * 0.09, -0.14, 0.14);
+  };
+
   const update = (
     elapsed: number,
     delta: number,
@@ -450,8 +466,36 @@ export function createIslandBase(
     droughtFactor: number,
     biomeId: BiomeId | null,
   ) => {
+    const dt = Math.min(delta, 0.05);
     const amp = reducedMotion ? 0.2 : 1.0;
     const windBoost = 1 + rainFactor * 1.05 + breezeFactor * 1.35;
+
+    if (reducedMotion) {
+      springY = 0;
+      springVelY = 0;
+      tiltX = 0;
+      tiltVelX = 0;
+      tiltZ = 0;
+      tiltVelZ = 0;
+    } else if (
+      Math.abs(springY) > 0.0001 ||
+      Math.abs(springVelY) > 0.0001 ||
+      Math.abs(tiltX) > 0.0001 ||
+      Math.abs(tiltVelX) > 0.0001 ||
+      Math.abs(tiltZ) > 0.0001 ||
+      Math.abs(tiltVelZ) > 0.0001
+    ) {
+      const stiffness = 36;
+      const damping = 7.4;
+      springVelY += (-stiffness * springY - damping * springVelY) * dt;
+      springY = THREE.MathUtils.clamp(springY + springVelY * dt, -0.22, 0.22);
+
+      tiltVelX += (-stiffness * tiltX - damping * tiltVelX) * dt;
+      tiltX = THREE.MathUtils.clamp(tiltX + tiltVelX * dt, -0.028, 0.028);
+
+      tiltVelZ += (-stiffness * tiltZ - damping * tiltVelZ) * dt;
+      tiltZ = THREE.MathUtils.clamp(tiltZ + tiltVelZ * dt, -0.028, 0.028);
+    }
 
     _colorA.copy(CLOUD_DAY_COLOR);
     if (biomeId === 'volcanic_ashland') _colorA.lerp(CLOUD_ASHLAND_COLOR, 0.55);
@@ -462,8 +506,9 @@ export function createIslandBase(
     mats.cloud.color.copy(_colorB);
     mats.cloud.opacity = THREE.MathUtils.lerp(0.9, 0.55, droughtFactor * 0.7);
 
-    islandGroup.position.y = Math.sin(elapsed * 0.82) * 0.12 * amp;
-    islandGroup.rotation.z = Math.sin(elapsed * 0.4) * 0.01 * amp;
+    islandGroup.position.y = Math.sin(elapsed * 0.82) * 0.12 * amp + springY;
+    islandGroup.rotation.x = tiltX;
+    islandGroup.rotation.z = Math.sin(elapsed * 0.4) * 0.01 * amp + tiltZ;
 
     // Subtle secondary float on satellite mini-islets
     for (let i = 0; i < floatingPebbles.length; i++) {
@@ -502,5 +547,5 @@ export function createIslandBase(
     scene.remove(cloudsGroup);
   };
 
-  return { islandGroup, cloudsGroup, update, dispose };
+  return { islandGroup, cloudsGroup, triggerImpulse, update, dispose };
 }

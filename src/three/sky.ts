@@ -413,6 +413,34 @@ export function createSkySystem(scene: THREE.Scene, _isSoftwareGl: boolean): Sky
   if (starryFxStars.instanceColor) starryFxStars.instanceColor.needsUpdate = true;
   group.add(starryFxStars);
 
+  // Subtle Shooting Star Glints (2 pooled streaks, active on clear deep night or Starry Night FX)
+  const shootGeo = new THREE.ConeGeometry(0.06, 2.8, 5);
+  shootGeo.rotateX(Math.PI / 2);
+  geometries.push(shootGeo);
+  const shootingStars = [0, 1].map((idx) => {
+    const mat = new THREE.MeshBasicMaterial({
+      color: idx === 0 ? '#fff6d8' : '#cfe5ff',
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      fog: false,
+    });
+    materials.push(mat);
+    const mesh = new THREE.Mesh(shootGeo, mat);
+    mesh.visible = false;
+    group.add(mesh);
+    return {
+      mesh,
+      mat,
+      startPos: new THREE.Vector3(idx === 0 ? -24 : 22, idx === 0 ? 31 : 28, -36),
+      endPos: new THREE.Vector3(idx === 0 ? -4 : 6, idx === 0 ? 19 : 17, -28),
+      period: idx === 0 ? 11.5 : 15.0,
+      offset: idx === 0 ? 3.2 : 9.4,
+      duration: 0.95,
+    };
+  });
+
   // Layer 10 Aurora Borealis
   const auroraGroup = new THREE.Group();
   const auroraUniformsList: Array<{
@@ -812,6 +840,29 @@ export function createSkySystem(scene: THREE.Scene, _isSoftwareGl: boolean): Sky
         starryFxStars.setMatrixAt(i, _mat4A);
       }
       starryFxStars.instanceMatrix.needsUpdate = true;
+    }
+
+    const shootAllowed =
+      !reducedMotion && rainFactor < 0.4 && (starryMix > 0.25 || nightAmount > 0.68);
+    const shootEnvelope = Math.max(starryMix, (nightAmount - 0.68) / 0.32) * (1 - rainFactor * 1.4);
+    for (let i = 0; i < shootingStars.length; i++) {
+      const sh = shootingStars[i];
+      if (!shootAllowed) {
+        sh.mesh.visible = false;
+        continue;
+      }
+      const cyclePos = ((elapsed + sh.offset) % sh.period + sh.period) % sh.period;
+      if (cyclePos < sh.duration) {
+        const p = cyclePos / sh.duration;
+        sh.mesh.visible = true;
+        sh.mesh.position.lerpVectors(sh.startPos, sh.endPos, p);
+        sh.mesh.lookAt(sh.endPos);
+        const fade = Math.sin(p * Math.PI);
+        sh.mat.opacity = fade * 0.72 * THREE.MathUtils.clamp(shootEnvelope, 0, 1);
+        sh.mesh.scale.set(1, 1, 0.65 + fade * 0.55);
+      } else {
+        sh.mesh.visible = false;
+      }
     }
 
     auroraGroup.visible = auroraFactor > 0.01 && rainFactor < 0.85;

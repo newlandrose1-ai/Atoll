@@ -83,7 +83,13 @@ export interface AtollMaterialLibrary {
   leaderRobeCream: THREE.MeshStandardMaterial;
   whiteBeard: THREE.MeshStandardMaterial;
   creekBed: THREE.MeshStandardMaterial;
+  glowHaloTexture: THREE.DataTexture;
   updateWaterTime: (elapsed: number) => void;
+  updateEnvironmentUniforms: (
+    elapsed: number,
+    windStrength: number,
+    reducedMotion: boolean,
+  ) => void;
   dispose: () => void;
 }
 
@@ -238,10 +244,37 @@ function createTileableGrainDataTexture(
   return tex;
 }
 
+function createRadialGlowDataTexture(size = 64): THREE.DataTexture {
+  const data = new Uint8Array(size * size * 4);
+  const half = (size - 1) * 0.5;
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const dx = (x - half) / half;
+      const dy = (y - half) / half;
+      const dist = Math.min(1, Math.hypot(dx, dy));
+      const falloff = Math.pow(1 - dist, 2.35);
+      const alpha = Math.max(0, Math.min(255, Math.round(falloff * 255)));
+      const idx = (y * size + x) * 4;
+      data[idx] = 255;
+      data[idx + 1] = 255;
+      data[idx + 2] = 255;
+      data[idx + 3] = alpha;
+    }
+  }
+  const tex = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.magFilter = THREE.LinearFilter;
+  tex.minFilter = THREE.LinearFilter;
+  tex.needsUpdate = true;
+  return tex;
+}
+
 export function createMaterialLibrary(isSoftwareGl: boolean): AtollMaterialLibrary {
   const allMaterials: THREE.Material[] = [];
   const allTextures: THREE.Texture[] = [];
   const waterTimeUniform = { value: 0 };
+  const windTimeUniform = { value: 0 };
+  const windStrengthUniform = { value: 0.35 };
 
   const track = <T extends THREE.Material>(mat: T): T => {
     allMaterials.push(mat);
@@ -258,6 +291,7 @@ export function createMaterialLibrary(isSoftwareGl: boolean): AtollMaterialLibra
   const soilMicroBump = trackTex(createTileableGrainDataTexture(64, 95, 185, 4817, 6, 6, false));
   const stoneRoughness = trackTex(createTileableGrainDataTexture(64, 175, 248, 7213, 4, 4, false));
   const plasterRoughness = trackTex(createTileableGrainDataTexture(64, 200, 242, 9103, 3, 3, false));
+  const glowHaloTexture = trackTex(createRadialGlowDataTexture(64));
 
   const std = (
     color: number | string,
@@ -275,14 +309,42 @@ export function createMaterialLibrary(isSoftwareGl: boolean): AtollMaterialLibra
       }),
     );
 
+  const attachFoliageWindShader = (
+    mat: THREE.MeshStandardMaterial,
+    ampScale = 1.0,
+  ): THREE.MeshStandardMaterial => {
+    mat.customProgramCacheKey = () => `atoll_wind_${ampScale.toFixed(2)}`;
+    mat.onBeforeCompile = (shader) => {
+      shader.uniforms.uWindTime = windTimeUniform;
+      shader.uniforms.uWindStrength = windStrengthUniform;
+      shader.uniforms.uWindAmp = { value: ampScale };
+      shader.vertexShader =
+        'uniform float uWindTime;\nuniform float uWindStrength;\nuniform float uWindAmp;\n' +
+        shader.vertexShader.replace(
+          '#include <begin_vertex>',
+          `
+          #include <begin_vertex>
+          float wHeightMask = smoothstep(0.06, 0.72, max(0.0, transformed.y));
+          float wPhase = transformed.x * 1.65 + transformed.z * 1.35;
+          float wOscX = sin(uWindTime * 2.05 + wPhase) + 0.35 * sin(uWindTime * 3.7 - wPhase * 1.4);
+          float wOscZ = cos(uWindTime * 1.65 + transformed.z * 1.8 - transformed.x * 0.9);
+          float wMag = uWindStrength * uWindAmp * 0.015 * wHeightMask;
+          transformed.x += wOscX * wMag;
+          transformed.z += wOscZ * wMag * 0.72;
+          `,
+        );
+    };
+    return mat;
+  };
+
   const attachWaterShader = (mat: THREE.MeshPhysicalMaterial, waveAmp: number, causticBoost: number) => {
-    mat.customProgramCacheKey = () => `atoll_water_${waveAmp.toFixed(3)}`;
+    mat.customProgramCacheKey = () => `atoll_water_v2_${waveAmp.toFixed(3)}`;
     mat.onBeforeCompile = (shader) => {
       shader.uniforms.uWaterTime = waterTimeUniform;
       shader.uniforms.uWaveAmp = { value: waveAmp };
       shader.uniforms.uCausticBoost = { value: causticBoost };
       shader.vertexShader =
-        'uniform float uWaterTime;\nuniform float uWaveAmp;\nvarying vec3 vAtollWaterPos;\n' +
+        'uniform float uWaterTime;\nuniform float uWaveAmp;\nvarying vec3 vAtollWaterPos;\nvarying vec3 vAtollWorldPos;\nvarying vec3 vAtollWorldNormal;\n' +
         shader.vertexShader.replace(
           '#include <begin_vertex>',
           `
@@ -291,17 +353,21 @@ export function createMaterialLibrary(isSoftwareGl: boolean): AtollMaterialLibra
                         + 0.45 * sin((position.x + position.z) * 10.5 - uWaterTime * 2.8);
           transformed.y += wRipple * uWaveAmp;
           vAtollWaterPos = transformed;
+          vAtollWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
+          vAtollWorldNormal = normalize(mat3(modelMatrix) * objectNormal);
           `,
         );
       shader.fragmentShader =
-        'uniform float uWaterTime;\nuniform float uCausticBoost;\nvarying vec3 vAtollWaterPos;\n' +
+        'uniform float uWaterTime;\nuniform float uCausticBoost;\nvarying vec3 vAtollWaterPos;\nvarying vec3 vAtollWorldPos;\nvarying vec3 vAtollWorldNormal;\n' +
         shader.fragmentShader.replace(
           '#include <color_fragment>',
           `
           #include <color_fragment>
           float cBand = sin(vAtollWaterPos.x * 8.2 + uWaterTime * 1.8) * cos(vAtollWaterPos.z * 7.8 - uWaterTime * 1.45);
           float shimmer = smoothstep(0.35, 0.95, abs(cBand)) * uCausticBoost;
-          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.92, 0.99, 1.0), shimmer);
+          vec3 wViewDir = normalize(cameraPosition - vAtollWorldPos);
+          float wFresnel = pow(1.0 - clamp(abs(dot(normalize(vAtollWorldNormal), wViewDir)), 0.0, 1.0), 3.0);
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.92, 0.99, 1.0), clamp(shimmer + wFresnel * 0.22, 0.0, 0.55));
           `,
         );
     };
@@ -336,18 +402,18 @@ export function createMaterialLibrary(isSoftwareGl: boolean): AtollMaterialLibra
     emissiveIntensity: 0.9,
   });
 
-  const grass = std('#7dc48d', 0.86, 0.0);
-  const sprout = std('#a6deb0', 0.76, 0.0);
-  const steppeGold = std('#dec17a', 0.88, 0.0);
+  const grass = attachFoliageWindShader(std('#7dc48d', 0.86, 0.0), 1.05);
+  const sprout = attachFoliageWindShader(std('#a6deb0', 0.76, 0.0), 1.15);
+  const steppeGold = attachFoliageWindShader(std('#dec17a', 0.88, 0.0), 1.3);
 
   const trunk = std('#9c7b67', 0.92, 0.02, { roughnessMap: stoneRoughness });
   const palmTrunk = std('#b38f72', 0.9, 0.02);
   const charredBark = std('#594b46', 0.94, 0.02);
-  const leafMint = std('#98d8aa', 0.82, 0.0);
-  const leafSage = std('#78bc8e', 0.84, 0.0);
-  const leafCypress = std('#5c9678', 0.85, 0.0);
-  const leafBlossom = std('#f3b8c8', 0.78, 0.0);
-  const heatherBloom = std('#b697d8', 0.78, 0.0);
+  const leafMint = attachFoliageWindShader(std('#98d8aa', 0.82, 0.0), 0.75);
+  const leafSage = attachFoliageWindShader(std('#78bc8e', 0.84, 0.0), 0.72);
+  const leafCypress = attachFoliageWindShader(std('#5c9678', 0.85, 0.0), 0.65);
+  const leafBlossom = attachFoliageWindShader(std('#f3b8c8', 0.78, 0.0), 0.8);
+  const heatherBloom = attachFoliageWindShader(std('#b697d8', 0.78, 0.0), 1.1);
   const reedBrown = std('#8f694f', 0.88, 0.0);
 
   const fungalCapLavender = std('#b8a4df', 0.76, 0.0);
@@ -359,10 +425,10 @@ export function createMaterialLibrary(isSoftwareGl: boolean): AtollMaterialLibra
   });
 
   const flowerColors = [
-    std('#f7a8b8', 0.72, 0.0),
-    std('#fae08c', 0.72, 0.0),
-    std('#c4b4f0', 0.72, 0.0),
-    std('#f5b092', 0.72, 0.0),
+    attachFoliageWindShader(std('#f7a8b8', 0.72, 0.0), 0.95),
+    attachFoliageWindShader(std('#fae08c', 0.72, 0.0), 0.95),
+    attachFoliageWindShader(std('#c4b4f0', 0.72, 0.0), 0.95),
+    attachFoliageWindShader(std('#f5b092', 0.72, 0.0), 0.95),
   ];
   const flowerCenter = std('#f7d06b', 0.65, 0.05);
 
@@ -540,6 +606,7 @@ export function createMaterialLibrary(isSoftwareGl: boolean): AtollMaterialLibra
   const leaderRobeCream = std('#f4ecdc', 0.85, 0.0);
   const whiteBeard = std('#f2f0eb', 0.86, 0.0);
   const creekBed = std('#7b9491', 0.88, 0.02, { roughnessMap: stoneRoughness });
+  const wheatGoldAnimated = attachFoliageWindShader(wheatGold, 1.25);
 
   return {
     soil,
@@ -615,7 +682,7 @@ export function createMaterialLibrary(isSoftwareGl: boolean): AtollMaterialLibra
     villagerSkin,
     villagerTunics,
     villagerHair,
-    wheatGold,
+    wheatGold: wheatGoldAnimated,
     plowedSoil,
     ironDark,
     templeMarble,
@@ -624,8 +691,18 @@ export function createMaterialLibrary(isSoftwareGl: boolean): AtollMaterialLibra
     leaderRobeCream,
     whiteBeard,
     creekBed,
+    glowHaloTexture,
     updateWaterTime: (elapsed: number) => {
       waterTimeUniform.value = elapsed;
+    },
+    updateEnvironmentUniforms: (
+      elapsed: number,
+      windStrength: number,
+      reducedMotion: boolean,
+    ) => {
+      waterTimeUniform.value = reducedMotion ? elapsed * 0.2 : elapsed;
+      windTimeUniform.value = reducedMotion ? 0 : elapsed;
+      windStrengthUniform.value = reducedMotion ? 0 : windStrength;
     },
     dispose: () => {
       allMaterials.forEach((m) => m.dispose());

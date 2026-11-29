@@ -198,7 +198,12 @@ export function AtollCanvas({
     const mats = createMaterialLibrary(isSoftwareGl);
     const sky = createSkySystem(scene, isSoftwareGl);
     const island = createIslandBase(scene, mats);
-    const layers = buildWorldLayers(island.islandGroup, mats, layerRef.current);
+    const layers = buildWorldLayers(
+      island.islandGroup,
+      mats,
+      layerRef.current,
+      island.triggerImpulse,
+    );
     layersCtrlRef.current = layers;
 
     if (!isSoftwareGl) {
@@ -222,6 +227,7 @@ export function AtollCanvas({
     let downX = 0;
     let downY = 0;
     let cursorIsPointer = false;
+    let lastHoverCheckMs = 0;
 
     const updatePointerNdc = (clientX: number, clientY: number) => {
       const rect = renderer.domElement.getBoundingClientRect();
@@ -250,12 +256,16 @@ export function AtollCanvas({
       raycaster.setFromCamera(pointerNdc, camera);
       const hits = raycaster.intersectObject(tapTarget, false);
       if (hits.length > 0) {
+        island.triggerImpulse(0.28);
         onTapObservatoryRef.current?.();
       }
     };
 
     const handlePointerMove = (e: PointerEvent) => {
       if (e.pointerType !== 'mouse') return;
+      const now = performance.now();
+      if (now - lastHoverCheckMs < 50) return;
+      lastHoverCheckMs = now;
       const tapTarget = layers.getObservatoryTapTarget();
       if (!tapTarget) {
         if (cursorIsPointer) {
@@ -396,7 +406,11 @@ export function AtollCanvas({
           : 0;
       starryNightFactor = THREE.MathUtils.damp(starryNightFactor, starryTarget, 3.0, delta);
 
-      mats.updateWaterTime(reducedMotionRef.current ? elapsed * 0.2 : elapsed);
+      mats.updateEnvironmentUniforms(
+        elapsed,
+        breezeFactor * 0.8 + rainFactor * 0.9 + 0.25,
+        reducedMotionRef.current,
+      );
       layers.update(
         layerRef.current,
         selectedOptionsRef.current,
@@ -410,6 +424,7 @@ export function AtollCanvas({
         droughtFactor,
         reducedMotionRef.current,
         vitalityRef.current,
+        starryNightFactor,
       );
       island.update(
         elapsed,
