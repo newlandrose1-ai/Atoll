@@ -3,6 +3,7 @@ import {
   BiomeDef,
   BiomeId,
   ConditionSnapshot,
+  ExcavationTreasureDef,
   LayerOptionDef,
   LayerSlot,
   LayerSlotMeta,
@@ -16,6 +17,60 @@ import {
   VillageBuildDef,
   VillageBuildId,
 } from '../types/world';
+
+export const EXCAVATION_INITIAL_DELAY_MS = 18_000;
+export const EXCAVATION_REVEAL_INTERVAL_MS = 2 * 3_600_000; // Every 2 hours of island time
+
+export const EXCAVATION_TREASURE_CATALOG: readonly ExcavationTreasureDef[] = [
+  {
+    id: 'amber_seal',
+    name: 'Sun-Pressed Amber Seal',
+    detail: 'Warm resin half-emerged beneath soft topsoil, holding tiny ancient pine needles.',
+    x: -1.42,
+    z: 2.35,
+    kind: 'dial',
+  },
+  {
+    id: 'celadon_shard',
+    name: 'Sea-Glazed Celadon Vessel',
+    detail: 'A smooth pastel-glazed jar rim emerging peacefully from the southern loam.',
+    x: 0.45,
+    z: 3.15,
+    kind: 'amphora',
+  },
+  {
+    id: 'basalt_dial',
+    name: 'Carved Lunar Tide-Dial',
+    detail: 'A weathered stone ring scored with twenty-nine gentle crescent notches.',
+    x: 2.85,
+    z: -0.55,
+    kind: 'compass',
+  },
+  {
+    id: 'bronze_compass',
+    name: 'Verdigris Offering Bowl',
+    detail: 'A patina-softened bronze bowl resting undisturbed in the western meadow.',
+    x: -3.65,
+    z: 0.25,
+    kind: 'bowl',
+  },
+  {
+    id: 'spiral_ammonite',
+    name: 'Opaline Spiral Fossil',
+    detail: 'An ancient pearled spiral shell revealed along the eastern terrace edge.',
+    x: 3.45,
+    z: 2.45,
+    kind: 'ammonite',
+  },
+  {
+    id: 'quartz_prism',
+    name: 'Sunglow Quartz Stone',
+    detail: 'A tranquil faceted crystal wedge resting beside northern roots.',
+    x: -0.45,
+    z: -2.95,
+    kind: 'prism',
+  },
+];
 
 export const MIN_LAYER: LayerSlot = 1;
 export const MAX_LAYER: LayerSlot = 10;
@@ -347,9 +402,9 @@ export const LAYER_SLOTS: readonly LayerSlotMeta[] = [
   {
     slot: 10,
     name: 'Unique Landmark',
-    purpose: 'Crown the mature island with 1 of 3 late-game monuments',
-    enablesSummary: 'Choose Windmill, Observatory, or Sanctuary Temple (1 per island)',
-    visualSign: 'Farmland & creek, starry sky islets, or radiant temple & elder appear',
+    purpose: 'Crown the mature island with 1 of 6 late-game landmarks',
+    enablesSummary: 'Choose Windmill, Observatory, Sanctuary Temple, Excavation, Bell Tower, or Tide Gate (1 per island)',
+    visualSign: 'Farmlands, starry orbits, cloister aura, buried monolith, carillon spire, or moon tidal pool appear',
   },
 ];
 
@@ -1079,6 +1134,78 @@ export const LAYER_CATALOG: readonly LayerOptionDef[] = [
     enablesNote:
       'Emits a persistent soft aura (deepening at dusk and night) and welcomes the unique elder villager with cane and beard.',
     visualModuleId: 'legacy_temple',
+    techEra: 'medieval',
+  },
+  {
+    id: 'legacy_excavation',
+    slot: 10,
+    stack: 'shared',
+    allowedBiomes: 'all',
+    requiresAny: [
+      'settle_garden_hall',
+      'settle_marsh_docks',
+      'settle_palisade_camp',
+      'settle_stone_bastion',
+      'settle_hunter_outpost',
+      'settle_smithy_hamlet',
+    ],
+    conditionPreference: { idealShelter: 54, idealFertility: 58 },
+    title: 'Excavation · Monolith & Relics',
+    subtitle:
+      'Partially buried ancient monolith rising from calm dig mounds, slowly uncovering half-buried island treasures',
+    ecologyNote:
+      'Unique Building (1/1): Quiet monolithic stela anchored by survey twine and weathered earth mounds.',
+    enablesNote:
+      'Periodically uncovers small half-buried ancient objects across the island with peaceful Chronicle notes.',
+    visualModuleId: 'legacy_excavation',
+    techEra: 'medieval',
+  },
+  {
+    id: 'legacy_bell_tower',
+    slot: 10,
+    stack: 'shared',
+    allowedBiomes: 'all',
+    requiresAny: [
+      'settle_garden_hall',
+      'settle_marsh_docks',
+      'settle_palisade_camp',
+      'settle_stone_bastion',
+      'settle_hunter_outpost',
+      'settle_smithy_hamlet',
+    ],
+    conditionPreference: { idealShelter: 62, idealMoisture: 55 },
+    title: 'Bell Tower · Carillon & Calm',
+    subtitle:
+      'Tall stone & timber spire housing soft-glowing carillon bells that sway in the breeze and chime quietly each hour',
+    ecologyNote:
+      'Unique Building (1/1): Slender skyline belfry with warm dusk lantern light and five gentle bronze bells.',
+    enablesNote:
+      'Rings muted ambient chimes on the hour and lengthens tend recharge intervals by 25% for unhurried pacing.',
+    visualModuleId: 'legacy_bell_tower',
+    techEra: 'medieval',
+  },
+  {
+    id: 'legacy_tide_gate',
+    slot: 10,
+    stack: 'shared',
+    allowedBiomes: 'all',
+    requiresAny: [
+      'settle_garden_hall',
+      'settle_marsh_docks',
+      'settle_palisade_camp',
+      'settle_stone_bastion',
+      'settle_hunter_outpost',
+      'settle_smithy_hamlet',
+    ],
+    conditionPreference: { idealMoisture: 72, idealShelter: 56 },
+    title: 'Tide Gate · Moon Tidal Pool',
+    subtitle:
+      'Circular stone moon basin rising and ebbing with real-time lunar tides and glowing with night bioluminescence',
+    ecologyNote:
+      'Unique Building (1/1): Wide stepped stone basin framed by a crescent arch tuned to your device moon phase.',
+    enablesNote:
+      'Adds a gentle real-time moisture buffer (strongest in coastal marshes) and bioluminescent night glow.',
+    visualModuleId: 'legacy_tide_gate',
     techEra: 'medieval',
   },
 ];

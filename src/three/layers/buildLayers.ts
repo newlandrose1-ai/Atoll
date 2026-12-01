@@ -128,6 +128,7 @@ export interface LayersController {
     nowMs?: number,
     overrideHours?: number | null,
     conditions?: ConditionSnapshot,
+    revealedExcavationIds?: readonly string[],
   ) => void;
   dispose: () => void;
 }
@@ -174,6 +175,9 @@ const MODULE_SLOTS: Record<string, LayerSlot> = {
   legacy_windmill_festival: 10,
   legacy_stone_observatory: 10,
   legacy_temple: 10,
+  legacy_excavation: 10,
+  legacy_bell_tower: 10,
+  legacy_tide_gate: 10,
 };
 
 function getAnchorForCue(
@@ -657,6 +661,7 @@ export function buildWorldLayers(
     nowMs: number = Date.now(),
     overrideHours: number | null = null,
     conditions?: ConditionSnapshot,
+    revealedExcavationIds: readonly string[] = [],
   ) => {
     const dt = Math.min(delta, 0.08);
     const animAmp = reducedMotion ? 0 : 1.0;
@@ -987,6 +992,24 @@ export function buildWorldLayers(
 
         tintTmp.copy(WM_WATER_BY_BIOME.temperate_grove).lerp(WM_WATER_BY_BIOME[bId], biomeFactor);
         wb.creekWaterMat.color.copy(tintTmp).lerp(DROUGHT_WATER_COLOR, droughtFactor * 0.35);
+      }
+
+      if (fauna.excavationAnim) {
+        _colorB.copy(TEMPERATE_SOIL_COLOR);
+        if (biomeId === 'coastal_marsh') _colorB.lerp(MARSH_SOIL_COLOR, biomeFactor);
+        else if (biomeId === 'volcanic_ashland') _colorB.lerp(ASHLAND_SOIL_COLOR, biomeFactor);
+        else if (biomeId === 'dry_steppe') _colorB.lerp(STEPPE_SOIL_COLOR, biomeFactor);
+        else if (biomeId === 'fungal_hollow') _colorB.lerp(FUNGAL_SOIL_COLOR, biomeFactor);
+        fauna.excavationAnim.moundMat.color
+          .copy(_colorB)
+          .lerp(DROUGHT_SOIL_COLOR, droughtFactor * 0.55);
+      }
+
+      if (fauna.moonPoolAnim) {
+        tintTmp.copy(HEALTHY_GRASS_COLOR).lerp(bGrass, biomeFactor);
+        fauna.moonPoolAnim.bankTrimMat.color
+          .copy(tintTmp)
+          .lerp(DROUGHT_GRASS_COLOR, droughtFactor * 0.5);
       }
     }
 
@@ -1615,6 +1638,118 @@ export function buildWorldLayers(
           ta.motes.setMatrixAt(m, _mat4A);
         }
         ta.motes.instanceMatrix.needsUpdate = true;
+      }
+
+      if (fauna.excavationAnim && allModules['legacy_excavation']?.visible) {
+        const ea = fauna.excavationAnim;
+        ea.inlayMat.emissiveIntensity =
+          (0.35 + nightAmount * 0.72) * (0.9 + 0.1 * Math.sin(elapsed * 1.4 * animAmp));
+
+        const exMoteLimit = Math.max(3, Math.round(ea.moteSpecs.length * particleDensity));
+        ea.motes.visible = particleDensity > 0.12 && rainFactor < 0.75;
+        if (ea.motes.visible) {
+          ea.motes.count = exMoteLimit;
+          ea.moteMat.opacity = (0.28 + nightAmount * 0.36) * (1 - rainFactor * 0.6);
+          _quatA.identity();
+          for (let i = 0; i < exMoteLimit; i++) {
+            const ms = ea.moteSpecs[i];
+            const ang = ms.angle + elapsed * ms.speed * animAmp;
+            const mx = Math.cos(ang) * ms.radius;
+            const mz = Math.sin(ang) * ms.radius;
+            const my = ms.baseY + Math.sin(elapsed * 1.35 * animAmp + ms.phase) * 0.12;
+            const s = 0.7 + 0.3 * Math.sin(elapsed * 2.1 * animAmp + ms.phase);
+            _vec3A.set(mx, my, mz);
+            _vec3B.set(s, s, s);
+            _mat4A.compose(_vec3A, _quatA, _vec3B);
+            ea.motes.setMatrixAt(i, _mat4A);
+          }
+          ea.motes.instanceMatrix.needsUpdate = true;
+        }
+
+        for (let t = 0; t < ea.treasures.length; t++) {
+          const tr = ea.treasures[t];
+          let isRevealed = false;
+          for (let r = 0; r < revealedExcavationIds.length; r++) {
+            if (revealedExcavationIds[r] === tr.id) {
+              isRevealed = true;
+              break;
+            }
+          }
+          const targetY = isRevealed ? tr.revealedY : tr.concealedY;
+          tr.objectPivot.position.y = reducedMotion
+            ? targetY
+            : THREE.MathUtils.damp(tr.objectPivot.position.y, targetY, 4.2, dt);
+          const glintPulse = 0.65 + 0.35 * Math.sin(elapsed * 2.2 * animAmp + tr.sparklePhase);
+          const glintOpacity = isRevealed ? (0.22 + nightAmount * 0.32) * glintPulse : 0;
+          tr.sparkleMat.opacity = glintOpacity;
+          tr.sparkleSprite.visible = glintOpacity > 0.02;
+          if (tr.sparkleSprite.visible) {
+            tr.sparkleSprite.scale.setScalar(0.36 + 0.12 * glintPulse);
+          }
+        }
+      }
+
+      if (fauna.carillonAnim && allModules['legacy_bell_tower']?.visible) {
+        const ca = fauna.carillonAnim;
+        const swingAmp = (0.045 + breezeFactor * 0.04 + bellChimeImpulse * 0.26) * animAmp;
+        for (let i = 0; i < ca.bells.length; i++) {
+          const b = ca.bells[i];
+          b.pivot.rotation.z =
+            Math.sin(elapsed * (3.2 + bellChimeImpulse * 2.0) + b.phase) *
+            swingAmp *
+            b.swayWeight;
+        }
+        ca.glowMat.opacity =
+          (0.14 + nightAmount * 0.3 + bellChimeImpulse * 0.35) *
+          (0.9 + 0.1 * Math.sin(elapsed * 1.6 * animAmp));
+        ca.glowSprite.scale.setScalar(1.25 + nightAmount * 0.24 + bellChimeImpulse * 0.42);
+      }
+
+      if (fauna.moonPoolAnim && allModules['legacy_tide_gate']?.visible) {
+        const mp = fauna.moonPoolAnim;
+        const tide = getMoonTideInfo(nowMs, overrideHours);
+        const waterY = THREE.MathUtils.lerp(mp.waterMinY, mp.waterMaxY, tide.tideLevel);
+        mp.waterMesh.position.y = waterY;
+        mp.rippleMesh.position.y = waterY + 0.024;
+        const mpRippleScale = 0.88 + 0.16 * Math.sin(elapsed * 1.35 * animAmp);
+        mp.rippleMesh.scale.setScalar(mpRippleScale);
+        mp.rippleMat.opacity =
+          (0.18 + tide.tideLevel * 0.24 + nightAmount * 0.18) * (reducedMotion ? 0.8 : 1);
+
+        const marshBoost = biomeId === 'coastal_marsh' ? 1.25 : 1.0;
+        const nightGlow = THREE.MathUtils.smoothstep(nightAmount, 0.16, 0.85);
+        mp.runeGlowMat.emissiveIntensity =
+          (0.18 + nightGlow * (0.78 + tide.tideLevel * 0.55) * marshBoost) *
+          (0.9 + 0.1 * Math.sin(elapsed * 1.8 * animAmp));
+        mp.glowMat.opacity =
+          (0.08 + nightGlow * (0.28 + tide.tideLevel * 0.2) * marshBoost) *
+          (0.92 + 0.08 * Math.sin(elapsed * 1.5 * animAmp));
+        mp.glowSprite.scale.setScalar(1.6 + nightGlow * 0.5 + tide.tideLevel * 0.28);
+
+        const mpActive = Math.max(4, Math.round(mp.moteSpecs.length * particleDensity));
+        mp.motes.visible = nightGlow > 0.03 && particleDensity > 0.15;
+        if (mp.motes.visible) {
+          mp.motes.count = mpActive;
+          mp.moteMat.opacity = Math.min(
+            0.92,
+            nightGlow * (0.45 + tide.tideLevel * 0.4) * marshBoost,
+          );
+          _quatA.identity();
+          for (let i = 0; i < mpActive; i++) {
+            const ms = mp.moteSpecs[i];
+            const ang = ms.angle + elapsed * ms.speed * animAmp;
+            const mx = Math.cos(ang) * ms.radius;
+            const mz = Math.sin(ang) * ms.radius;
+            const bob = Math.sin(elapsed * 1.8 * animAmp + ms.angle * 2) * 0.045 * animAmp;
+            const my = waterY + 0.06 + ms.baseY + bob;
+            const s = 0.72 + 0.32 * Math.sin(elapsed * 3.1 * animAmp + ms.angle);
+            _vec3A.set(mx, my, mz);
+            _vec3B.set(s, s, s);
+            _mat4A.compose(_vec3A, _quatA, _vec3B);
+            mp.motes.setMatrixAt(i, _mat4A);
+          }
+          mp.motes.instanceMatrix.needsUpdate = true;
+        }
       }
     }
 

@@ -802,31 +802,35 @@ export function playSubIslandSound(kind: 'unlock' | 'grow' | 'remove' | 'relic' 
   }
 }
 
-export function playBellTowerChime(hourChimeCount = 1): void {
+export function playBellTowerChime(hourChimeCount = 1, isCarillon = false): void {
   if (isSoundMuted()) return;
-  const tolls = Math.max(1, Math.min(3, Math.round(hourChimeCount)));
+  const tolls = Math.max(1, Math.min(isCarillon ? 4 : 3, Math.round(hourChimeCount + (isCarillon ? 1 : 0))));
   // Warm bronze belfry bells: fifth-octave partial + gentle overtone shimmer
-  const baseNotes = [392.0, 523.25, 587.33];
+  const baseNotes = isCarillon
+    ? [392.0, 493.88, 587.33, 659.25, 783.99]
+    : [392.0, 523.25, 587.33];
+  const peakGain = isCarillon ? 0.056 : 0.072;
+  const decaySec = isCarillon ? 1.85 : 1.55;
   for (let i = 0; i < tolls; i++) {
     const hz = baseNotes[i % baseNotes.length];
-    const delay = i * 0.48;
+    const delay = i * (isCarillon ? 0.42 : 0.48);
     playTone(hz, {
       type: 'sine',
       overtoneType: 'triangle',
       overtoneRatio: 2.008,
-      overtoneLevel: 0.14,
+      overtoneLevel: isCarillon ? 0.12 : 0.14,
       delay,
-      attack: 0.018,
-      decay: 1.55,
-      peak: 0.072,
+      attack: 0.02,
+      decay: decaySec,
+      peak: peakGain,
     });
     playTone(hz * 1.498, {
       type: 'sine',
       overtoneLevel: 0,
       delay: delay + 0.01,
-      attack: 0.012,
+      attack: 0.014,
       decay: 0.95,
-      peak: 0.028,
+      peak: isCarillon ? 0.022 : 0.028,
     });
   }
 }

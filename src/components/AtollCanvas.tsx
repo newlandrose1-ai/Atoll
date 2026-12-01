@@ -62,6 +62,7 @@ interface AtollCanvasProps {
   villageBuilds: readonly VillageBuildId[];
   starryNightFx: boolean;
   grownSubIslands?: readonly SubIslandId[];
+  revealedExcavationIds?: readonly string[];
   focusSubIslandId?: SubIslandId | null;
   biomeId: BiomeId | null;
   weather: WeatherState;
@@ -116,6 +117,7 @@ export function AtollCanvas({
   villageBuilds,
   starryNightFx,
   grownSubIslands = [],
+  revealedExcavationIds = [],
   focusSubIslandId = null,
   biomeId,
   weather,
@@ -182,6 +184,9 @@ export function AtollCanvas({
 
   const grownSubIslandsRef = useRef(grownSubIslands);
   grownSubIslandsRef.current = grownSubIslands;
+
+  const revealedExcavationIdsRef = useRef(revealedExcavationIds);
+  revealedExcavationIdsRef.current = revealedExcavationIds;
 
   const focusSubIslandIdRef = useRef(focusSubIslandId);
   focusSubIslandIdRef.current = focusSubIslandId;
@@ -1060,6 +1065,7 @@ export function AtollCanvas({
         Date.now(),
         override,
         conditionsRef.current,
+        revealedExcavationIdsRef.current,
       );
       if (holdCandidate !== null && draggingRelicPointerId === null) {
         const progress = THREE.MathUtils.clamp(

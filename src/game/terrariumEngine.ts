@@ -1,6 +1,9 @@
 import {
   ARCHIPELAGO_PERKS,
   BIOME_DEFS,
+  EXCAVATION_INITIAL_DELAY_MS,
+  EXCAVATION_REVEAL_INTERVAL_MS,
+  EXCAVATION_TREASURE_CATALOG,
   getCompatibleOptionsForSlot,
   getDefaultVillageBuilds,
   getMaxSubIslands,
@@ -100,11 +103,15 @@ export function getTendRechargeIntervalMs(
   archipelagoMilestones: readonly string[] = [],
   villageBuilds: readonly VillageBuildId[] = [],
   unlockedLayer: LayerSlot = 1,
+  selectedOptions?: Partial<Record<LayerSlot, string>>,
 ): number {
   let interval = hasPerk(archipelagoMilestones, 'perk_swift_awakening')
     ? Math.round(TEND_RECHARGE_MS * 0.75)
     : TEND_RECHARGE_MS;
-  if (unlockedLayer >= 9 && villageBuilds.includes('bell_tower')) {
+  const hasBellTower =
+    (unlockedLayer >= 9 && villageBuilds.includes('bell_tower')) ||
+    (unlockedLayer >= 10 && selectedOptions?.[10] === 'legacy_bell_tower');
+  if (hasBellTower) {
     interval = Math.round(interval * 1.25);
   }
   return interval;
@@ -126,6 +133,7 @@ export function syncTendCharges(
     archipelagoMilestones,
     island.villageBuilds,
     island.unlockedLayer,
+    island.selectedOptions,
   );
   const elapsed = Math.max(0, nowMs - lastAt);
   const gained = Math.floor(elapsed / interval);
@@ -156,6 +164,7 @@ export function getNextChargeWaitSeconds(
     archipelagoMilestones,
     island.villageBuilds,
     island.unlockedLayer,
+    island.selectedOptions,
   );
   const elapsed = Math.max(0, nowMs - (island.lastTendChargeAt ?? nowMs));
   const remainingMs = Math.max(0, interval - (elapsed % interval));
@@ -208,9 +217,13 @@ export function getAmbientTargets(
   let moisture = base.moisture;
   let fertility = base.fertility;
 
-  if (unlockedLayer >= 9 && villageBuilds.includes('tide_gate')) {
+  const hasTideGate =
+    (unlockedLayer >= 9 && villageBuilds.includes('tide_gate')) ||
+    (unlockedLayer >= 10 && selectedOptions?.[10] === 'legacy_tide_gate');
+  if (hasTideGate) {
     const tide = getMoonTideInfo(nowMs, overrideHours);
-    const tideBuffer = 4 + (tide.tideLevel - 0.5) * 3;
+    const coastalBonus = biomeId === 'coastal_marsh' ? 1.5 : 0;
+    const tideBuffer = 4 + coastalBonus + (tide.tideLevel - 0.5) * 3;
     moisture = clampStat(moisture + tideBuffer);
   }
 
@@ -759,6 +772,7 @@ export function createIsland(options?: {
     starryNightFx: false,
     maxLayerThrivingMs: 0,
     grownSubIslands: [],
+    excavationState: { lastRevealAtMs: 0, revealedIds: [] },
     conditions,
     weather: deriveWeatherState(conditions, null, null, null, nowMs, seed, 0),
     weatherBoostUntilMs: null,
@@ -844,6 +858,11 @@ function unlockGatedLayers(
         ? getDefaultVillageBuilds(chosen.id, current.seed).slice(0, VILLAGE_BUILD_LIMIT)
         : current.villageBuilds;
 
+    const nextExcavationState =
+      nextSlot === MAX_LAYER && chosen.id === 'legacy_excavation' && !current.excavationState
+        ? { lastRevealAtMs: eventTimeMs, revealedIds: [] }
+        : current.excavationState;
+
     current = {
       ...current,
       biomeId: nextBiomeId,
@@ -851,6 +870,7 @@ function unlockGatedLayers(
       selectedOptions: nextSelected,
       queuedBranchChoices: nextQueued,
       villageBuilds: nextVillageBuilds,
+      excavationState: nextExcavationState,
       lastLayerAdvancedAt: eventTimeMs,
       chronicle: nextChronicle,
     };
@@ -909,7 +929,9 @@ export function advanceIslandByTime(
     chargeSynced.selectedOptions,
   );
   const hasTideGate =
-    chargeSynced.unlockedLayer >= 9 && chargeSynced.villageBuilds.includes('tide_gate');
+    (chargeSynced.unlockedLayer >= 9 && chargeSynced.villageBuilds.includes('tide_gate')) ||
+    (chargeSynced.unlockedLayer >= 10 &&
+      chargeSynced.selectedOptions[10] === 'legacy_tide_gate');
   const hasWindmill =
     chargeSynced.unlockedLayer >= 10 &&
     chargeSynced.selectedOptions[10] === 'legacy_windmill_festival';
@@ -1067,10 +1089,48 @@ export function advanceIslandByTime(
     }
   }
 
+  let nextExcavationState = chargeSynced.excavationState;
+  if (
+    chargeSynced.unlockedLayer >= MAX_LAYER &&
+    chargeSynced.selectedOptions[10] === 'legacy_excavation'
+  ) {
+    const existingIds = nextExcavationState?.revealedIds ?? [];
+    const lastRevAt = nextExcavationState?.lastRevealAtMs ?? nowMs;
+    if (existingIds.length < EXCAVATION_TREASURE_CATALOG.length) {
+      const waitMs =
+        existingIds.length === 0 ? EXCAVATION_INITIAL_DELAY_MS : EXCAVATION_REVEAL_INTERVAL_MS;
+      if (lastRevAt === 0) {
+        nextExcavationState = { lastRevealAtMs: nowMs, revealedIds: existingIds };
+      } else if (nowMs - lastRevAt >= waitMs) {
+        const nextTreasure = EXCAVATION_TREASURE_CATALOG.find(
+          (t) => !existingIds.includes(t.id),
+        );
+        if (nextTreasure) {
+          nextExcavationState = {
+            lastRevealAtMs: nowMs,
+            revealedIds: [...existingIds, nextTreasure.id],
+          };
+          const findEntry: ChronicleEntry = {
+            id: `excav_${nowMs}_${nextTreasure.id}`,
+            timestampMs: nowMs,
+            slot: MAX_LAYER,
+            title: `Half-Buried Find · ${nextTreasure.name}`,
+            detail: nextTreasure.detail,
+            kind: 'milestone',
+          };
+          nextChronicle = [findEntry, ...nextChronicle].slice(0, 40);
+        }
+      }
+    } else if (!nextExcavationState) {
+      nextExcavationState = { lastRevealAtMs: nowMs, revealedIds: existingIds };
+    }
+  }
+
   let updated: TerrariumIslandState = {
     ...chargeSynced,
     growthPoints: Math.round(nextGrowth * 100) / 100,
     maxLayerThrivingMs: nextThrivingMs,
+    excavationState: nextExcavationState,
     conditions: nextConditions,
     weather: nextWeather,
     weatherBoostUntilMs: clearedBoost,
@@ -1245,6 +1305,12 @@ export function selectUniqueMonument(
       'Stone and timber arches now crown the terrace, lifting the orbital sub-island cap to 4 and awakening soft night starlight particles.',
     legacy_temple:
       'An arched pastel cloister now radiates a persistent calm aura while a robed elder walks beside the lotus courtyard.',
+    legacy_excavation:
+      'A weathered carved monolith now rises from quiet earth mounds, gradually revealing half-buried relics tucked into the island soil.',
+    legacy_bell_tower:
+      'A slender stone-and-timber carillon spire now marks the turning hour with soft muted bells and unhurried tend pacing.',
+    legacy_tide_gate:
+      'A circular limestone moon pool now rises and ebbs with the real-world lunar tide, brightening with soft bioluminescence after dusk.',
   };
 
   const entry: ChronicleEntry = {
@@ -1257,6 +1323,14 @@ export function selectUniqueMonument(
   };
 
   const nextChronicle: ChronicleEntry[] = [entry, ...island.chronicle].slice(0, 40);
+  const existingExcav = island.excavationState ?? { lastRevealAtMs: 0, revealedIds: [] };
+  const nextExcav =
+    optionId === 'legacy_excavation'
+      ? {
+          lastRevealAtMs: existingExcav.lastRevealAtMs > 0 ? existingExcav.lastRevealAtMs : nowMs,
+          revealedIds: existingExcav.revealedIds,
+        }
+      : island.excavationState;
 
   return ensureValidRelicPosition({
     ...island,
@@ -1265,6 +1339,7 @@ export function selectUniqueMonument(
       10: optionId,
     },
     starryNightFx: optionId === 'legacy_stone_observatory' ? island.starryNightFx : false,
+    excavationState: nextExcav,
     chronicle: nextChronicle,
   });
 }

@@ -285,12 +285,23 @@ export function resolveRelicPosition(
     }
   }
 
-  // Layer 10 Monument Sanctuary + Windmill Farmlands/Creek
+  // Layer 10 Monument Sanctuary + Windmill Farmlands/Creek + Excavation Dig Spots
   const hasWindmill = ctx.layer >= 10 && ctx.monumentOptionId === 'legacy_windmill_festival';
+  const hasExcavation = ctx.layer >= 10 && ctx.monumentOptionId === 'legacy_excavation';
   if (ctx.layer >= 10) {
-    disks.push([-2.75, -2.05, 1.08]);
+    disks.push([-2.75, -2.05, 1.12]);
     if (hasWindmill) {
       disks.push([-2.72, 2.65, 0.78], [0.32, 3.65, 0.78], [-1.85, -1.28, 0.36]);
+    }
+    if (hasExcavation) {
+      disks.push(
+        [-1.42, 2.35, 0.34],
+        [0.45, 3.15, 0.34],
+        [2.85, -0.55, 0.34],
+        [-3.65, 0.25, 0.34],
+        [3.45, 2.45, 0.34],
+        [-0.45, -2.95, 0.34],
+      );
     }
   }
 

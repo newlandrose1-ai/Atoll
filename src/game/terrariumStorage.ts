@@ -1,4 +1,5 @@
 import {
+  EXCAVATION_TREASURE_CATALOG,
   getDefaultVillageBuilds,
   getMaxSubIslands,
   getOptionById,
@@ -22,6 +23,7 @@ import {
 import {
   BiomeId,
   ConditionSnapshot,
+  IslandExcavationState,
   LayerSlot,
   StackId,
   StartingRelicId,
@@ -162,6 +164,38 @@ function sanitizeStartingRelic(rawRelic: unknown, seed: number): StartingRelicId
   return STARTING_RELIC_CATALOG[Math.abs(seed) % STARTING_RELIC_CATALOG.length].id;
 }
 
+const VALID_EXCAVATION_IDS = new Set(EXCAVATION_TREASURE_CATALOG.map((t) => t.id));
+
+function sanitizeExcavationState(
+  raw: unknown,
+  nowMs: number,
+  selectedMonument?: string,
+): IslandExcavationState {
+  if (!raw || typeof raw !== 'object') {
+    return {
+      lastRevealAtMs: selectedMonument === 'legacy_excavation' ? nowMs : 0,
+      revealedIds: [],
+    };
+  }
+  const obj = raw as { lastRevealAtMs?: unknown; revealedIds?: unknown };
+  const lastRevealAtMs =
+    typeof obj.lastRevealAtMs === 'number' && Number.isFinite(obj.lastRevealAtMs) && obj.lastRevealAtMs >= 0
+      ? obj.lastRevealAtMs
+      : selectedMonument === 'legacy_excavation'
+        ? nowMs
+        : 0;
+  const revealedIds: string[] = [];
+  if (Array.isArray(obj.revealedIds)) {
+    for (let i = 0; i < obj.revealedIds.length; i++) {
+      const id = obj.revealedIds[i];
+      if (typeof id === 'string' && VALID_EXCAVATION_IDS.has(id) && !revealedIds.includes(id)) {
+        revealedIds.push(id);
+      }
+    }
+  }
+  return { lastRevealAtMs, revealedIds };
+}
+
 function sanitizeSubIslands(
   rawSubs: unknown,
   unlockedLayer: LayerSlot,
@@ -276,6 +310,12 @@ function sanitizeIsland(
     monumentOptionId: selectedOptions[10],
   });
 
+  const excavationState = sanitizeExcavationState(
+    (raw as { excavationState?: unknown }).excavationState,
+    nowMs,
+    selectedOptions[10],
+  );
+
   return {
     islandId: typeof raw.islandId === 'string' && raw.islandId ? raw.islandId : fallback.islandId,
     islandName:
@@ -303,6 +343,7 @@ function sanitizeIsland(
     starryNightFx,
     maxLayerThrivingMs,
     grownSubIslands,
+    excavationState,
     conditions: sanitizeConditions(raw.conditions, fallback.conditions),
     weather: sanitizeWeather(raw.weather),
     weatherBoostUntilMs:

@@ -245,9 +245,13 @@ export function AtollHud({
     : null;
   const nextChargeWait = getNextChargeWaitSeconds(island, nowMs, archipelagoMilestones);
   const isRechargingAll = island.tendCharges < 1;
-  const hasBellTower = displayLayer >= 9 && villageBuilds.includes('bell_tower');
+  const hasBellTower =
+    (displayLayer >= 9 && villageBuilds.includes('bell_tower')) ||
+    (displayLayer >= 10 && displayOptions[10] === 'legacy_bell_tower');
   const hasMossLibrary = displayLayer >= 9 && villageBuilds.includes('moss_library');
-  const hasTideGate = displayLayer >= 9 && villageBuilds.includes('tide_gate');
+  const hasTideGate =
+    (displayLayer >= 9 && villageBuilds.includes('tide_gate')) ||
+    (displayLayer >= 10 && displayOptions[10] === 'legacy_tide_gate');
   const villageLimit = getVillageBuildLimit(displayLayer >= 9 ? villageBuilds : []);
   const maxSubIslands = getMaxSubIslands({
     unlockedLayer: displayLayer,

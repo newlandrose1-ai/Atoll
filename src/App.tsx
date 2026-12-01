@@ -28,6 +28,7 @@ import { ExitConfirmDialog, ExitedRestingScreen } from './components/ExitScreen'
 import { NewIslandModal } from './components/NewIslandModal';
 import {
   BIOME_DEFS,
+  EXCAVATION_TREASURE_CATALOG,
   getDefaultVillageBuilds,
   getMaxSubIslands,
   getOptionById,
@@ -351,6 +352,29 @@ export default function App() {
               detail: def.subtitle,
             },
             { kind: 'milestone', biomeId: def.biomeId },
+          );
+          return true;
+        }
+      }
+      if (
+        (nextIsle.excavationState?.revealedIds.length ?? 0) >
+        (prevIsle.excavationState?.revealedIds.length ?? 0)
+      ) {
+        const prevRevealed = new Set(prevIsle.excavationState?.revealedIds ?? []);
+        const newFindId = nextIsle.excavationState?.revealedIds.find(
+          (id) => !prevRevealed.has(id),
+        );
+        const def = EXCAVATION_TREASURE_CATALOG.find((t) => t.id === newFindId);
+        if (def) {
+          playSubIslandSound('relic');
+          emitFeedback(
+            {
+              kind: 'milestone',
+              icon: 'milestone',
+              title: `Half-Buried Find · ${def.name}`,
+              detail: def.detail,
+            },
+            { kind: 'steer', slot: 10 },
           );
           return true;
         }
@@ -1171,8 +1195,11 @@ export default function App() {
   const unlockedPerks = getUnlockedPerks(appState.archipelagoMilestones);
 
   // Bell Tower hourly gentle ambient chime & belfry swing
+  const hasCarillonLandmark =
+    displayLayer >= 10 && displayOptions[10] === 'legacy_bell_tower';
   const hasBellTowerActive =
-    displayLayer >= 9 && displayVillageBuilds.includes('bell_tower');
+    (displayLayer >= 9 && displayVillageBuilds.includes('bell_tower')) ||
+    hasCarillonLandmark;
   const lastBellHourRef = useRef<{ islandId: string; hour: number } | null>(null);
   const wholeHourNow = Math.floor(timeInfo.hoursFloat);
 
@@ -1190,7 +1217,7 @@ export default function App() {
       lastBellHourRef.current = { islandId: activeIsland.islandId, hour: wholeHourNow };
       if (hasBellTowerActive) {
         const chimes = wholeHourNow % 12 === 0 ? 3 : wholeHourNow % 3 === 0 ? 2 : 1;
-        playBellTowerChime(chimes);
+        playBellTowerChime(chimes, hasCarillonLandmark);
         setBellChimeSignal((n) => n + 1);
         setHudCue((cur) => {
           if (cur && (cur.kind === 'emerge' || cur.kind === 'biome' || cur.kind === 'milestone')) {
@@ -1207,13 +1234,13 @@ export default function App() {
             seq,
             kind: 'steer',
             icon: 'nurture',
-            title: 'Bell Tower Chimes',
+            title: hasCarillonLandmark ? 'Carillon Chimes' : 'Bell Tower Chimes',
             detail: 'Soft belfry tones mark the turning hour',
           };
         });
       }
     }
-  }, [activeIsland.islandId, exitedAtMs, hasBellTowerActive, wholeHourNow]);
+  }, [activeIsland.islandId, exitedAtMs, hasBellTowerActive, hasCarillonLandmark, wholeHourNow]);
 
   const cosmicIslands = useMemo<CosmicIslandSummary[]>(
     () =>
@@ -1271,6 +1298,7 @@ export default function App() {
             villageBuilds={displayVillageBuilds}
             starryNightFx={activeIsland.starryNightFx}
             grownSubIslands={activeIsland.grownSubIslands}
+            revealedExcavationIds={activeIsland.excavationState?.revealedIds ?? []}
             focusSubIslandId={effectiveFocusSubIslandId}
             biomeId={displayBiomeId}
             weather={activeWeather}

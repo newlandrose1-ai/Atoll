@@ -232,6 +232,20 @@ export interface IslandHealthSummary {
   score: number; // 0 - 100
 }
 
+export interface ExcavationTreasureDef {
+  id: string;
+  name: string;
+  detail: string;
+  x: number;
+  z: number;
+  kind: 'amphora' | 'dial' | 'bowl' | 'compass' | 'ammonite' | 'prism';
+}
+
+export interface IslandExcavationState {
+  lastRevealAtMs: number;
+  revealedIds: string[];
+}
+
 export interface TerrariumIslandState {
   islandId: string;
   islandName: string;
@@ -252,6 +266,7 @@ export interface TerrariumIslandState {
   starryNightFx: boolean;
   maxLayerThrivingMs: number;
   grownSubIslands: SubIslandId[];
+  excavationState?: IslandExcavationState;
   conditions: ConditionSnapshot;
   weather: WeatherState;
   weatherBoostUntilMs: number | null;

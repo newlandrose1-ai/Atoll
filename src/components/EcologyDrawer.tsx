@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import {
   ARCHIPELAGO_PERKS,
   BIOME_DEFS,
+  EXCAVATION_TREASURE_CATALOG,
   getCompatibleOptionsForSlot,
   getMaxSubIslands,
   getMoonTideInfo,
@@ -138,7 +139,8 @@ export function EcologyDrawer({
   const hasMossLibrary =
     island.unlockedLayer >= 9 && island.villageBuilds.includes('moss_library');
   const hasTideGate =
-    island.unlockedLayer >= 9 && island.villageBuilds.includes('tide_gate');
+    (island.unlockedLayer >= 9 && island.villageBuilds.includes('tide_gate')) ||
+    (island.unlockedLayer >= 10 && island.selectedOptions[10] === 'legacy_tide_gate');
   const villageLimit = getVillageBuildLimit(
     island.unlockedLayer >= 9 ? island.villageBuilds : [],
   );
@@ -397,6 +399,13 @@ export function EcologyDrawer({
                             : island.queuedBranchChoices[10];
                         const chosen = activeId === monument.id;
                         const isObservatory = monument.id === 'legacy_stone_observatory';
+                        const isExcavation = monument.id === 'legacy_excavation';
+                        const isBellTower = monument.id === 'legacy_bell_tower';
+                        const isTideGate = monument.id === 'legacy_tide_gate';
+                        const revealedIds = island.excavationState?.revealedIds ?? [];
+                        const revealedDefs = EXCAVATION_TREASURE_CATALOG.filter((t) =>
+                          revealedIds.includes(t.id),
+                        );
                         return (
                           <div
                             key={monument.id}
@@ -468,6 +477,36 @@ export function EcologyDrawer({
                                     Starry Night FX: {island.starryNightFx ? 'On' : 'Off'} (or tap building)
                                   </span>
                                 </button>
+                              </div>
+                            )}
+
+                            {isExcavation && chosen && island.unlockedLayer >= 10 && (
+                              <div className="px-3 pb-2.5 text-[11px] leading-snug opacity-90">
+                                <div className="font-semibold tabular-nums">
+                                  Uncovered Finds ({revealedDefs.length}/
+                                  {EXCAVATION_TREASURE_CATALOG.length})
+                                </div>
+                                {revealedDefs.length === 0 ? (
+                                  <p className="mt-0.5 opacity-75">
+                                    Earth settles quietly around the monolith; the first find will surface soon.
+                                  </p>
+                                ) : (
+                                  <p className="mt-0.5 opacity-80">
+                                    {revealedDefs.map((t) => t.name).join(' · ')}
+                                  </p>
+                                )}
+                              </div>
+                            )}
+
+                            {isBellTower && chosen && island.unlockedLayer >= 10 && (
+                              <div className="px-3 pb-2.5 text-[11px] leading-snug opacity-85">
+                                Quiet belfry chimes mark the hour; tend recharge window gently widened (+25%).
+                              </div>
+                            )}
+
+                            {isTideGate && chosen && island.unlockedLayer >= 10 && (
+                              <div className="px-3 pb-2.5 text-[11px] leading-snug opacity-85 tabular-nums">
+                                Lunar Tide: {moonTide.phaseName} · {moonTide.tideStateLabel}
                               </div>
                             )}
                           </div>

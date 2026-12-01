@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { EXCAVATION_TREASURE_CATALOG } from '../../game/layerCatalog';
 import { VillageBuildId } from '../../types/world';
 import { AtollMaterialLibrary } from '../materials';
 import { createRng, getFootprintGroundBounds, groundHeightAt, mergeGroupByMaterial } from '../mathUtils';
@@ -132,6 +133,45 @@ export interface TideGateAnim {
   moteSpecs: Array<{ radius: number; angle: number; speed: number; baseY: number }>;
 }
 
+export interface ExcavationAnim {
+  moundMat: THREE.MeshStandardMaterial;
+  inlayMat: THREE.MeshStandardMaterial;
+  motes: THREE.InstancedMesh;
+  moteMat: THREE.MeshBasicMaterial;
+  moteSpecs: Array<{ angle: number; radius: number; baseY: number; speed: number; phase: number }>;
+  treasures: Array<{
+    id: string;
+    group: THREE.Group;
+    objectPivot: THREE.Group;
+    concealedY: number;
+    revealedY: number;
+    sparkleSprite: THREE.Sprite;
+    sparkleMat: THREE.SpriteMaterial;
+    sparklePhase: number;
+  }>;
+}
+
+export interface CarillonAnim {
+  bells: Array<{ pivot: THREE.Group; phase: number; swayWeight: number }>;
+  glowSprite: THREE.Sprite;
+  glowMat: THREE.SpriteMaterial;
+}
+
+export interface MoonPoolAnim {
+  waterMesh: THREE.Mesh;
+  waterMinY: number;
+  waterMaxY: number;
+  rippleMesh: THREE.Mesh;
+  rippleMat: THREE.MeshBasicMaterial;
+  runeGlowMat: THREE.MeshStandardMaterial;
+  bankTrimMat: THREE.MeshStandardMaterial;
+  glowSprite: THREE.Sprite;
+  glowMat: THREE.SpriteMaterial;
+  motes: THREE.InstancedMesh;
+  moteMat: THREE.MeshBasicMaterial;
+  moteSpecs: Array<{ radius: number; angle: number; speed: number; baseY: number }>;
+}
+
 export interface FaunaSettlementResult {
   modules: Record<string, THREE.Group>;
   villageCommonsGroup: THREE.Group;
@@ -161,6 +201,9 @@ export interface FaunaSettlementResult {
   templeAura: TempleAuraAnim | null;
   bellTowerAnim: BellTowerAnim | null;
   tideGateAnim: TideGateAnim | null;
+  excavationAnim: ExcavationAnim | null;
+  carillonAnim: CarillonAnim | null;
+  moonPoolAnim: MoonPoolAnim | null;
   localMaterials: THREE.Material[];
 }
 
@@ -189,6 +232,9 @@ export function buildFaunaSettlementModules(
   let templeAura: TempleAuraAnim | null = null;
   let bellTowerAnim: BellTowerAnim | null = null;
   let tideGateAnim: TideGateAnim | null = null;
+  let excavationAnim: ExcavationAnim | null = null;
+  let carillonAnim: CarillonAnim | null = null;
+  let moonPoolAnim: MoonPoolAnim | null = null;
   const rng = createRng(8291);
 
   const createVillager = (tunicMat: THREE.MeshStandardMaterial) => {
@@ -3666,6 +3712,722 @@ export function buildFaunaSettlementModules(
     modules['legacy_temple'] = g;
   }
 
+  // 10D. legacy_excavation: Partially Buried Ancient Monolith, Earth Mounds & Periodic Scattered Finds
+  {
+    const g = new THREE.Group();
+    const ex = -2.75;
+    const ez = -2.05;
+    const exBounds = getFootprintGroundBounds(ex, ez, 0.96, 0.96);
+    const exTopY = exBounds.maxY + 0.02;
+    const exPlinthH = exBounds.maxY - exBounds.minY + 0.16;
+
+    const exMoundMat = new THREE.MeshStandardMaterial({
+      color: '#8f7b65',
+      roughness: 0.94,
+      metalness: 0.0,
+      flatShading: true,
+    });
+    const exInlayMat = new THREE.MeshStandardMaterial({
+      color: '#9ee8d8',
+      emissive: '#6ad1be',
+      emissiveIntensity: 0.32,
+      roughness: 0.36,
+      metalness: 0.15,
+      flatShading: true,
+    });
+    localMaterials.push(exMoundMat, exInlayMat);
+
+    const digSite = new THREE.Group();
+    digSite.position.set(ex, exTopY, ez);
+    digSite.rotation.y = 0.48;
+
+    const exRaw = new THREE.Group();
+
+    // Sunken bedrock slab framing the central excavation trench
+    const baseCollar = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.92, 1.02, exPlinthH, 10),
+      exMoundMat,
+    );
+    baseCollar.position.y = -exPlinthH * 0.5;
+    baseCollar.receiveShadow = true;
+    exRaw.add(baseCollar);
+
+    const trenchFloor = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.68, 0.72, 0.06, 10),
+      mats.slateStone,
+    );
+    trenchFloor.position.y = 0.02;
+    trenchFloor.receiveShadow = true;
+    exRaw.add(trenchFloor);
+
+    // Sculpted earth mounds framing the excavation rim (quiet geological contour)
+    const rimMoundGeo = new THREE.SphereGeometry(0.24, 7, 5);
+    for (let i = 0; i < 9; i++) {
+      const a = (i / 9) * Math.PI * 2 + 0.2;
+      if (Math.abs(Math.sin(a - Math.PI * 0.5)) < 0.25 && Math.cos(a - Math.PI * 0.5) > 0) continue;
+      const mound = new THREE.Mesh(rimMoundGeo, exMoundMat);
+      mound.position.set(Math.cos(a) * 0.78, 0.05, Math.sin(a) * 0.78);
+      mound.scale.set(1.25 + (i % 2) * 0.22, 0.42 + (i % 3) * 0.09, 0.95);
+      mound.rotation.y = -a;
+      mound.receiveShadow = true;
+      exRaw.add(mound);
+    }
+
+    // Main tall partially buried tilted stone monolith (strong vertical silhouette)
+    const monolithPivot = new THREE.Group();
+    monolithPivot.position.set(-0.04, -0.05, -0.04);
+    monolithPivot.rotation.set(0.06, 0.18, -0.11);
+
+    const monoShaft = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.22, 0.34, 1.92, 6),
+      mats.pathStone,
+    );
+    monoShaft.position.y = 0.96;
+    monoShaft.castShadow = true;
+    monoShaft.receiveShadow = true;
+    monolithPivot.add(monoShaft);
+
+    const monoCrown = new THREE.Mesh(
+      new THREE.ConeGeometry(0.23, 0.34, 6),
+      mats.slateStone,
+    );
+    monoCrown.position.y = 2.08;
+    monoCrown.castShadow = true;
+    monolithPivot.add(monoCrown);
+
+    // Recessed weathered flank stone fracture slab
+    const monoSlab = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.18, 0.24), mats.slateStone);
+    monoSlab.position.set(-0.22, 0.58, 0.06);
+    monoSlab.rotation.z = 0.06;
+    monoSlab.castShadow = true;
+    monolithPivot.add(monoSlab);
+
+    // Soft pastel carved inlay bands & celestial eye motif across the monolith face
+    [0.58, 1.06, 1.52].forEach((by, bIdx) => {
+      const band = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.3 - bIdx * 0.032, 0.31 - bIdx * 0.032, 0.042, 6),
+        exInlayMat,
+      );
+      band.position.y = by;
+      monolithPivot.add(band);
+    });
+
+    const glyphRing = new THREE.Mesh(new THREE.TorusGeometry(0.082, 0.018, 5, 10), exInlayMat);
+    glyphRing.position.set(0, 1.32, 0.25);
+    glyphRing.rotation.x = -0.05;
+    monolithPivot.add(glyphRing);
+
+    exRaw.add(monolithPivot);
+
+    // Companion half-buried weathered lintel stone & leaning flank stela
+    const subStela = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.86, 0.16), mats.slateStone);
+    subStela.position.set(0.42, 0.32, -0.22);
+    subStela.rotation.set(-0.14, -0.4, 0.22);
+    subStela.castShadow = true;
+    exRaw.add(subStela);
+
+    const fallenLintel = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.16, 0.22), mats.pathStone);
+    fallenLintel.position.set(-0.38, 0.08, 0.34);
+    fallenLintel.rotation.set(0.12, 0.45, -0.18);
+    fallenLintel.castShadow = true;
+    exRaw.add(fallenLintel);
+
+    // Delicate wooden archaeological perimeter stakes + taut linen survey cords + basket
+    const stakeGeo = new THREE.CylinderGeometry(0.015, 0.018, 0.24, 5);
+    const cordGeo = new THREE.BoxGeometry(0.46, 0.008, 0.008);
+    const stakeCoords: Array<[number, number]> = [
+      [-0.58, 0.56],
+      [-0.14, 0.74],
+      [0.36, 0.64],
+      [0.64, 0.28],
+    ];
+    for (let s = 0; s < stakeCoords.length; s++) {
+      const [sx, sz] = stakeCoords[s];
+      const st = new THREE.Mesh(stakeGeo, mats.wood);
+      st.position.set(sx, 0.13, sz);
+      exRaw.add(st);
+      if (s < stakeCoords.length - 1) {
+        const [nx, nz] = stakeCoords[s + 1];
+        const cord = new THREE.Mesh(cordGeo, mats.sailCloth);
+        cord.position.set((sx + nx) * 0.5, 0.21, (sz + nz) * 0.5);
+        cord.rotation.y = -Math.atan2(nz - sz, nx - sx);
+        exRaw.add(cord);
+      }
+    }
+
+    const basket = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.065, 0.11, 7), mats.roofThatch);
+    basket.position.set(0.28, 0.09, 0.44);
+    basket.castShadow = true;
+    exRaw.add(basket);
+
+    const ancientRelicBowl = new THREE.Mesh(new THREE.SphereGeometry(0.062, 7, 5), mats.brassMetal);
+    ancientRelicBowl.position.set(-0.26, 0.06, 0.48);
+    ancientRelicBowl.scale.set(1.15, 0.65, 1.15);
+    exRaw.add(ancientRelicBowl);
+
+    digSite.add(mergeGroupByMaterial(exRaw, trackGeo));
+
+    // Gentle floating pollen/dust glints circling the ancient monolith
+    const exMoteCount = 18;
+    const exMoteGeo = trackGeo(new THREE.OctahedronGeometry(0.028, 0));
+    const exMoteMat = new THREE.MeshBasicMaterial({
+      color: '#a8f2df',
+      transparent: true,
+      opacity: 0.42,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    localMaterials.push(exMoteMat);
+    const exMotes = new THREE.InstancedMesh(exMoteGeo, exMoteMat, exMoteCount);
+    exMotes.frustumCulled = false;
+    digSite.add(exMotes);
+    const exMoteSpecs = Array.from({ length: exMoteCount }, (_, i) => ({
+      angle: (i / exMoteCount) * Math.PI * 2,
+      radius: 0.42 + (i % 4) * 0.18,
+      baseY: 0.25 + (i % 5) * 0.34,
+      speed: 0.22 + (i % 3) * 0.08,
+      phase: i * 1.1,
+    }));
+
+    g.add(digSite);
+
+    // 6 Quiet Scattered Half-Buried Island Treasures (gradually emerging over time)
+    const treasures: ExcavationAnim['treasures'] = [];
+    const spotMoundGeo = trackGeo(new THREE.CylinderGeometry(0.18, 0.24, 0.075, 8));
+    const glintTex = mats.glowHaloTexture;
+
+    EXCAVATION_TREASURE_CATALOG.forEach((trDef, idx) => {
+      const spotY = groundHeightAt(trDef.x, trDef.z);
+      const tGroup = new THREE.Group();
+      tGroup.position.set(trDef.x, spotY, trDef.z);
+      tGroup.rotation.y = idx * 1.15 + 0.35;
+
+      const earthCollar = new THREE.Mesh(spotMoundGeo, exMoundMat);
+      earthCollar.position.y = 0.015;
+      earthCollar.receiveShadow = true;
+      tGroup.add(earthCollar);
+
+      const objPivot = new THREE.Group();
+      const concealedY = -0.025;
+      const revealedY = 0.042;
+      objPivot.position.y = concealedY;
+
+      if (trDef.kind === 'amphora') {
+        const jar = new THREE.Mesh(
+          trackGeo(new THREE.CylinderGeometry(0.055, 0.095, 0.16, 8)),
+          mats.leafMint,
+        );
+        jar.rotation.set(0.32, 0.2, 0.18);
+        jar.castShadow = true;
+        objPivot.add(jar);
+        const lip = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.058, 0.014, 5, 8)), mats.templeMarble);
+        lip.rotation.x = Math.PI / 2 + 0.32;
+        lip.position.y = 0.07;
+        objPivot.add(lip);
+      } else if (trDef.kind === 'dial' || trDef.kind === 'compass') {
+        const disc = new THREE.Mesh(
+          trackGeo(new THREE.CylinderGeometry(0.11, 0.12, 0.045, 10)),
+          trDef.kind === 'dial' ? mats.templeGold : mats.slateStone,
+        );
+        disc.rotation.set(0.28, 0.15, -0.22);
+        disc.castShadow = true;
+        objPivot.add(disc);
+        const ring = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.072, 0.012, 5, 10)), exInlayMat);
+        ring.rotation.x = Math.PI / 2 + 0.28;
+        ring.position.y = 0.025;
+        objPivot.add(ring);
+      } else if (trDef.kind === 'bowl') {
+        const bowl = new THREE.Mesh(
+          trackGeo(new THREE.SphereGeometry(0.095, 8, 5, 0, Math.PI * 2, Math.PI * 0.4, Math.PI * 0.6)),
+          mats.brassMetal,
+        );
+        bowl.rotation.z = 0.34;
+        bowl.position.y = 0.03;
+        bowl.castShadow = true;
+        objPivot.add(bowl);
+      } else if (trDef.kind === 'ammonite') {
+        const shell = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.078, 0.032, 6, 12, Math.PI * 1.65)), mats.tentCream);
+        shell.rotation.set(0.6, 0.2, 0.4);
+        shell.position.y = 0.03;
+        shell.castShadow = true;
+        objPivot.add(shell);
+      } else {
+        const crystal = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(0.068, 0.2, 6)), exInlayMat);
+        crystal.rotation.set(-0.22, 0.4, 0.28);
+        crystal.position.y = 0.04;
+        crystal.castShadow = true;
+        objPivot.add(crystal);
+      }
+
+      const spMat = new THREE.SpriteMaterial({
+        map: glintTex,
+        color: 0xaef7e2,
+        transparent: true,
+        opacity: 0,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      localMaterials.push(spMat);
+      const sp = new THREE.Sprite(spMat);
+      sp.position.set(0, 0.15, 0);
+      sp.scale.setScalar(0.45);
+      objPivot.add(sp);
+
+      tGroup.add(objPivot);
+      g.add(tGroup);
+      treasures.push({
+        id: trDef.id,
+        group: tGroup,
+        objectPivot: objPivot,
+        concealedY,
+        revealedY,
+        sparkleSprite: sp,
+        sparkleMat: spMat,
+        sparklePhase: idx * 1.3,
+      });
+    });
+
+    excavationAnim = {
+      moundMat: exMoundMat,
+      inlayMat: exInlayMat,
+      motes: exMotes,
+      moteMat: exMoteMat,
+      moteSpecs: exMoteSpecs,
+      treasures,
+    };
+
+    lanternLightTargets.push({
+      moduleKey: 'legacy_excavation',
+      position: new THREE.Vector3(ex + 0.25, exTopY + 0.95, ez + 0.25),
+      color: 0x9ef0dc,
+    });
+    modules['legacy_excavation'] = g;
+  }
+
+  // 10E. legacy_bell_tower: Tall Graceful Stone & Timber Carillon Spire with 5 Bells
+  {
+    const g = new THREE.Group();
+    const bx = -2.75;
+    const bz = -2.05;
+    const bBounds = getFootprintGroundBounds(bx, bz, 0.62, 0.62);
+    const bTopY = bBounds.maxY + 0.03;
+    const bPlinthH = bBounds.maxY - bBounds.minY + 0.16;
+
+    const carillon = new THREE.Group();
+    carillon.position.set(bx, bTopY, bz);
+    carillon.rotation.y = 0.52;
+
+    const cStaticRaw = new THREE.Group();
+
+    const plinth = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.62, 0.72, bPlinthH, 8),
+      mats.pathStone,
+    );
+    plinth.position.y = -bPlinthH * 0.5;
+    plinth.receiveShadow = true;
+    cStaticRaw.add(plinth);
+
+    const terraceStep = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.56, 0.6, 0.1, 8),
+      mats.slateStone,
+    );
+    terraceStep.position.y = 0.05;
+    terraceStep.receiveShadow = true;
+    cStaticRaw.add(terraceStep);
+
+    const frontStair = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.08, 0.24), mats.pathStone);
+    frontStair.position.set(0, 0.04, 0.62);
+    cStaticRaw.add(frontStair);
+
+    // Tapered pastel masonry shaft (y: 0.08 -> 1.42) + buttressed corner pilasters
+    const towerBase = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.35, 0.46, 0.68, 8),
+      mats.cottageWallCream,
+    );
+    towerBase.position.y = 0.42;
+    towerBase.castShadow = true;
+    towerBase.receiveShadow = true;
+    cStaticRaw.add(towerBase);
+
+    const towerUpper = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.3, 0.35, 0.68, 8),
+      mats.cottageWallBlush,
+    );
+    towerUpper.position.y = 1.08;
+    towerUpper.castShadow = true;
+    cStaticRaw.add(towerUpper);
+
+    const buttressGeo = new THREE.BoxGeometry(0.085, 1.24, 0.085);
+    for (let i = 0; i < 4; i++) {
+      const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
+      const bPil = new THREE.Mesh(buttressGeo, mats.pathStone);
+      bPil.position.set(Math.cos(a) * 0.36, 0.72, Math.sin(a) * 0.36);
+      bPil.rotation.y = -a;
+      bPil.rotation.z = 0.07;
+      bPil.castShadow = true;
+      cStaticRaw.add(bPil);
+    }
+
+    // Timber belt molding & arched oak door
+    const midCollar = new THREE.Mesh(new THREE.CylinderGeometry(0.375, 0.385, 0.06, 8), mats.wood);
+    midCollar.position.y = 0.75;
+    cStaticRaw.add(midCollar);
+
+    const doorFrame = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.34, 0.08), mats.timberDark);
+    doorFrame.position.set(0, 0.24, 0.42);
+    cStaticRaw.add(doorFrame);
+    const doorLeaf = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.28, 0.05), mats.wood);
+    doorLeaf.position.set(0, 0.22, 0.445);
+    cStaticRaw.add(doorLeaf);
+
+    // Warm lit lancet windows on all 4 cardinal sides
+    for (let w = 0; w < 4; w++) {
+      const wa = (w / 4) * Math.PI * 2;
+      const winFrame = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.24, 0.05), mats.wood);
+      winFrame.position.set(Math.sin(wa) * 0.315, 1.06, Math.cos(wa) * 0.315);
+      winFrame.rotation.y = wa;
+      cStaticRaw.add(winFrame);
+
+      const winPane = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.18, 0.04), mats.windowLit);
+      winPane.position.set(Math.sin(wa) * 0.328, 1.06, Math.cos(wa) * 0.328);
+      winPane.rotation.y = wa;
+      cStaticRaw.add(winPane);
+    }
+
+    // Belfry floor cornice & open 4-post timber lantern frame (y: 1.42 -> 2.02)
+    const belfryDeck = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.41, 0.36, 0.08, 8),
+      mats.timberDark,
+    );
+    belfryDeck.position.y = 1.44;
+    belfryDeck.castShadow = true;
+    cStaticRaw.add(belfryDeck);
+
+    const colPostGeo = new THREE.CylinderGeometry(0.03, 0.036, 0.58, 6);
+    [
+      [-0.22, -0.22],
+      [0.22, -0.22],
+      [-0.22, 0.22],
+      [0.22, 0.22],
+    ].forEach(([px, pz]) => {
+      const post = new THREE.Mesh(colPostGeo, mats.wood);
+      post.position.set(px, 1.74, pz);
+      post.castShadow = true;
+      cStaticRaw.add(post);
+    });
+
+    const yokeMain = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.05, 0.07), mats.timberDark);
+    yokeMain.position.set(0, 1.92, 0);
+    cStaticRaw.add(yokeMain);
+
+    const yokeCross = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.045, 0.44), mats.wood);
+    yokeCross.position.set(0, 1.84, 0);
+    cStaticRaw.add(yokeCross);
+
+    // Flared lavender-rose slate spire + brass orb finial (clean skyline landmark silhouette!)
+    const spireEaves = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.24, 0.43, 0.22, 8),
+      mats.roofLavender,
+    );
+    spireEaves.position.y = 2.11;
+    spireEaves.castShadow = true;
+    cStaticRaw.add(spireEaves);
+
+    const spireCone = new THREE.Mesh(new THREE.ConeGeometry(0.26, 0.46, 8), mats.roofRose);
+    spireCone.position.y = 2.42;
+    spireCone.castShadow = true;
+    cStaticRaw.add(spireCone);
+
+    const finialStem = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.018, 0.18, 6), mats.brassMetal);
+    finialStem.position.y = 2.68;
+    cStaticRaw.add(finialStem);
+
+    const finialOrb = new THREE.Mesh(new THREE.SphereGeometry(0.048, 7, 6), mats.bellBronzeGlow);
+    finialOrb.position.y = 2.75;
+    cStaticRaw.add(finialOrb);
+
+    carillon.add(mergeGroupByMaterial(cStaticRaw, trackGeo));
+
+    // 5 Tuned Carillon Bells swaying softly inside the open belfry
+    const bellBodyGeo = trackGeo(new THREE.ConeGeometry(0.072, 0.145, 8));
+    bellBodyGeo.translate(0, -0.072, 0);
+    const bellClapperGeo = trackGeo(new THREE.SphereGeometry(0.022, 5, 4));
+    const bells: CarillonAnim['bells'] = [];
+    [
+      { x: 0.0, y: 1.9, z: 0.0, scale: 1.15, phase: 0.0, swayWeight: 0.85 },
+      { x: -0.14, y: 1.9, z: 0.0, scale: 0.84, phase: 0.9, swayWeight: 1.1 },
+      { x: 0.14, y: 1.9, z: 0.0, scale: 0.84, phase: 1.8, swayWeight: 1.1 },
+      { x: 0.0, y: 1.82, z: -0.13, scale: 0.72, phase: 2.5, swayWeight: 1.25 },
+      { x: 0.0, y: 1.82, z: 0.13, scale: 0.72, phase: 3.3, swayWeight: 1.25 },
+    ].forEach((bs) => {
+      const pivot = new THREE.Group();
+      pivot.position.set(bs.x, bs.y, bs.z);
+      pivot.scale.setScalar(bs.scale);
+      const bMesh = new THREE.Mesh(bellBodyGeo, mats.bellBronzeGlow);
+      bMesh.castShadow = true;
+      pivot.add(bMesh);
+      const cMesh = new THREE.Mesh(bellClapperGeo, mats.brassMetal);
+      cMesh.position.y = -0.14;
+      pivot.add(cMesh);
+      carillon.add(pivot);
+      bells.push({ pivot, phase: bs.phase, swayWeight: bs.swayWeight });
+    });
+
+    const cGlowMat = new THREE.SpriteMaterial({
+      map: mats.glowHaloTexture,
+      color: 0xffd57e,
+      transparent: true,
+      opacity: 0.24,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    localMaterials.push(cGlowMat);
+    const cGlowSprite = new THREE.Sprite(cGlowMat);
+    cGlowSprite.position.set(0, 1.78, 0);
+    cGlowSprite.scale.setScalar(1.38);
+    carillon.add(cGlowSprite);
+
+    carillonAnim = { bells, glowSprite: cGlowSprite, glowMat: cGlowMat };
+    g.add(carillon);
+
+    addLanternPosts(
+      g,
+      'legacy_bell_tower',
+      [
+        { x: -1.18, z: 1.75, rotY: 0.4 },
+        { x: 0.35, z: 1.85, rotY: -0.5 },
+        { x: -1.78, z: -1.18, rotY: 0.9 },
+      ],
+      false,
+      0xffd57e,
+    );
+    modules['legacy_bell_tower'] = g;
+  }
+
+  // 10F. legacy_tide_gate: Grand Circular Tide Gate / Moon Tidal Pool
+  {
+    const g = new THREE.Group();
+    const mx = -2.75;
+    const mz = -2.05;
+    const mBounds = getFootprintGroundBounds(mx, mz, 0.98, 0.98);
+    const mTopY = mBounds.maxY + 0.025;
+    const mPlinthH = mBounds.maxY - mBounds.minY + 0.16;
+
+    const moonPool = new THREE.Group();
+    moonPool.position.set(mx, mTopY, mz);
+    moonPool.rotation.y = 0.56;
+
+    const bankTrimMat = new THREE.MeshStandardMaterial({
+      color: '#73b896',
+      roughness: 0.88,
+      metalness: 0.0,
+      flatShading: true,
+    });
+    const runeGlowMat = new THREE.MeshStandardMaterial({
+      color: '#8af4e4',
+      emissive: '#4ee6d4',
+      emissiveIntensity: 0.28,
+      roughness: 0.28,
+      metalness: 0.12,
+      flatShading: true,
+    });
+    localMaterials.push(bankTrimMat, runeGlowMat);
+
+    const mpStaticRaw = new THREE.Group();
+
+    const baseFoundation = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.96, 1.06, mPlinthH, 16),
+      mats.slateStone,
+    );
+    baseFoundation.position.y = -mPlinthH * 0.5;
+    baseFoundation.receiveShadow = true;
+    mpStaticRaw.add(baseFoundation);
+
+    // Wide stepped coping rim & sunken inner pool floor
+    const rimRing = new THREE.Mesh(
+      new THREE.TorusGeometry(0.84, 0.095, 6, 16),
+      mats.pathStone,
+    );
+    rimRing.rotation.x = Math.PI / 2;
+    rimRing.position.y = 0.18;
+    rimRing.castShadow = true;
+    rimRing.receiveShadow = true;
+    mpStaticRaw.add(rimRing);
+
+    const copingGeo = new THREE.BoxGeometry(0.32, 0.24, 0.18);
+    for (let i = 0; i < 14; i++) {
+      const a = (i / 14) * Math.PI * 2;
+      if (Math.abs(Math.sin(a - Math.PI * 0.5)) < 0.26 && Math.cos(a - Math.PI * 0.5) > 0) {
+        continue; // gentle entry spillway step gap in front
+      }
+      const blk = new THREE.Mesh(copingGeo, i % 2 === 0 ? mats.pathStone : mats.slateStone);
+      blk.position.set(Math.sin(a) * 0.84, 0.14, Math.cos(a) * 0.84);
+      blk.rotation.y = a;
+      blk.castShadow = true;
+      blk.receiveShadow = true;
+      mpStaticRaw.add(blk);
+    }
+
+    const innerWellFloor = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.74, 0.74, 0.05, 16),
+      mats.creekBed,
+    );
+    innerWellFloor.position.y = 0.025;
+    innerWellFloor.receiveShadow = true;
+    mpStaticRaw.add(innerWellFloor);
+
+    // Concentric submerged tidal gauge ledge + glowing lunar floor rune ring
+    const innerLedge = new THREE.Mesh(
+      new THREE.TorusGeometry(0.56, 0.055, 5, 14),
+      mats.slateStone,
+    );
+    innerLedge.rotation.x = Math.PI / 2;
+    innerLedge.position.y = 0.085;
+    mpStaticRaw.add(innerLedge);
+
+    const runeRing = new THREE.Mesh(
+      new THREE.TorusGeometry(0.38, 0.02, 5, 14),
+      runeGlowMat,
+    );
+    runeRing.rotation.x = Math.PI / 2;
+    runeRing.position.y = 0.06;
+    mpStaticRaw.add(runeRing);
+
+    // Front broad shallow stone tidal step & moss/pebble apron collars
+    const entryStep = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.12, 0.28), mats.pathStone);
+    entryStep.position.set(0, 0.07, 0.88);
+    entryStep.receiveShadow = true;
+    mpStaticRaw.add(entryStep);
+
+    const mossApronGeo = new THREE.SphereGeometry(0.11, 6, 4);
+    for (let m = 0; m < 8; m++) {
+      const a = (m / 8) * Math.PI * 2 + 0.35;
+      const tuft = new THREE.Mesh(mossApronGeo, bankTrimMat);
+      tuft.position.set(Math.cos(a) * 0.96, 0.04, Math.sin(a) * 0.96);
+      tuft.scale.set(1.2, 0.45, 0.95);
+      mpStaticRaw.add(tuft);
+    }
+
+    // Twin Carved Tide-Gate Stone Piers + Gentle Crescent Arch across north arc
+    const pierGeo = new THREE.BoxGeometry(0.18, 0.72, 0.2);
+    [-0.46, 0.46].forEach((px) => {
+      const pier = new THREE.Mesh(pierGeo, mats.pathStone);
+      pier.position.set(px, 0.46, -0.58);
+      pier.castShadow = true;
+      pier.receiveShadow = true;
+      mpStaticRaw.add(pier);
+
+      const pierCap = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.08, 0.25), mats.slateStone);
+      pierCap.position.set(px, 0.84, -0.58);
+      mpStaticRaw.add(pierCap);
+    });
+
+    const archSpan = new THREE.Mesh(
+      new THREE.TorusGeometry(0.46, 0.075, 6, 12, Math.PI),
+      mats.slateStone,
+    );
+    archSpan.position.set(0, 0.82, -0.58);
+    archSpan.castShadow = true;
+    mpStaticRaw.add(archSpan);
+
+    const lunarCrest = new THREE.Mesh(
+      new THREE.TorusGeometry(0.13, 0.026, 6, 14, Math.PI * 1.45),
+      mats.brassMetal,
+    );
+    lunarCrest.position.set(0, 1.38, -0.58);
+    lunarCrest.rotation.z = Math.PI * 0.28;
+    mpStaticRaw.add(lunarCrest);
+
+    // Engraved tidal marker gauge post inside rim
+    const gaugePost = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.34, 0.06), mats.pathStone);
+    gaugePost.position.set(0.58, 0.2, 0.22);
+    mpStaticRaw.add(gaugePost);
+
+    moonPool.add(mergeGroupByMaterial(mpStaticRaw, trackGeo));
+
+    // Dynamic lunar tide water surface & expanding calm ripple ring
+    const waterMinY = 0.075;
+    const waterMaxY = 0.225;
+    const mpWater = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(0.75, 0.75, 0.04, 18)),
+      mats.waterLagoon,
+    );
+    mpWater.position.y = (waterMinY + waterMaxY) * 0.5;
+    moonPool.add(mpWater);
+
+    const mpRippleMat = new THREE.MeshBasicMaterial({
+      color: '#a8f9ee',
+      transparent: true,
+      opacity: 0.32,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    localMaterials.push(mpRippleMat);
+    const mpRippleGeo = trackGeo(new THREE.RingGeometry(0.28, 0.36, 20));
+    mpRippleGeo.rotateX(-Math.PI / 2);
+    const mpRipple = new THREE.Mesh(mpRippleGeo, mpRippleMat);
+    mpRipple.position.y = mpWater.position.y + 0.025;
+    moonPool.add(mpRipple);
+
+    const mpGlowMat = new THREE.SpriteMaterial({
+      map: mats.glowHaloTexture,
+      color: 0x7df7e4,
+      transparent: true,
+      opacity: 0.18,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    localMaterials.push(mpGlowMat);
+    const mpGlowSprite = new THREE.Sprite(mpGlowMat);
+    mpGlowSprite.position.set(0, 0.42, 0);
+    mpGlowSprite.scale.setScalar(1.85);
+    moonPool.add(mpGlowSprite);
+
+    const MP_MOTE_COUNT = 30;
+    const mpMoteGeo = trackGeo(new THREE.SphereGeometry(0.028, 5, 4));
+    const mpMoteMat = new THREE.MeshBasicMaterial({
+      color: '#88faea',
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    localMaterials.push(mpMoteMat);
+    const mpMotes = new THREE.InstancedMesh(mpMoteGeo, mpMoteMat, MP_MOTE_COUNT);
+    mpMotes.frustumCulled = false;
+    mpMotes.visible = false;
+    moonPool.add(mpMotes);
+    const mpMoteSpecs = Array.from({ length: MP_MOTE_COUNT }, (_, i) => ({
+      radius: 0.16 + ((i * 31) % 15) * 0.048,
+      angle: (i / MP_MOTE_COUNT) * Math.PI * 2,
+      speed: 0.32 + (i % 4) * 0.11,
+      baseY: 0.12 + (i % 6) * 0.068,
+    }));
+
+    moonPoolAnim = {
+      waterMesh: mpWater,
+      waterMinY,
+      waterMaxY,
+      rippleMesh: mpRipple,
+      rippleMat: mpRippleMat,
+      runeGlowMat,
+      bankTrimMat,
+      glowSprite: mpGlowSprite,
+      glowMat: mpGlowMat,
+      motes: mpMotes,
+      moteMat: mpMoteMat,
+      moteSpecs: mpMoteSpecs,
+    };
+
+    g.add(moonPool);
+    lanternLightTargets.push({
+      moduleKey: 'legacy_tide_gate',
+      position: new THREE.Vector3(mx + 0.1, mTopY + 0.72, mz + 0.1),
+      color: 0x7beee0,
+    });
+    modules['legacy_tide_gate'] = g;
+  }
+
   return {
     modules,
     villageCommonsGroup,
@@ -3689,6 +4451,9 @@ export function buildFaunaSettlementModules(
     templeAura,
     bellTowerAnim,
     tideGateAnim,
+    excavationAnim,
+    carillonAnim,
+    moonPoolAnim,
     localMaterials,
   };
 }
