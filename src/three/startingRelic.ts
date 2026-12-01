@@ -384,7 +384,7 @@ export function createStartingRelicSystem(
       group: g,
       updateVisual: (elapsed, delta, hover, tapPulse, openFactor, nightAmount, reducedMotion) => {
         const boost = hover * 0.8 + tapPulse * 1.15 + openFactor * 0.4;
-        const speed = reducedMotion ? 0.12 : 0.42 + boost * 1.1;
+        const speed = reducedMotion ? 0 : 0.42 + boost * 1.1;
         spin += delta * speed;
 
         const bob = reducedMotion ? 0 : Math.sin(elapsed * 2.0) * 0.045;
@@ -392,18 +392,18 @@ export function createStartingRelicSystem(
         floatGroup.rotation.y = spin;
 
         sunOrb.rotation.y = -spin * 1.8;
-        sunOrb.rotation.x = elapsed * 0.9;
+        sunOrb.rotation.x = reducedMotion ? 0 : elapsed * 0.9;
         const orbScale = 1 + hover * 0.14 + tapPulse * 0.32;
         sunOrb.scale.setScalar(orbScale);
 
         filigreeRing.rotation.z = spin * 0.7;
-        filigreeRing.rotation.y = Math.sin(elapsed * 0.8) * 0.25;
+        filigreeRing.rotation.y = reducedMotion ? 0 : Math.sin(elapsed * 0.8) * 0.25;
 
         goldAccentMat.emissiveIntensity = 0.28 + nightAmount * 0.35 + boost * 0.85;
         sunOrbMat.emissiveIntensity = 0.95 + nightAmount * 0.45 + boost * 1.45;
 
         for (let m = 0; m < motes.length; m++) {
-          const u = ((elapsed * (reducedMotion ? 0.05 : 0.24 + boost * 0.18) + m / motes.length) % 1);
+          const u = reducedMotion ? m / motes.length : ((elapsed * (0.24 + boost * 0.18) + m / motes.length) % 1);
           const a = spin * 0.85 + m * 1.15;
           const r = 0.24 + Math.sin(u * Math.PI) * (0.14 + boost * 0.08);
           motes[m].position.set(Math.cos(a) * r, 0.32 + u * (0.72 + boost * 0.2), Math.sin(a) * r);
@@ -524,7 +524,7 @@ export function createStartingRelicSystem(
       group: g,
       updateVisual: (elapsed, delta, hover, tapPulse, openFactor, nightAmount, reducedMotion) => {
         const boost = hover * 0.85 + tapPulse * 1.2 + openFactor * 0.4;
-        spin += delta * (reducedMotion ? 0.14 : 0.55 + boost * 1.35);
+        spin += delta * (reducedMotion ? 0 : 0.55 + boost * 1.35);
 
         const bob = reducedMotion ? 0 : Math.sin(elapsed * 2.2) * 0.04;
         prismCore.position.y = 0.92 + bob + hover * 0.09 + tapPulse * 0.14 + openFactor * 0.05;
@@ -664,7 +664,7 @@ export function createStartingRelicSystem(
       group: g,
       updateVisual: (elapsed, delta, hover, tapPulse, openFactor, nightAmount, reducedMotion) => {
         const boost = hover * 0.85 + tapPulse * 1.2 + openFactor * 0.45;
-        spin += delta * (reducedMotion ? 0.15 : 0.62 + boost * 1.45);
+        spin += delta * (reducedMotion ? 0 : 0.62 + boost * 1.45);
 
         const humVib = reducedMotion
           ? 0
@@ -677,12 +677,12 @@ export function createStartingRelicSystem(
         innerGimbal.rotation.y = -spin * 1.15;
         innerGimbal.rotation.z = -spin * 0.6;
 
-        const humPulse = 0.85 + Math.sin(elapsed * 3.4) * 0.16;
+        const humPulse = reducedMotion ? 1.0 : 0.85 + Math.sin(elapsed * 3.4) * 0.16;
         copperRuneMat.emissiveIntensity = (0.85 + nightAmount * 0.45 + boost * 1.45) * humPulse;
         copperMat.emissiveIntensity = 0.18 + boost * 0.48;
 
         for (let s = 0; s < sparks.length; s++) {
-          const u = ((elapsed * (reducedMotion ? 0.05 : 0.28 + boost * 0.2) + s / sparks.length) % 1);
+          const u = reducedMotion ? s / sparks.length : ((elapsed * (0.28 + boost * 0.2) + s / sparks.length) % 1);
           const a = spin * 0.7 + s * 1.05;
           const r = 0.24 + u * (0.14 + boost * 0.08);
           sparks[s].position.set(Math.cos(a) * r, 0.22 + u * (0.76 + boost * 0.22), Math.sin(a) * r);

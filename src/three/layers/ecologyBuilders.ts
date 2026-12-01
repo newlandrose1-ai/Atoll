@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { AtollMaterialLibrary } from '../materials';
 import {
   createRng,
@@ -122,6 +123,9 @@ export function buildEcologyModules(
     [-2.85, 2.75, 1.02], // Farmland Plot 1
     [0.35, 3.85, 1.02], // Farmland Plot 2
     [0.85, 2.55, 0.78], // Starting Relic Sanctuary
+    [0.42, -2.96, 0.72], // Bell Tower
+    [-2.15, 3.78, 0.78], // Moss Library
+    [2.18, 3.08, 0.78], // Tide Gate / Moon Tidal Pool
   ];
 
   const isClearMeadow = (x: number, z: number, minPondDist = POND_RADIUS + 0.38): boolean => {
@@ -1389,10 +1393,46 @@ export function buildEcologyModules(
     },
   ) => {
     const g = new THREE.Group();
-    const bodyGeo = trackGeo(new THREE.CylinderGeometry(0.012, 0.012, 0.085, 5));
-    bodyGeo.rotateX(Math.PI / 2);
-    const wingGeo = trackGeo(new THREE.BoxGeometry(config.wingW, 0.008, config.wingD));
-    wingGeo.translate(config.wingW * 0.5, 0, 0);
+    const bodyParts: THREE.BufferGeometry[] = [];
+    const abdomen = new THREE.IcosahedronGeometry(0.0115, 0);
+    abdomen.scale(0.9, 0.85, 2.35);
+    abdomen.translate(0, 0, -0.018);
+    bodyParts.push(abdomen);
+    const thorax = new THREE.OctahedronGeometry(0.011, 0);
+    thorax.scale(0.95, 0.95, 1.25);
+    thorax.translate(0, 0.001, 0.014);
+    bodyParts.push(thorax);
+    const head = new THREE.IcosahedronGeometry(0.0078, 0);
+    head.translate(0, 0.002, 0.032);
+    bodyParts.push(head);
+    const bodyGeo = trackGeo(
+      mergeGeometries(bodyParts, false) ?? new THREE.CylinderGeometry(0.012, 0.012, 0.085, 5),
+    );
+    for (let i = 0; i < bodyParts.length; i++) bodyParts[i].dispose();
+
+    const makeWingGeo = (side: 1 | -1) => {
+      const wParts: THREE.BufferGeometry[] = [];
+      const fore = new THREE.CylinderGeometry(0.003, 0.003, 0.0055, 6);
+      fore.scale(config.wingW * 165, 1, config.wingD * 105);
+      fore.rotateY(side * -0.18);
+      fore.translate(side * config.wingW * 0.48, 0, config.wingD * 0.16);
+      wParts.push(fore);
+
+      const hind = new THREE.CylinderGeometry(0.0028, 0.0028, 0.005, 5);
+      hind.scale(config.wingW * 120, 1, config.wingD * 92);
+      hind.rotateY(side * 0.24);
+      hind.translate(side * config.wingW * 0.34, -0.001, -config.wingD * 0.26);
+      wParts.push(hind);
+
+      const merged = mergeGeometries(wParts, false);
+      for (let i = 0; i < wParts.length; i++) wParts[i].dispose();
+      if (merged) return trackGeo(merged);
+      const fallback = new THREE.BoxGeometry(config.wingW, 0.008, config.wingD);
+      fallback.translate(side * config.wingW * 0.5, 0, 0);
+      return trackGeo(fallback);
+    };
+    const wingGeoL = makeWingGeo(1);
+    const wingGeoR = makeWingGeo(-1);
     const glowGeo = trackGeo(new THREE.SphereGeometry(0.028, 6, 5));
 
     const zones = [
@@ -1418,12 +1458,11 @@ export function buildEcologyModules(
       actor.add(body);
 
       const wMat = wingColors[idx % wingColors.length];
-      const wingL = new THREE.Mesh(wingGeo, wMat);
+      const wingL = new THREE.Mesh(wingGeoL, wMat);
       wingL.position.x = 0.006;
       actor.add(wingL);
 
-      const wingR = new THREE.Mesh(wingGeo, wMat);
-      wingR.scale.x = -1;
+      const wingR = new THREE.Mesh(wingGeoR, wMat);
       wingR.position.x = -0.006;
       actor.add(wingR);
 

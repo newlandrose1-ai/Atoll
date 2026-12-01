@@ -68,6 +68,10 @@ export interface FlameAnim {
 
 export interface ObservatoryIsletAnim {
   group: THREE.Group;
+  beaconSprite: THREE.Sprite;
+  beaconMat: THREE.SpriteMaterial;
+  tapTarget: THREE.Mesh;
+  label: string;
   baseAngle: number;
   orbitRadius: number;
   baseY: number;
@@ -86,6 +90,46 @@ export interface TempleAuraAnim {
   motes: THREE.InstancedMesh;
   moteSpecs: Array<{ radius: number; speed: number; phase: number; baseY: number }>;
   altarOrb: THREE.Mesh;
+}
+
+export interface ObservatoryMotesAnim {
+  motes: THREE.InstancedMesh;
+  moteMat: THREE.MeshBasicMaterial;
+  moteSpecs: Array<{
+    angle: number;
+    radius: number;
+    baseY: number;
+    speed: number;
+    bobSpeed: number;
+    phase: number;
+    scale: number;
+  }>;
+}
+
+export interface WindmillBiomeRefs {
+  soilMat: THREE.MeshStandardMaterial;
+  cropPrimaryMat: THREE.MeshStandardMaterial;
+  cropSecondaryMat: THREE.MeshStandardMaterial;
+  creekBedMat: THREE.MeshStandardMaterial;
+  creekWaterMat: THREE.MeshPhysicalMaterial;
+  waterwheelPivot: THREE.Group | null;
+}
+
+export interface BellTowerAnim {
+  bells: Array<{ pivot: THREE.Group; phase: number }>;
+  glowSprite: THREE.Sprite;
+  glowMat: THREE.SpriteMaterial;
+}
+
+export interface TideGateAnim {
+  waterMesh: THREE.Mesh;
+  waterMinY: number;
+  waterMaxY: number;
+  rippleMesh: THREE.Mesh;
+  rippleMat: THREE.MeshBasicMaterial;
+  motes: THREE.InstancedMesh;
+  moteMat: THREE.MeshBasicMaterial;
+  moteSpecs: Array<{ radius: number; angle: number; speed: number; baseY: number }>;
 }
 
 export interface FaunaSettlementResult {
@@ -111,7 +155,12 @@ export interface FaunaSettlementResult {
   observatoryGlowSprite: THREE.Sprite | null;
   observatoryGlowMat: THREE.SpriteMaterial | null;
   observatoryIslets: ObservatoryIsletAnim[];
+  observatorySatelliteTargets: THREE.Mesh[];
+  observatoryMotes: ObservatoryMotesAnim | null;
+  windmillBiomeRefs: WindmillBiomeRefs | null;
   templeAura: TempleAuraAnim | null;
+  bellTowerAnim: BellTowerAnim | null;
+  tideGateAnim: TideGateAnim | null;
   localMaterials: THREE.Material[];
 }
 
@@ -130,11 +179,16 @@ export function buildFaunaSettlementModules(
   const floatingBoats: FaunaSettlementResult['floatingBoats'] = [];
   const lanternLightTargets: FaunaSettlementResult['lanternLightTargets'] = [];
   const observatoryIslets: ObservatoryIsletAnim[] = [];
+  const observatorySatelliteTargets: THREE.Mesh[] = [];
   const localMaterials: THREE.Material[] = [];
   let observatoryTapTarget: THREE.Mesh | null = null;
   let observatoryGlowSprite: THREE.Sprite | null = null;
   let observatoryGlowMat: THREE.SpriteMaterial | null = null;
+  let observatoryMotes: ObservatoryMotesAnim | null = null;
+  let windmillBiomeRefs: WindmillBiomeRefs | null = null;
   let templeAura: TempleAuraAnim | null = null;
+  let bellTowerAnim: BellTowerAnim | null = null;
+  let tideGateAnim: TideGateAnim | null = null;
   const rng = createRng(8291);
 
   const createVillager = (tunicMat: THREE.MeshStandardMaterial) => {
@@ -1191,6 +1245,9 @@ export function buildFaunaSettlementModules(
     market_stall: new THREE.Group(),
     reed_docks: new THREE.Group(),
     herb_gardens: new THREE.Group(),
+    bell_tower: new THREE.Group(),
+    moss_library: new THREE.Group(),
+    tide_gate: new THREE.Group(),
   };
 
   // Pod 1: Cottages
@@ -1682,6 +1739,342 @@ export function buildFaunaSettlementModules(
     villageBuildPods.herb_gardens.add(mergeGroupByMaterial(raw, trackGeo));
   }
 
+  // Pod 9: Bell Tower (stone & timber belfry with 3 glowing bronze bells)
+  {
+    const bx = 0.42;
+    const bz = -2.96;
+    const bRot = 0.2;
+    const bounds = getFootprintGroundBounds(bx, bz, 0.42, 0.42, bRot);
+    const topY = bounds.maxY + 0.03;
+    const plinthH = bounds.maxY - bounds.minY + 0.16;
+
+    const towerRoot = new THREE.Group();
+    towerRoot.position.set(bx, topY, bz);
+    towerRoot.rotation.y = bRot;
+
+    const staticRaw = new THREE.Group();
+    const plinth = new THREE.Mesh(new THREE.BoxGeometry(0.76, plinthH, 0.76), mats.pathStone);
+    plinth.position.y = -plinthH * 0.5;
+    plinth.receiveShadow = true;
+    staticRaw.add(plinth);
+
+    const step = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.12, 0.62), mats.slateStone);
+    step.position.y = 0.06;
+    step.castShadow = true;
+    step.receiveShadow = true;
+    staticRaw.add(step);
+
+    // Tapered stone shaft
+    const shaft = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.92, 0.46), mats.cottageWallCream);
+    shaft.position.y = 0.58;
+    shaft.castShadow = true;
+    shaft.receiveShadow = true;
+    staticRaw.add(shaft);
+
+    // Timber belt cornice & arched door
+    const collar = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.07, 0.54), mats.timberDark);
+    collar.position.y = 1.05;
+    staticRaw.add(collar);
+
+    const door = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.28, 0.05), mats.wood);
+    door.position.set(0, 0.22, 0.22);
+    staticRaw.add(door);
+
+    const slit = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.18, 0.05), mats.windowLit);
+    slit.position.set(0, 0.72, 0.22);
+    staticRaw.add(slit);
+
+    // Open timber belfry frame (4 corner posts + crossbeam yoke + pitched roof)
+    const belfryPostGeo = new THREE.CylinderGeometry(0.028, 0.032, 0.52, 6);
+    [
+      [-0.18, -0.18],
+      [0.18, -0.18],
+      [-0.18, 0.18],
+      [0.18, 0.18],
+    ].forEach(([px, pz]) => {
+      const p = new THREE.Mesh(belfryPostGeo, mats.timberDark);
+      p.position.set(px, 1.33, pz);
+      p.castShadow = true;
+      staticRaw.add(p);
+    });
+
+    const yokeBar = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.045, 0.06), mats.wood);
+    yokeBar.position.set(0, 1.48, 0);
+    staticRaw.add(yokeBar);
+
+    const roof = new THREE.Mesh(new THREE.ConeGeometry(0.42, 0.4, 4), mats.roofLavender);
+    roof.position.y = 1.78;
+    roof.rotation.y = Math.PI / 4;
+    roof.castShadow = true;
+    staticRaw.add(roof);
+
+    const finial = new THREE.Mesh(new THREE.SphereGeometry(0.045, 6, 5), mats.bellBronzeGlow);
+    finial.position.y = 1.99;
+    staticRaw.add(finial);
+
+    towerRoot.add(mergeGroupByMaterial(staticRaw, trackGeo));
+
+    // Three animated glowing bronze bells suspended on the crossbeam
+    const bellGeo = trackGeo(new THREE.ConeGeometry(0.068, 0.14, 8));
+    bellGeo.translate(0, -0.07, 0);
+    const clapperGeo = trackGeo(new THREE.SphereGeometry(0.022, 5, 4));
+    const bells: BellTowerAnim['bells'] = [];
+    [
+      { x: -0.11, scale: 0.88, phase: 0.0 },
+      { x: 0.0, scale: 1.08, phase: 0.9 },
+      { x: 0.11, scale: 0.84, phase: 1.7 },
+    ].forEach((bs) => {
+      const pivot = new THREE.Group();
+      pivot.position.set(bs.x, 1.46, 0);
+      pivot.scale.setScalar(bs.scale);
+      const bellMesh = new THREE.Mesh(bellGeo, mats.bellBronzeGlow);
+      bellMesh.castShadow = true;
+      pivot.add(bellMesh);
+      const clapper = new THREE.Mesh(clapperGeo, mats.brassMetal);
+      clapper.position.y = -0.135;
+      pivot.add(clapper);
+      towerRoot.add(pivot);
+      bells.push({ pivot, phase: bs.phase });
+    });
+
+    const glowMat = new THREE.SpriteMaterial({
+      map: mats.glowHaloTexture,
+      color: 0xffd57e,
+      transparent: true,
+      opacity: 0.26,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    localMaterials.push(glowMat);
+    const glowSprite = new THREE.Sprite(glowMat);
+    glowSprite.position.set(0, 1.38, 0);
+    glowSprite.scale.setScalar(1.05);
+    towerRoot.add(glowSprite);
+
+    bellTowerAnim = { bells, glowSprite, glowMat };
+    villageBuildPods.bell_tower.add(towerRoot);
+  }
+
+  // Pod 10: Moss Library (low ivy-covered stone reading sanctuary with open alcoves)
+  {
+    const lx = -2.15;
+    const lz = 3.78;
+    const lRot = 0.42;
+    const bounds = getFootprintGroundBounds(lx, lz, 0.56, 0.48, lRot);
+    const topY = bounds.maxY + 0.03;
+    const plinthH = bounds.maxY - bounds.minY + 0.16;
+
+    const raw = new THREE.Group();
+    const lib = new THREE.Group();
+    lib.position.set(lx, topY, lz);
+    lib.rotation.y = lRot;
+
+    const stoneTerrace = new THREE.Mesh(new THREE.BoxGeometry(1.12, plinthH, 0.88), mats.pathStone);
+    stoneTerrace.position.y = -plinthH * 0.5;
+    stoneTerrace.receiveShadow = true;
+    lib.add(stoneTerrace);
+
+    const floorFlag = new THREE.Mesh(new THREE.BoxGeometry(0.98, 0.06, 0.74), mats.slateStone);
+    floorFlag.position.y = 0.03;
+    floorFlag.receiveShadow = true;
+    lib.add(floorFlag);
+
+    // Back masonry sanctuary wall & corner pillars forming 3 open reading alcoves
+    const backWall = new THREE.Mesh(new THREE.BoxGeometry(0.88, 0.42, 0.12), mats.cottageWallCream);
+    backWall.position.set(0, 0.25, -0.26);
+    backWall.castShadow = true;
+    backWall.receiveShadow = true;
+    lib.add(backWall);
+
+    const pillarGeo = new THREE.BoxGeometry(0.11, 0.44, 0.11);
+    [-0.4, -0.14, 0.14, 0.4].forEach((px) => {
+      const p = new THREE.Mesh(pillarGeo, mats.slateStone);
+      p.position.set(px, 0.26, 0.26);
+      p.castShadow = true;
+      lib.add(p);
+    });
+    [-0.4, 0.4].forEach((px) => {
+      const sideP = new THREE.Mesh(pillarGeo, mats.slateStone);
+      sideP.position.set(px, 0.26, 0);
+      lib.add(sideP);
+    });
+
+    // Timber bookshelves & warm reading lanterns inside the open alcoves
+    const shelf = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.28, 0.08), mats.wood);
+    shelf.position.set(0, 0.2, -0.17);
+    lib.add(shelf);
+
+    const tomeColors = [mats.leaderRobeBurgundy, mats.roofLavender, mats.wheatGold, mats.leafCypress];
+    for (let t = 0; t < 8; t++) {
+      const tome = new THREE.Mesh(
+        new THREE.BoxGeometry(0.048, 0.09 + (t % 3) * 0.02, 0.06),
+        tomeColors[t % tomeColors.length],
+      );
+      tome.position.set(-0.28 + t * 0.08, 0.24 + (t % 2) * 0.06, -0.14);
+      tome.rotation.z = t === 5 ? 0.24 : 0;
+      lib.add(tome);
+    }
+
+    // Warm alcove reading lanterns + stone bench outside
+    [-0.26, 0.26].forEach((ax) => {
+      const orb = new THREE.Mesh(new THREE.SphereGeometry(0.042, 6, 5), mats.lanternGlow);
+      orb.position.set(ax, 0.4, 0.06);
+      lib.add(orb);
+    });
+
+    const bench = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.08, 0.14), mats.pathStone);
+    bench.position.set(0, 0.09, 0.36);
+    bench.castShadow = true;
+    lib.add(bench);
+
+    // Overhanging pitched roof draped in lush moss & trailing ivy clusters
+    const roofPlateL = new THREE.Mesh(new THREE.BoxGeometry(1.04, 0.07, 0.44), mats.mossIvy);
+    roofPlateL.position.set(0, 0.56, -0.15);
+    roofPlateL.rotation.x = -0.34;
+    roofPlateL.castShadow = true;
+    lib.add(roofPlateL);
+
+    const roofPlateR = new THREE.Mesh(new THREE.BoxGeometry(1.04, 0.07, 0.44), mats.mossIvy);
+    roofPlateR.position.set(0, 0.56, 0.15);
+    roofPlateR.rotation.x = 0.34;
+    roofPlateR.castShadow = true;
+    lib.add(roofPlateR);
+
+    const ivyClumpGeo = new THREE.SphereGeometry(0.085, 6, 5);
+    [
+      [-0.44, 0.44, 0.24],
+      [-0.22, 0.48, 0.32],
+      [0.18, 0.47, 0.33],
+      [0.42, 0.42, 0.22],
+      [-0.36, 0.34, -0.32],
+      [0.24, 0.38, -0.31],
+      [0.46, 0.14, 0.28],
+    ].forEach(([ix, iy, iz], idx) => {
+      const clump = new THREE.Mesh(ivyClumpGeo, idx % 2 === 0 ? mats.mossIvy : mats.leafSage);
+      clump.position.set(ix, iy, iz);
+      clump.scale.set(1.25, 0.72, 1.0);
+      lib.add(clump);
+    });
+
+    raw.add(lib);
+    villageBuildPods.moss_library.add(mergeGroupByMaterial(raw, trackGeo));
+  }
+
+  // Pod 11: Tide Gate / Moon Tidal Pool (circular stone basin filling & ebbing with tide + night bioluminescence)
+  {
+    const tx = 2.18;
+    const tz = 3.08;
+    const tRot = -0.35;
+    const bounds = getFootprintGroundBounds(tx, tz, 0.56, 0.56, tRot);
+    const topY = bounds.maxY + 0.03;
+    const plinthH = bounds.maxY - bounds.minY + 0.18;
+
+    const poolRoot = new THREE.Group();
+    poolRoot.position.set(tx, topY, tz);
+    poolRoot.rotation.y = tRot;
+
+    const staticRaw = new THREE.Group();
+    const basePad = new THREE.Mesh(new THREE.CylinderGeometry(0.56, 0.62, plinthH, 14), mats.slateStone);
+    basePad.position.y = -plinthH * 0.5;
+    basePad.receiveShadow = true;
+    staticRaw.add(basePad);
+
+    // Outer stepped circular basin rim wall (segmented stone blocks around dark inner basin well)
+    const rimBlockGeo = new THREE.BoxGeometry(0.24, 0.18, 0.13);
+    for (let i = 0; i < 12; i++) {
+      const ang = (i / 12) * Math.PI * 2;
+      const block = new THREE.Mesh(rimBlockGeo, i % 2 === 0 ? mats.pathStone : mats.slateStone);
+      block.position.set(Math.sin(ang) * 0.45, 0.09, Math.cos(ang) * 0.45);
+      block.rotation.y = ang;
+      block.castShadow = true;
+      block.receiveShadow = true;
+      staticRaw.add(block);
+    }
+
+    const basinBed = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.4, 0.05, 14), mats.creekBed);
+    basinBed.position.y = 0.01;
+    basinBed.receiveShadow = true;
+    staticRaw.add(basinBed);
+
+    // Twin carved stone tide-gate pillars + lunar crescent crest arch
+    const gatePillarGeo = new THREE.BoxGeometry(0.11, 0.48, 0.12);
+    [-0.28, 0.28].forEach((px) => {
+      const gp = new THREE.Mesh(gatePillarGeo, mats.pathStone);
+      gp.position.set(px, 0.25, -0.36);
+      gp.castShadow = true;
+      staticRaw.add(gp);
+    });
+    const lintel = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.09, 0.14), mats.slateStone);
+    lintel.position.set(0, 0.5, -0.36);
+    lintel.castShadow = true;
+    staticRaw.add(lintel);
+
+    const moonCrest = new THREE.Mesh(new THREE.TorusGeometry(0.09, 0.022, 6, 12, Math.PI * 1.4), mats.brassMetal);
+    moonCrest.position.set(0, 0.62, -0.36);
+    moonCrest.rotation.z = Math.PI * 0.3;
+    staticRaw.add(moonCrest);
+
+    poolRoot.add(mergeGroupByMaterial(staticRaw, trackGeo));
+
+    // Dynamic tidal water disc rising and falling inside the basin walls
+    const waterMinY = 0.032;
+    const waterMaxY = 0.148;
+    const waterMesh = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(0.4, 0.4, 0.04, 16)),
+      mats.waterLagoon,
+    );
+    waterMesh.position.y = (waterMinY + waterMaxY) * 0.5;
+    poolRoot.add(waterMesh);
+
+    const rippleMat = new THREE.MeshBasicMaterial({
+      color: '#a8f9ee',
+      transparent: true,
+      opacity: 0.35,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    localMaterials.push(rippleMat);
+    const rippleGeo = trackGeo(new THREE.RingGeometry(0.16, 0.21, 18));
+    rippleGeo.rotateX(-Math.PI / 2);
+    const rippleMesh = new THREE.Mesh(rippleGeo, rippleMat);
+    rippleMesh.position.y = waterMesh.position.y + 0.024;
+    poolRoot.add(rippleMesh);
+
+    const MOTE_COUNT = 18;
+    const moteGeo = trackGeo(new THREE.SphereGeometry(0.024, 5, 4));
+    const moteMat = new THREE.MeshBasicMaterial({
+      color: '#7bf5e2',
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    localMaterials.push(moteMat);
+    const motes = new THREE.InstancedMesh(moteGeo, moteMat, MOTE_COUNT);
+    motes.frustumCulled = false;
+    motes.visible = false;
+    poolRoot.add(motes);
+
+    const moteSpecs = Array.from({ length: MOTE_COUNT }, (_, i) => ({
+      radius: 0.1 + ((i * 29) % 11) * 0.026,
+      angle: (i / MOTE_COUNT) * Math.PI * 2,
+      speed: 0.45 + (i % 4) * 0.14,
+      baseY: 0.16 + (i % 5) * 0.055,
+    }));
+
+    tideGateAnim = {
+      waterMesh,
+      waterMinY,
+      waterMaxY,
+      rippleMesh,
+      rippleMat,
+      motes,
+      moteMat,
+      moteSpecs,
+    };
+    villageBuildPods.tide_gate.add(poolRoot);
+  }
+
   (Object.keys(villageBuildPods) as VillageBuildId[]).forEach((podId) => {
     villageBuildPods[podId].name = `village-pod-${podId}`;
     villageCommonsGroup.add(villageBuildPods[podId]);
@@ -1768,284 +2161,694 @@ export function buildFaunaSettlementModules(
     });
   };
 
-  // 10A. legacy_windmill_festival: Windmill + Fenced Wheat Farmland + Winding Creek & Footbridge
+  // 10A. legacy_windmill_festival: Timber Windmill + Biome-Adaptive Farmland + Curved Creek & Footbridge
   {
     const g = new THREE.Group();
+
+    // Dedicated biome-adaptive materials for Windmill farmland & creek
+    const wmSoilMat = new THREE.MeshStandardMaterial({
+      color: '#7d624d',
+      roughness: 0.94,
+      metalness: 0.0,
+      flatShading: true,
+    });
+    const wmCropPrimaryMat = new THREE.MeshStandardMaterial({
+      color: '#e8c468',
+      roughness: 0.84,
+      metalness: 0.0,
+      flatShading: true,
+    });
+    const wmCropSecondaryMat = new THREE.MeshStandardMaterial({
+      color: '#94d4a2',
+      roughness: 0.82,
+      metalness: 0.0,
+      flatShading: true,
+    });
+    const wmCreekBedMat = new THREE.MeshStandardMaterial({
+      color: '#7d9692',
+      roughness: 0.88,
+      metalness: 0.02,
+      flatShading: true,
+    });
+    const wmCreekWaterMat = new THREE.MeshPhysicalMaterial({
+      color: '#7cd4dc',
+      roughness: 0.14,
+      metalness: 0.05,
+      transparent: true,
+      opacity: 0.8,
+      clearcoat: 0.78,
+      clearcoatRoughness: 0.12,
+      flatShading: true,
+    });
+    localMaterials.push(
+      wmSoilMat,
+      wmCropPrimaryMat,
+      wmCropSecondaryMat,
+      wmCreekBedMat,
+      wmCreekWaterMat,
+    );
+
     const wmX = -2.75;
     const wmZ = -2.05;
-    const wmBounds = getFootprintGroundBounds(wmX, wmZ, 0.44, 0.44);
-    const wmTopY = wmBounds.maxY + 0.04;
-    const wmPlinthH = wmBounds.maxY - wmBounds.minY + 0.14;
+    const wmBounds = getFootprintGroundBounds(wmX, wmZ, 0.6, 0.6);
+    const wmTopY = wmBounds.maxY + 0.03;
+    const wmPlinthH = wmBounds.maxY - wmBounds.minY + 0.16;
     const windmill = new THREE.Group();
     windmill.position.set(wmX, wmTopY, wmZ);
-    windmill.rotation.y = 0.56;
+    windmill.rotation.y = 0.58;
 
     const wmStaticRaw = new THREE.Group();
+
+    // Stone stepped foundation plinth & front courtyard stoop
     const wmPlinth = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.46, 0.52, wmPlinthH, 9),
+      new THREE.CylinderGeometry(0.6, 0.68, wmPlinthH, 8),
       mats.pathStone,
     );
     wmPlinth.position.y = -wmPlinthH * 0.5;
     wmPlinth.receiveShadow = true;
     wmStaticRaw.add(wmPlinth);
 
-    const towerGeo = new THREE.CylinderGeometry(0.28, 0.42, 1.18, 9);
-    towerGeo.translate(0, 0.59, 0);
-    const tower = new THREE.Mesh(towerGeo, mats.cottageWallCream);
-    tower.castShadow = true;
-    wmStaticRaw.add(tower);
+    const wmApron = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.56, 0.6, 0.08, 8),
+      mats.pathStone,
+    );
+    wmApron.position.y = 0.04;
+    wmApron.receiveShadow = true;
+    wmStaticRaw.add(wmApron);
 
-    const capGeo = new THREE.ConeGeometry(0.36, 0.42, 9);
-    capGeo.translate(0, 1.38, 0);
-    const cap = new THREE.Mesh(capGeo, mats.roofRose);
-    cap.castShadow = true;
-    wmStaticRaw.add(cap);
+    const wmSteps = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.08, 0.24), mats.pathStone);
+    wmSteps.position.set(0, 0.02, 0.58);
+    wmSteps.receiveShadow = true;
+    wmStaticRaw.add(wmSteps);
 
-    const wmDoor = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.28, 0.08), mats.wood);
-    wmDoor.position.set(0, 0.14, 0.38);
-    wmStaticRaw.add(wmDoor);
+    // Lower battered cobblestone millhouse drum (y: 0.06 -> 0.44)
+    const lowerMasonry = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.42, 0.49, 0.4, 8),
+      mats.pathStone,
+    );
+    lowerMasonry.position.y = 0.24;
+    lowerMasonry.castShadow = true;
+    lowerMasonry.receiveShadow = true;
+    wmStaticRaw.add(lowerMasonry);
 
-    const wmWinGeo = new THREE.CylinderGeometry(0.08, 0.08, 0.06, 8);
-    wmWinGeo.rotateX(Math.PI / 2);
-    const wmWin = new THREE.Mesh(wmWinGeo, mats.windowLit);
-    wmWin.position.set(0, 0.62, 0.33);
-    wmStaticRaw.add(wmWin);
+    // Arched timber doorway & flour sacks beside the door
+    const doorFrame = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.3, 0.08), mats.timberDark);
+    doorFrame.position.set(0, 0.2, 0.43);
+    wmStaticRaw.add(doorFrame);
+
+    const doorLeaf = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.25, 0.05), mats.wood);
+    doorLeaf.position.set(0, 0.18, 0.455);
+    wmStaticRaw.add(doorLeaf);
+
+    const sackA = new THREE.Mesh(new THREE.SphereGeometry(0.065, 6, 5), mats.tentCream);
+    sackA.position.set(0.24, 0.12, 0.42);
+    sackA.scale.set(0.95, 1.15, 0.85);
+    sackA.castShadow = true;
+    wmStaticRaw.add(sackA);
+
+    const sackB = new THREE.Mesh(new THREE.SphereGeometry(0.055, 6, 5), mats.sailCloth);
+    sackB.position.set(0.32, 0.11, 0.36);
+    sackB.scale.set(0.9, 1.1, 0.85);
+    sackB.castShadow = true;
+    wmStaticRaw.add(sackB);
+
+    const crateMesh = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.1, 0.11), mats.wood);
+    crateMesh.position.set(-0.24, 0.12, 0.42);
+    crateMesh.rotation.y = 0.3;
+    crateMesh.castShadow = true;
+    wmStaticRaw.add(crateMesh);
+
+    // Cantilevered wooden gallery deck + corbels + balustrade posts (y: 0.44 -> 0.60)
+    const galleryDeck = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.54, 0.52, 0.05, 8),
+      mats.wood,
+    );
+    galleryDeck.position.y = 0.45;
+    galleryDeck.castShadow = true;
+    galleryDeck.receiveShadow = true;
+    wmStaticRaw.add(galleryDeck);
+
+    const postGeo = new THREE.CylinderGeometry(0.016, 0.018, 0.16, 5);
+    const corbelGeo = new THREE.BoxGeometry(0.036, 0.12, 0.12);
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2 + Math.PI / 8;
+      const post = new THREE.Mesh(postGeo, mats.timberDark);
+      post.position.set(Math.cos(a) * 0.49, 0.54, Math.sin(a) * 0.49);
+      wmStaticRaw.add(post);
+
+      const corbel = new THREE.Mesh(corbelGeo, mats.timberDark);
+      corbel.position.set(Math.cos(a) * 0.45, 0.39, Math.sin(a) * 0.45);
+      corbel.rotation.y = -a + Math.PI / 2;
+      wmStaticRaw.add(corbel);
+    }
+
+    const railRing = new THREE.Mesh(
+      new THREE.TorusGeometry(0.49, 0.016, 5, 8),
+      mats.wood,
+    );
+    railRing.rotation.x = Math.PI / 2;
+    railRing.rotation.z = Math.PI / 8;
+    railRing.position.y = 0.61;
+    wmStaticRaw.add(railRing);
+
+    // Timber-framed cream plaster upper body (y: 0.44 -> 1.18)
+    const upperTower = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.28, 0.38, 0.74, 8),
+      mats.cottageWallCream,
+    );
+    upperTower.position.y = 0.82;
+    upperTower.castShadow = true;
+    wmStaticRaw.add(upperTower);
+
+    // 8 exterior timber corner posts + belt ring + cross braces
+    const cornerBeamGeo = new THREE.BoxGeometry(0.036, 0.74, 0.036);
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2 + Math.PI / 8;
+      const beam = new THREE.Mesh(cornerBeamGeo, mats.timberDark);
+      beam.position.set(Math.cos(a) * 0.325, 0.82, Math.sin(a) * 0.325);
+      beam.rotation.y = -a;
+      beam.rotation.z = 0.13;
+      wmStaticRaw.add(beam);
+    }
+    const midBelt = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.35, 0.36, 0.045, 8),
+      mats.wood,
+    );
+    midBelt.position.y = 0.82;
+    wmStaticRaw.add(midBelt);
+
+    // Warm lit loft windows front & sides
+    [0, Math.PI / 2, -Math.PI / 2].forEach((wyRot) => {
+      const wFrame = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.17, 0.06), mats.wood);
+      const dist = 0.32;
+      wFrame.position.set(Math.sin(wyRot) * dist, 0.72, Math.cos(wyRot) * dist);
+      wFrame.rotation.y = wyRot;
+      wmStaticRaw.add(wFrame);
+
+      const wGlass = new THREE.Mesh(new THREE.BoxGeometry(0.095, 0.12, 0.04), mats.windowLit);
+      wGlass.position.set(Math.sin(wyRot) * (dist + 0.015), 0.72, Math.cos(wyRot) * (dist + 0.015));
+      wGlass.rotation.y = wyRot;
+      wmStaticRaw.add(wGlass);
+    });
+
+    // Flared terracotta/rose shingled roof cap + finial & weathervane
+    const capEaves = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.28, 0.39, 0.18, 8),
+      mats.roofTerracotta,
+    );
+    capEaves.position.y = 1.24;
+    capEaves.castShadow = true;
+    wmStaticRaw.add(capEaves);
+
+    const capPeak = new THREE.Mesh(
+      new THREE.ConeGeometry(0.29, 0.3, 8),
+      mats.roofRose,
+    );
+    capPeak.position.y = 1.46;
+    capPeak.castShadow = true;
+    wmStaticRaw.add(capPeak);
+
+    const vaneMast = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.018, 0.24, 5), mats.brassMetal);
+    vaneMast.position.y = 1.67;
+    wmStaticRaw.add(vaneMast);
+
+    const vaneFin = new THREE.Mesh(new THREE.BoxGeometry(0.015, 0.05, 0.14), mats.brassMetal);
+    vaneFin.position.set(0, 1.74, -0.02);
+    wmStaticRaw.add(vaneFin);
+
+    // Timber windshaft collar facing front
+    const shaftCollar = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.075, 0.09, 0.18, 8),
+      mats.timberDark,
+    );
+    shaftCollar.rotation.x = Math.PI / 2;
+    shaftCollar.position.set(0, 1.11, 0.28);
+    wmStaticRaw.add(shaftCollar);
+
     windmill.add(mergeGroupByMaterial(wmStaticRaw, trackGeo));
 
+    // Sculpted 4-blade timber-lattice rotor with tapered canvas sails
     const rotorRaw = new THREE.Group();
-    const hubGeo = new THREE.CylinderGeometry(0.06, 0.06, 0.14, 8);
-    hubGeo.rotateX(Math.PI / 2);
-    rotorRaw.add(new THREE.Mesh(hubGeo, mats.wood));
+    const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.078, 0.14, 8), mats.wood);
+    hub.rotation.x = Math.PI / 2;
+    rotorRaw.add(hub);
 
-    const sparGeo = new THREE.BoxGeometry(0.035, 0.64, 0.025);
-    sparGeo.translate(0, 0.32, 0);
-    const sailGeo = new THREE.BoxGeometry(0.15, 0.44, 0.014);
-    sailGeo.translate(0.085, 0.38, 0.01);
+    const hubCap = new THREE.Mesh(new THREE.SphereGeometry(0.056, 7, 5), mats.brassMetal);
+    hubCap.position.z = 0.07;
+    rotorRaw.add(hubCap);
+
+    const sparGeo = new THREE.BoxGeometry(0.032, 0.74, 0.026);
+    sparGeo.translate(0, 0.37, 0);
+    const rungGeo = new THREE.BoxGeometry(0.18, 0.016, 0.016);
+    const sailInnerGeo = new THREE.BoxGeometry(0.145, 0.24, 0.012);
+    const sailOuterGeo = new THREE.BoxGeometry(0.185, 0.29, 0.012);
 
     for (let b = 0; b < 4; b++) {
-      const blade = new THREE.Group();
-      blade.rotation.z = (b * Math.PI) / 2;
+      const bladeSpin = new THREE.Group();
+      bladeSpin.rotation.z = (b * Math.PI) / 2;
+
+      const bladePitch = new THREE.Group();
+      bladePitch.rotation.y = 0.14;
+
       const spar = new THREE.Mesh(sparGeo, mats.wood);
       spar.castShadow = true;
-      blade.add(spar);
-      const sail = new THREE.Mesh(sailGeo, mats.sailCloth);
-      sail.castShadow = true;
-      blade.add(sail);
-      rotorRaw.add(blade);
+      bladePitch.add(spar);
+
+      for (let r = 0; r < 5; r++) {
+        const rung = new THREE.Mesh(rungGeo, mats.timberDark);
+        rung.position.set(0.088, 0.21 + r * 0.12, 0.008);
+        bladePitch.add(rung);
+      }
+
+      const sailInner = new THREE.Mesh(sailInnerGeo, mats.sailCloth);
+      sailInner.position.set(0.088, 0.31, 0.014);
+      sailInner.castShadow = true;
+      bladePitch.add(sailInner);
+
+      const sailOuter = new THREE.Mesh(sailOuterGeo, mats.sailCloth);
+      sailOuter.position.set(0.105, 0.56, 0.014);
+      sailOuter.castShadow = true;
+      bladePitch.add(sailOuter);
+
+      bladeSpin.add(bladePitch);
+      rotorRaw.add(bladeSpin);
     }
+
     const rotor = mergeGroupByMaterial(rotorRaw, trackGeo);
-    rotor.position.set(0, 1.06, 0.34);
+    rotor.position.set(0, 1.11, 0.38);
     windmill.add(rotor);
     windmillRotors.push(rotor);
     g.add(windmill);
 
-    // Farmland: 2 fenced plowed plots with wheat rows & hay bales
+    // 2 Gently Rounded Biome-Blended Farmland Terraces (natural stone curbs + light open rails + crops)
     const farmRaw = new THREE.Group();
-    const wheatStalkGeo = new THREE.ConeGeometry(0.038, 0.22, 5);
-    wheatStalkGeo.translate(0, 0.11, 0);
-    const fencePostGeo = new THREE.CylinderGeometry(0.02, 0.022, 0.24, 5);
-    const cabbageGeo = new THREE.SphereGeometry(0.055, 6, 5);
+    const stalkGeo = new THREE.ConeGeometry(0.032, 0.21, 5);
+    stalkGeo.translate(0, 0.105, 0);
+    const moundGeo = new THREE.SphereGeometry(0.06, 6, 5);
+    const rimStoneGeo = new THREE.SphereGeometry(0.068, 5, 4);
+    const railPostGeo = new THREE.CylinderGeometry(0.017, 0.02, 0.2, 5);
 
     [
-      { x: -2.85, z: 2.75, ry: 0.38 },
-      { x: 0.35, z: 3.85, ry: -0.22 },
+      { x: -2.72, z: 2.65, ry: 0.36 },
+      { x: 0.32, z: 3.65, ry: -0.22 },
     ].forEach((fp, plotIdx) => {
-      const bounds = getFootprintGroundBounds(fp.x, fp.z, 0.62, 0.46, fp.ry);
-      const topY = bounds.maxY + 0.05;
-      const bedDepth = bounds.maxY - bounds.minY + 0.14;
+      const bounds = getFootprintGroundBounds(fp.x, fp.z, 0.66, 0.52, fp.ry);
+      const topY = bounds.maxY + 0.035;
+      const bedDepth = bounds.maxY - bounds.minY + 0.15;
       const plot = new THREE.Group();
       plot.position.set(fp.x, topY, fp.z);
       plot.rotation.y = fp.ry;
 
-      const soilBed = new THREE.Mesh(new THREE.BoxGeometry(1.22, bedDepth, 0.92), mats.plowedSoil);
-      soilBed.position.y = -bedDepth * 0.5;
-      soilBed.receiveShadow = true;
-      plot.add(soilBed);
+      const soilBase = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.64, 0.72, bedDepth, 10),
+        wmSoilMat,
+      );
+      soilBase.scale.set(1.06, 1.0, 0.82);
+      soilBase.position.y = -bedDepth * 0.5;
+      soilBase.receiveShadow = true;
+      plot.add(soilBase);
 
-      // Plowed soil rows + crops resting cleanly on soilBed top
+      // Softly rounded soil ridges + biome-tinted crops
       for (let row = -1; row <= 1; row++) {
-        const ridge = new THREE.Mesh(new THREE.BoxGeometry(1.04, 0.04, 0.16), mats.plowedSoil);
-        ridge.position.set(0, 0.015, row * 0.25);
+        const ridgeW = row === 0 ? 1.06 : 0.84;
+        const ridge = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.06, 0.08, ridgeW, 6),
+          wmSoilMat,
+        );
+        ridge.rotation.z = Math.PI / 2;
+        ridge.position.set(0, 0.008, row * 0.22);
         plot.add(ridge);
 
-        for (let col = -3; col <= 3; col++) {
-          if (plotIdx === 1 && row === 1 && Math.abs(col) <= 2) {
-            const cab = new THREE.Mesh(cabbageGeo, mats.leafMint);
-            cab.position.set(col * 0.16, 0.055, row * 0.25);
-            cab.scale.y = 0.72;
-            plot.add(cab);
+        const colSpan = row === 0 ? 3 : 2;
+        for (let col = -colSpan; col <= colSpan; col++) {
+          if (plotIdx === 1 && row >= 0 && Math.abs(col) <= 2) {
+            const herb = new THREE.Mesh(moundGeo, wmCropSecondaryMat);
+            herb.position.set(col * 0.16, 0.052, row * 0.22);
+            herb.scale.set(1.05, 0.72, 0.95);
+            herb.castShadow = true;
+            plot.add(herb);
           } else {
-            const wheat = new THREE.Mesh(wheatStalkGeo, mats.wheatGold);
-            wheat.position.set(col * 0.14, 0.02, row * 0.25);
-            wheat.rotation.z = ((col + row) % 3) * 0.06;
-            plot.add(wheat);
+            const stalk = new THREE.Mesh(stalkGeo, wmCropPrimaryMat);
+            stalk.position.set(col * 0.14, 0.018, row * 0.22);
+            stalk.rotation.z = ((col + row) % 3) * 0.07;
+            stalk.rotation.x = ((col * 2 + row) % 3) * 0.04;
+            plot.add(stalk);
           }
         }
       }
 
-      // Perimeter wooden posts & rails
-      const corners = [
-        [-0.6, -0.45],
-        [0.6, -0.45],
-        [0.6, 0.45],
-        [-0.6, 0.45],
-      ];
-      corners.forEach(([cx, cz]) => {
-        const post = new THREE.Mesh(fencePostGeo, mats.wood);
-        post.position.set(cx, 0.08, cz);
-        post.castShadow = true;
-        plot.add(post);
-      });
-      const railHGeo = new THREE.BoxGeometry(1.22, 0.024, 0.024);
-      const railVGeo = new THREE.BoxGeometry(0.024, 0.024, 0.92);
-      [-0.45, 0.45].forEach((cz) => {
-        const r = new THREE.Mesh(railHGeo, mats.wood);
-        r.position.set(0, 0.15, cz);
-        plot.add(r);
-      });
-      [-0.6, 0.6].forEach((cx) => {
-        const r = new THREE.Mesh(railVGeo, mats.wood);
-        r.position.set(cx, 0.15, 0);
-        plot.add(r);
-      });
+      // Low natural fieldstone border around terrace perimeter
+      for (let s = 0; s < 12; s++) {
+        const a = (s / 12) * Math.PI * 2;
+        if (Math.abs(Math.sin(a)) < 0.22 && Math.cos(a) > 0) continue; // open path gap
+        const st = new THREE.Mesh(rimStoneGeo, mats.rockSecondary);
+        st.position.set(Math.cos(a) * 0.64, 0.02, Math.sin(a) * 0.52);
+        st.scale.set(1.25, 0.58, 0.95);
+        st.rotation.y = a;
+        plot.add(st);
+      }
 
-      // Hay bale grounded separately outside plot corner
+      // Light rustic open back corner posts & single top rail (warm, never boxed-in)
+      const pL = new THREE.Mesh(railPostGeo, mats.wood);
+      pL.position.set(-0.46, 0.08, -0.34);
+      plot.add(pL);
+      const pC = new THREE.Mesh(railPostGeo, mats.wood);
+      pC.position.set(0, 0.08, -0.44);
+      plot.add(pC);
+      const pR = new THREE.Mesh(railPostGeo, mats.wood);
+      pR.position.set(0.46, 0.08, -0.34);
+      plot.add(pR);
+
+      const railA = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.022, 0.022), mats.wood);
+      railA.position.set(-0.23, 0.15, -0.39);
+      railA.rotation.y = 0.21;
+      plot.add(railA);
+      const railB = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.022, 0.022), mats.wood);
+      railB.position.set(0.23, 0.15, -0.39);
+      railB.rotation.y = -0.21;
+      plot.add(railB);
+
+      // Harvest sheaf / water jug outside plot edge
       const baleCos = Math.cos(fp.ry);
       const baleSin = Math.sin(fp.ry);
-      const baleWX = fp.x + 0.75 * baleCos + 0.28 * baleSin;
-      const baleWZ = fp.z - 0.75 * baleSin + 0.28 * baleCos;
-      const baleBounds = getFootprintGroundBounds(baleWX, baleWZ, 0.12, 0.09, fp.ry);
-      const bale = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.18, 0.18), mats.wheatGold);
-      bale.position.set(baleWX, baleBounds.minY + 0.07, baleWZ);
-      bale.rotation.y = fp.ry;
-      bale.castShadow = true;
-      farmRaw.add(bale);
+      const baleWX = fp.x + 0.74 * baleCos + 0.22 * baleSin;
+      const baleWZ = fp.z - 0.74 * baleSin + 0.22 * baleCos;
+      const baleBounds = getFootprintGroundBounds(baleWX, baleWZ, 0.11, 0.09, fp.ry);
+      const sheaf = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.085, 0.095, 0.2, 7),
+        wmCropPrimaryMat,
+      );
+      sheaf.rotation.z = Math.PI / 2;
+      sheaf.rotation.y = fp.ry;
+      sheaf.position.set(baleWX, baleBounds.minY + 0.075, baleWZ);
+      sheaf.castShadow = true;
+      farmRaw.add(sheaf);
 
       farmRaw.add(plot);
     });
 
-    // Winding Creek from NW spring boulder to POND_CENTER + arched wooden footbridge
-    const creekRaw = new THREE.Group();
-    const sbBounds = getFootprintGroundBounds(-1.82, -1.25, 0.26, 0.26);
-    const springBoulder = new THREE.Mesh(new THREE.SphereGeometry(0.26, 7, 5), mats.rockSecondary);
-    springBoulder.position.set(-1.82, sbBounds.minY + 0.05, -1.25);
-    springBoulder.scale.set(1.2, 0.72, 1.0);
-    springBoulder.castShadow = true;
-    creekRaw.add(springBoulder);
-
-    const creekWaypoints: Array<[number, number]> = [
-      [-1.78, -1.22],
-      [-1.25, -0.78],
-      [-0.68, -0.34],
-      [-0.12, 0.06],
-      [0.42, 0.42],
-      [0.98, 0.68],
-      [1.45, 0.8],
+    // Soft stepping-stone footpath connecting windmill -> footbridge -> farmlands
+    const stoneStepGeo = new THREE.CylinderGeometry(0.11, 0.125, 0.036, 7);
+    const stepNodes: Array<[number, number, number]> = [
+      [-2.24, -1.62, 1.0],
+      [-1.88, -1.56, 0.85],
+      [-1.42, -1.24, 0.9],
+      [-0.96, -0.78, 0.82],
+      [-0.66, -0.44, 0.9],
+      [-0.12, 0.14, 0.88],
+      [-0.86, 1.15, 0.85],
+      [-1.65, 1.88, 0.95],
+      [-2.14, 2.26, 0.86],
+      [-0.08, 2.38, 0.88],
+      [0.14, 2.98, 0.92],
     ];
-    const pebbleGeo = new THREE.SphereGeometry(0.065, 5, 4);
-    for (let i = 0; i < creekWaypoints.length - 1; i++) {
-      const [x0, z0] = creekWaypoints[i];
-      const [x1, z1] = creekWaypoints[i + 1];
-      const mx = (x0 + x1) * 0.5;
-      const mz = (z0 + z1) * 0.5;
-      const y0 = groundHeightAt(x0, z0);
-      const y1 = groundHeightAt(x1, z1);
-      const horizLen = Math.hypot(x1 - x0, z1 - z0);
-      const len = Math.hypot(horizLen, y1 - y0) + 0.1;
-      const yaw = Math.atan2(x1 - x0, z1 - z0);
-      const pitch = -Math.atan2(y1 - y0, horizLen);
-      const yMid = (y0 + y1) * 0.5;
+    for (let i = 0; i < stepNodes.length; i++) {
+      const [sx, sz, sc] = stepNodes[i];
+      const step = new THREE.Mesh(stoneStepGeo, mats.pathStone);
+      step.position.set(sx, groundHeightAt(sx, sz) + 0.012, sz);
+      step.scale.set(sc, 1, sc * 0.85);
+      step.rotation.y = i * 0.75;
+      step.receiveShadow = true;
+      farmRaw.add(step);
+    }
+    g.add(mergeGroupByMaterial(farmRaw, trackGeo));
 
-      const bed = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.08, len), mats.creekBed);
-      bed.position.set(mx, yMid - 0.025, mz);
-      bed.rotation.order = 'YXZ';
-      bed.rotation.set(pitch, yaw, 0);
-      bed.receiveShadow = true;
-      creekRaw.add(bed);
+    // Smooth Continuous Curved Creek / Stream + Springhead Grotto + Mini Waterwheel + Arched Footbridge
+    const creekCtrlPts = [
+      new THREE.Vector3(-1.85, 0, -1.28),
+      new THREE.Vector3(-1.32, 0, -0.88),
+      new THREE.Vector3(-0.82, 0, -0.52),
+      new THREE.Vector3(-0.38, 0, -0.18),
+      new THREE.Vector3(0.15, 0, 0.18),
+      new THREE.Vector3(0.74, 0, 0.5),
+      new THREE.Vector3(1.32, 0, 0.72),
+    ];
+    const creekCurve = new THREE.CatmullRomCurve3(creekCtrlPts, false, 'centripetal', 0.5);
+    const CREEK_STEPS = 28;
 
-      const px = mx - Math.cos(yaw) * 0.19;
-      const pz = mz + Math.sin(yaw) * 0.19;
-      const p1 = new THREE.Mesh(pebbleGeo, mats.rockPebble);
-      p1.position.set(px, groundHeightAt(px, pz) + 0.014, pz);
-      p1.scale.set(1.1, 0.55, 0.9);
-      creekRaw.add(p1);
+    const buildSplineRibbonGeo = (
+      halfWidthStart: number,
+      halfWidthEnd: number,
+      yOffset: number,
+      isTroughBed: boolean,
+    ): THREE.BufferGeometry => {
+      const cols = isTroughBed ? 4 : 2;
+      const vertCount = (CREEK_STEPS + 1) * cols;
+      const positions = new Float32Array(vertCount * 3);
+      const uvs = new Float32Array(vertCount * 2);
+      const indices: number[] = [];
+
+      const pt = new THREE.Vector3();
+      const tan = new THREE.Vector3();
+      for (let i = 0; i <= CREEK_STEPS; i++) {
+        const u = i / CREEK_STEPS;
+        creekCurve.getPoint(u, pt);
+        creekCurve.getTangent(u, tan);
+        const len = Math.hypot(tan.x, tan.z) || 1;
+        const nx = -tan.z / len;
+        const nz = tan.x / len;
+        const hw = THREE.MathUtils.lerp(halfWidthStart, halfWidthEnd, u);
+        const centerY = groundHeightAt(pt.x, pt.z) + yOffset;
+
+        if (isTroughBed) {
+          const offsets = [-hw, -hw * 0.52, hw * 0.52, hw];
+          const yDeltas = [0.028, -0.024, -0.024, 0.028];
+          for (let c = 0; c < 4; c++) {
+            const idx = i * 4 + c;
+            const wx = pt.x + nx * offsets[c];
+            const wz = pt.z + nz * offsets[c];
+            const wy =
+              c === 0 || c === 3
+                ? groundHeightAt(wx, wz) + yOffset + yDeltas[c]
+                : centerY + yDeltas[c];
+            positions[idx * 3] = wx;
+            positions[idx * 3 + 1] = wy;
+            positions[idx * 3 + 2] = wz;
+            uvs[idx * 2] = c / 3;
+            uvs[idx * 2 + 1] = u * 4;
+          }
+        } else {
+          const offsets = [-hw, hw];
+          for (let c = 0; c < 2; c++) {
+            const idx = i * 2 + c;
+            const wx = pt.x + nx * offsets[c];
+            const wz = pt.z + nz * offsets[c];
+            positions[idx * 3] = wx;
+            positions[idx * 3 + 1] = centerY;
+            positions[idx * 3 + 2] = wz;
+            uvs[idx * 2] = c;
+            uvs[idx * 2 + 1] = u * 4;
+          }
+        }
+      }
+
+      for (let i = 0; i < CREEK_STEPS; i++) {
+        for (let c = 0; c < cols - 1; c++) {
+          const a = i * cols + c;
+          const b = a + 1;
+          const d = (i + 1) * cols + c;
+          const e = d + 1;
+          indices.push(a, d, b, b, d, e);
+        }
+      }
+
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+      geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+      geo.setIndex(indices);
+      geo.computeVertexNormals();
+      return trackGeo(geo);
+    };
+
+    const creekBedMesh = new THREE.Mesh(
+      buildSplineRibbonGeo(0.19, 0.26, -0.005, true),
+      wmCreekBedMat,
+    );
+    creekBedMesh.receiveShadow = true;
+    g.add(creekBedMesh);
+
+    const creekWaterMesh = new THREE.Mesh(
+      buildSplineRibbonGeo(0.125, 0.175, 0.018, false),
+      wmCreekWaterMat,
+    );
+    g.add(creekWaterMesh);
+
+    // Bank pebbles, waterside reeds, spring grotto & arched bridge
+    const creekPropsRaw = new THREE.Group();
+    const sbBounds = getFootprintGroundBounds(-1.85, -1.28, 0.28, 0.28);
+    const springGrotto = new THREE.Mesh(
+      new THREE.SphereGeometry(0.26, 7, 5),
+      mats.rockSecondary,
+    );
+    springGrotto.position.set(-1.85, sbBounds.minY + 0.06, -1.28);
+    springGrotto.scale.set(1.22, 0.72, 1.05);
+    springGrotto.castShadow = true;
+    creekPropsRaw.add(springGrotto);
+
+    const grottoMoss = new THREE.Mesh(
+      new THREE.SphereGeometry(0.14, 6, 4),
+      wmCropSecondaryMat,
+    );
+    grottoMoss.position.set(-1.79, sbBounds.minY + 0.14, -1.31);
+    grottoMoss.scale.set(1.1, 0.55, 0.9);
+    creekPropsRaw.add(grottoMoss);
+
+    // Sluice trough beside grotto leading to miniature creek waterwheel
+    const sluice = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.04, 0.28), mats.wood);
+    sluice.position.set(-1.7, groundHeightAt(-1.7, -1.16) + 0.075, -1.16);
+    sluice.rotation.y = 0.85;
+    sluice.rotation.x = 0.14;
+    creekPropsRaw.add(sluice);
+
+    const bankPebbleGeo = new THREE.SphereGeometry(0.055, 5, 4);
+    const reedGeo = new THREE.ConeGeometry(0.022, 0.15, 4);
+    reedGeo.translate(0, 0.075, 0);
+    const ptTmp = new THREE.Vector3();
+    const tanTmp = new THREE.Vector3();
+    for (let i = 1; i < CREEK_STEPS; i += 2) {
+      const u = i / CREEK_STEPS;
+      creekCurve.getPoint(u, ptTmp);
+      creekCurve.getTangent(u, tanTmp);
+      const tLen = Math.hypot(tanTmp.x, tanTmp.z) || 1;
+      const nx = -tanTmp.z / tLen;
+      const nz = tanTmp.x / tLen;
+      const side = i % 4 === 1 ? 1 : -1;
+      const bankOff = 0.2 + (i % 3) * 0.03;
+      const px = ptTmp.x + nx * side * bankOff;
+      const pz = ptTmp.z + nz * side * bankOff;
+      if (Math.hypot(px - -0.38, pz - -0.18) < 0.34) continue; // keep bridge clear
+      const peb = new THREE.Mesh(bankPebbleGeo, mats.rockPebble);
+      peb.position.set(px, groundHeightAt(px, pz) + 0.012, pz);
+      peb.scale.set(1.15, 0.52, 0.9);
+      creekPropsRaw.add(peb);
+
+      if (i % 4 === 3) {
+        const rx = ptTmp.x - nx * side * 0.22;
+        const rz = ptTmp.z - nz * side * 0.22;
+        const ry = groundHeightAt(rx, rz);
+        for (let t = 0; t < 2; t++) {
+          const reed = new THREE.Mesh(reedGeo, wmCropSecondaryMat);
+          reed.position.set(rx + t * 0.035, ry, rz - t * 0.025);
+          reed.rotation.z = (t === 0 ? 1 : -1) * 0.14;
+          creekPropsRaw.add(reed);
+        }
+      }
     }
 
-    // Little arched wooden footbridge over the creek at (-0.40, -0.14)
-    const brX = -0.4;
-    const brZ = -0.14;
-    const brRotY = Math.atan2(0.56, 0.4) + Math.PI / 2;
-    const brBounds = getFootprintGroundBounds(brX, brZ, 0.2, 0.32, brRotY);
+    // Arched Wooden Footbridge at (-0.38, -0.18)
+    const brX = -0.38;
+    const brZ = -0.18;
+    const brTan = creekCurve.getTangent(0.5);
+    const brRotY = Math.atan2(brTan.x, brTan.z) + Math.PI / 2;
+    const brBounds = getFootprintGroundBounds(brX, brZ, 0.22, 0.36, brRotY);
     const brBaseY = brBounds.maxY + 0.04;
-    const brPostH = brBaseY - (brBounds.minY - 0.08) + 0.18;
+    const brPostH = brBaseY - (brBounds.minY - 0.06) + 0.16;
     const bridge = new THREE.Group();
     bridge.position.set(brX, brBaseY, brZ);
     bridge.rotation.y = brRotY;
-    const deckBridge = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.036, 0.66), mats.wood);
-    deckBridge.position.y = 0.04;
-    deckBridge.castShadow = true;
-    bridge.add(deckBridge);
+
+    // Curved plank arch (5 stepped slats)
+    const plankGeo = new THREE.BoxGeometry(0.36, 0.03, 0.125);
+    for (let p = -2; p <= 2; p++) {
+      const archY = 0.065 - (p * p) * 0.012;
+      const plank = new THREE.Mesh(plankGeo, mats.wood);
+      plank.position.set(0, archY, p * 0.13);
+      plank.rotation.x = p * 0.095;
+      plank.castShadow = true;
+      bridge.add(plank);
+    }
+
     const bPostGeo = new THREE.CylinderGeometry(0.016, 0.018, brPostH, 5);
     [
-      [-0.15, -0.26],
-      [0.15, -0.26],
-      [-0.15, 0.26],
-      [0.15, 0.26],
+      [-0.16, -0.27],
+      [0.16, -0.27],
+      [-0.16, 0.27],
+      [0.16, 0.27],
+      [-0.16, 0],
+      [0.16, 0],
     ].forEach(([px, pz]) => {
       const bp = new THREE.Mesh(bPostGeo, mats.timberDark);
-      bp.position.set(px, 0.18 - brPostH * 0.5, pz);
+      const crownLift = pz === 0 ? 0.035 : 0;
+      bp.position.set(px, 0.19 + crownLift - brPostH * 0.5, pz);
       bridge.add(bp);
     });
-    const handRailGeo = new THREE.BoxGeometry(0.022, 0.022, 0.56);
-    [-0.15, 0.15].forEach((rx) => {
-      const hr = new THREE.Mesh(handRailGeo, mats.wood);
-      hr.position.set(rx, 0.18, 0);
-      bridge.add(hr);
+    const bRailSegGeo = new THREE.BoxGeometry(0.022, 0.022, 0.29);
+    [-0.16, 0.16].forEach((rx) => {
+      const rA = new THREE.Mesh(bRailSegGeo, mats.wood);
+      rA.position.set(rx, 0.21, -0.14);
+      rA.rotation.x = -0.14;
+      bridge.add(rA);
+      const rB = new THREE.Mesh(bRailSegGeo, mats.wood);
+      rB.position.set(rx, 0.21, 0.14);
+      rB.rotation.x = 0.14;
+      bridge.add(rB);
     });
-    creekRaw.add(bridge);
+    creekPropsRaw.add(bridge);
 
-    g.add(mergeGroupByMaterial(farmRaw, trackGeo));
-    g.add(mergeGroupByMaterial(creekRaw, trackGeo));
+    g.add(mergeGroupByMaterial(creekPropsRaw, trackGeo));
 
-    // Shimmering creek water ribbon surface following 3D terrain slope
-    const creekWaterRaw = new THREE.Group();
-    for (let i = 0; i < creekWaypoints.length - 1; i++) {
-      const [x0, z0] = creekWaypoints[i];
-      const [x1, z1] = creekWaypoints[i + 1];
-      const mx = (x0 + x1) * 0.5;
-      const mz = (z0 + z1) * 0.5;
-      const y0 = groundHeightAt(x0, z0);
-      const y1 = groundHeightAt(x1, z1);
-      const horizLen = Math.hypot(x1 - x0, z1 - z0);
-      const len = Math.hypot(horizLen, y1 - y0) + 0.08;
-      const yaw = Math.atan2(x1 - x0, z1 - z0);
-      const pitch = -Math.atan2(y1 - y0, horizLen);
-      const wat = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.022, len), mats.water);
-      wat.position.set(mx, (y0 + y1) * 0.5 + 0.018, mz);
-      wat.rotation.order = 'YXZ';
-      wat.rotation.set(pitch, yaw, 0);
-      creekWaterRaw.add(wat);
+    // Tiny animated wooden creek waterwheel beside the springhead sluice
+    const wheelRaw = new THREE.Group();
+    const wheelRim = new THREE.Mesh(
+      new THREE.TorusGeometry(0.11, 0.016, 5, 10),
+      mats.timberDark,
+    );
+    wheelRaw.add(wheelRim);
+    const paddleGeo = new THREE.BoxGeometry(0.03, 0.23, 0.055);
+    for (let p = 0; p < 4; p++) {
+      const pad = new THREE.Mesh(paddleGeo, mats.wood);
+      pad.rotation.z = (p * Math.PI) / 4;
+      wheelRaw.add(pad);
     }
-    g.add(mergeGroupByMaterial(creekWaterRaw, trackGeo));
+    const waterwheelPivot = mergeGroupByMaterial(wheelRaw, trackGeo);
+    waterwheelPivot.position.set(-1.56, groundHeightAt(-1.56, -1.04) + 0.085, -1.04);
+    waterwheelPivot.rotation.y = 0.72;
+    g.add(waterwheelPivot);
+
+    windmillBiomeRefs = {
+      soilMat: wmSoilMat,
+      cropPrimaryMat: wmCropPrimaryMat,
+      cropSecondaryMat: wmCropSecondaryMat,
+      creekBedMat: wmCreekBedMat,
+      creekWaterMat: wmCreekWaterMat,
+      waterwheelPivot,
+    };
 
     addLanternPosts(
       g,
       'legacy_windmill_festival',
       [
-        { x: -1.08, z: 1.85, rotY: 0.4 },
-        { x: 0.38, z: 1.98, rotY: -0.5 },
-        { x: 0.32, z: 0.82, rotY: -2.2 },
-        { x: -0.98, z: 0.86, rotY: 2.1 },
+        { x: -1.12, z: 1.82, rotY: 0.4 },
+        { x: 0.34, z: 1.95, rotY: -0.5 },
+        { x: -0.92, z: -0.02, rotY: 1.2 },
+        { x: -2.02, z: -1.68, rotY: 0.8 },
       ],
-      true,
+      false,
     );
 
+    // 1 calmly strolling miller/farmer along the stepping stones & 2 tending softly near plots
+    const millerRig = createVillager(mats.villagerTunics[3]);
+    g.add(millerRig.group);
+    villagers.push({
+      moduleKey: 'legacy_windmill_festival',
+      actor: {
+        ...millerRig,
+        mode: 'walk',
+        centerX: -1.25,
+        centerZ: 0.85,
+        radiusX: 0.62,
+        radiusZ: 0.55,
+        speed: 0.36,
+        phase: 0.5,
+        baseRotY: 0,
+      },
+    });
+
     [
-      { x: -0.78, z: 1.38, rotY: 1.15 },
-      { x: 0.15, z: 1.28, rotY: -1.1 },
-      { x: -0.08, z: 1.72, rotY: -2.4 },
+      { x: -2.05, z: 2.38, rotY: -0.95 },
+      { x: 0.12, z: 2.95, rotY: 0.35 },
     ].forEach((fp, idx) => {
-      const rig = createVillager(mats.villagerTunics[3 + idx]);
+      const rig = createVillager(mats.villagerTunics[4 + idx]);
       rig.group.position.set(fp.x, groundHeightAt(fp.x, fp.z), fp.z);
       rig.group.rotation.y = fp.rotY;
       g.add(rig.group);
@@ -2058,67 +2861,192 @@ export function buildFaunaSettlementModules(
           centerZ: fp.z,
           radiusX: 0,
           radiusZ: 0,
-          speed: 3.4 + idx * 0.35,
-          phase: idx * 1.7,
+          speed: 1.85 + idx * 0.25,
+          phase: idx * 1.9,
           baseRotY: fp.rotY,
         },
       });
     });
+
     modules['legacy_windmill_festival'] = g;
   }
 
-  // 10B. legacy_stone_observatory: Observatory + Telescope + Tap Collider + 4 Floating Visual-Only Islets
+  // 10B. legacy_stone_observatory: Stone + Timber Observatory, Viewing Deck, Armillary & Night Celestial Particles
   {
     const g = new THREE.Group();
     const ox = -2.75;
     const oz = -2.05;
-    const obsBounds = getFootprintGroundBounds(ox, oz, 0.48, 0.48);
+    const obsBounds = getFootprintGroundBounds(ox, oz, 0.58, 0.58);
     const obsTopY = obsBounds.maxY + 0.04;
     const obsPlinthH = obsBounds.maxY - obsBounds.minY + 0.14;
     const obs = new THREE.Group();
     obs.position.set(ox, obsTopY, oz);
+    obs.rotation.y = 0.42;
 
     const obsStaticRaw = new THREE.Group();
     const obsPlinth = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.48, 0.54, obsPlinthH, 10),
+      new THREE.CylinderGeometry(0.56, 0.64, obsPlinthH, 10),
       mats.pathStone,
     );
     obsPlinth.position.y = -obsPlinthH * 0.5;
     obsPlinth.receiveShadow = true;
     obsStaticRaw.add(obsPlinth);
 
-    const baseTower = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.46, 1.26, 10), mats.slateStone);
-    baseTower.position.y = 0.63;
+    const obsApron = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.52, 0.56, 0.07, 10),
+      mats.pathStone,
+    );
+    obsApron.position.y = 0.035;
+    obsApron.receiveShadow = true;
+    obsStaticRaw.add(obsApron);
+
+    // Lower stone base tower (y: 0 -> 0.72) with timber pilasters & warm arched entry
+    const baseTower = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.39, 0.48, 0.72, 10),
+      mats.slateStone,
+    );
+    baseTower.position.y = 0.36;
     baseTower.castShadow = true;
     obsStaticRaw.add(baseTower);
 
-    const upperRing = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.38, 0.1, 10), mats.pathStone);
-    upperRing.position.y = 1.28;
-    obsStaticRaw.add(upperRing);
+    const obsDoorFrame = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.28, 0.08), mats.wood);
+    obsDoorFrame.position.set(0, 0.17, 0.44);
+    obsStaticRaw.add(obsDoorFrame);
 
+    const obsDoor = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.23, 0.05), mats.timberDark);
+    obsDoor.position.set(0, 0.15, 0.465);
+    obsStaticRaw.add(obsDoor);
+
+    // Warm glowing entrance sconce lanterns
+    [-0.14, 0.14].forEach((lx) => {
+      const sconce = new THREE.Mesh(new THREE.SphereGeometry(0.032, 6, 5), mats.lanternGlow);
+      sconce.position.set(lx, 0.24, 0.47);
+      obsStaticRaw.add(sconce);
+    });
+
+    // Timber buttress pilasters around the stone base
+    const obsPilasterGeo = new THREE.BoxGeometry(0.04, 0.68, 0.05);
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2 + Math.PI / 6;
+      const pil = new THREE.Mesh(obsPilasterGeo, mats.wood);
+      pil.position.set(Math.cos(a) * 0.42, 0.38, Math.sin(a) * 0.42);
+      pil.rotation.y = -a;
+      pil.rotation.z = 0.1;
+      obsStaticRaw.add(pil);
+    }
+
+    // Cantilevered warm timber viewing gallery deck (y: 0.72 -> 0.90)
+    const obsDeck = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.52, 0.48, 0.055, 10),
+      mats.wood,
+    );
+    obsDeck.position.y = 0.74;
+    obsDeck.castShadow = true;
+    obsDeck.receiveShadow = true;
+    obsStaticRaw.add(obsDeck);
+
+    const obsRailPostGeo = new THREE.CylinderGeometry(0.016, 0.018, 0.16, 5);
+    const obsCorbelGeo = new THREE.BoxGeometry(0.035, 0.11, 0.11);
+    for (let i = 0; i < 10; i++) {
+      const a = (i / 10) * Math.PI * 2;
+      const rp = new THREE.Mesh(obsRailPostGeo, mats.timberDark);
+      rp.position.set(Math.cos(a) * 0.48, 0.83, Math.sin(a) * 0.48);
+      obsStaticRaw.add(rp);
+
+      const cb = new THREE.Mesh(obsCorbelGeo, mats.timberDark);
+      cb.position.set(Math.cos(a) * 0.42, 0.68, Math.sin(a) * 0.42);
+      cb.rotation.y = -a + Math.PI / 2;
+      obsStaticRaw.add(cb);
+    }
+    const obsRailRing = new THREE.Mesh(
+      new THREE.TorusGeometry(0.48, 0.016, 5, 10),
+      mats.wood,
+    );
+    obsRailRing.rotation.x = Math.PI / 2;
+    obsRailRing.position.y = 0.9;
+    obsStaticRaw.add(obsRailRing);
+
+    // Upper stone & timber clerestory drum with night-glowing windows (y: 0.74 -> 1.18)
+    const upperDrum = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.35, 0.37, 0.44, 10),
+      mats.slateStone,
+    );
+    upperDrum.position.y = 0.96;
+    upperDrum.castShadow = true;
+    obsStaticRaw.add(upperDrum);
+
+    const upperTimberBand = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.385, 0.385, 0.075, 10),
+      mats.wood,
+    );
+    upperTimberBand.position.y = 1.18;
+    obsStaticRaw.add(upperTimberBand);
+
+    for (let w = 0; w < 4; w++) {
+      const wa = (w / 4) * Math.PI * 2;
+      const wFrame = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.18, 0.05), mats.wood);
+      wFrame.position.set(Math.sin(wa) * 0.355, 0.98, Math.cos(wa) * 0.355);
+      wFrame.rotation.y = wa;
+      obsStaticRaw.add(wFrame);
+
+      const wLit = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.13, 0.04), mats.windowLit);
+      wLit.position.set(Math.sin(wa) * 0.37, 0.98, Math.cos(wa) * 0.37);
+      wLit.rotation.y = wa;
+      obsStaticRaw.add(wLit);
+    }
+
+    // Pastel lavender dome + open viewing shutter ribs + glowing night slit accent
     const dome = new THREE.Mesh(
-      new THREE.SphereGeometry(0.33, 10, 6, 0, Math.PI * 2, 0, Math.PI * 0.56),
+      new THREE.SphereGeometry(0.34, 10, 6, 0, Math.PI * 2, 0, Math.PI * 0.56),
       mats.roofLavender,
     );
-    dome.position.y = 1.32;
+    dome.position.y = 1.21;
     dome.castShadow = true;
     obsStaticRaw.add(dome);
 
-    // Protruding brass telescope barrel pointing skyward
-    const scopeTube = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.068, 0.44, 8), mats.brassMetal);
-    scopeTube.position.set(0.18, 1.54, 0.18);
-    scopeTube.rotation.z = -0.62;
-    scopeTube.rotation.y = 0.65;
+    [-0.08, 0.08].forEach((ribX) => {
+      const shutterRib = new THREE.Mesh(
+        new THREE.TorusGeometry(0.345, 0.02, 5, 10, Math.PI * 0.52),
+        mats.wood,
+      );
+      shutterRib.position.set(ribX, 1.21, 0);
+      shutterRib.rotation.y = Math.PI / 2;
+      obsStaticRaw.add(shutterRib);
+    });
+
+    const slitGlow = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.22, 0.06), mats.lanternGlow);
+    slitGlow.position.set(0.1, 1.38, 0.22);
+    slitGlow.rotation.x = -0.52;
+    slitGlow.rotation.y = 0.45;
+    obsStaticRaw.add(slitGlow);
+
+    // Sculpted brass telescope emerging through the slit
+    const scopeMount = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.032, 0.045, 0.14, 6),
+      mats.wood,
+    );
+    scopeMount.position.set(0.11, 1.36, 0.16);
+    obsStaticRaw.add(scopeMount);
+
+    const scopeTube = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.048, 0.068, 0.46, 8),
+      mats.brassMetal,
+    );
+    scopeTube.position.set(0.18, 1.48, 0.22);
+    scopeTube.rotation.z = -0.58;
+    scopeTube.rotation.y = 0.58;
     scopeTube.castShadow = true;
     obsStaticRaw.add(scopeTube);
 
-    const win = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.2, 0.06), mats.windowLit);
-    win.position.set(0, 0.78, 0.37);
-    obsStaticRaw.add(win);
+    const scopeLens = new THREE.Mesh(new THREE.SphereGeometry(0.044, 6, 5), mats.lanternGlow);
+    scopeLens.position.set(0.31, 1.62, 0.34);
+    obsStaticRaw.add(scopeLens);
+
     obs.add(mergeGroupByMaterial(obsStaticRaw, trackGeo));
 
+    // Rotating 3-ring brass armillary above the dome
     const armillaryRaw = new THREE.Group();
-    const ringGeo = new THREE.CylinderGeometry(0.22, 0.22, 0.025, 16, 1, true);
+    const ringGeo = new THREE.CylinderGeometry(0.21, 0.21, 0.022, 16, 1, true);
     armillaryRaw.add(new THREE.Mesh(ringGeo, mats.brassMetal));
     const r2 = new THREE.Mesh(ringGeo, mats.brassMetal);
     r2.rotation.x = Math.PI / 2;
@@ -2126,11 +3054,46 @@ export function buildFaunaSettlementModules(
     const r3 = new THREE.Mesh(ringGeo, mats.brassMetal);
     r3.rotation.z = Math.PI / 3;
     armillaryRaw.add(r3);
-    armillaryRaw.add(new THREE.Mesh(new THREE.SphereGeometry(0.055, 8, 6), mats.brassMetal));
+    armillaryRaw.add(new THREE.Mesh(new THREE.SphereGeometry(0.052, 8, 6), mats.lanternGlow));
     const armillary = mergeGroupByMaterial(armillaryRaw, trackGeo);
-    armillary.position.set(0, 1.82, 0);
+    armillary.position.set(0, 1.76, 0);
     obs.add(armillary);
     armillaryRings.push(armillary);
+
+    // Soft floating celestial starlight particles around Observatory & sky at night
+    const obsMoteCount = 26;
+    const obsMoteGeo = trackGeo(new THREE.OctahedronGeometry(0.036, 0));
+    const obsMoteMat = new THREE.MeshBasicMaterial({
+      color: '#dce9ff',
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    localMaterials.push(obsMoteMat);
+    const obsMotes = new THREE.InstancedMesh(obsMoteGeo, obsMoteMat, obsMoteCount);
+    obsMotes.frustumCulled = false;
+    obsMotes.visible = false;
+    const obsMoteSpecs = Array.from({ length: obsMoteCount }, (_, i) => ({
+      angle: (i / obsMoteCount) * Math.PI * 2,
+      radius: 0.85 + (i % 5) * 0.72,
+      baseY: 1.25 + (i % 6) * 0.42,
+      speed: 0.14 + (i % 4) * 0.06,
+      bobSpeed: 0.9 + (i % 5) * 0.28,
+      phase: i * 0.85,
+      scale: 0.65 + (i % 3) * 0.26,
+    }));
+    const obsMotePalette = ['#eef5ff', '#d6c7ff', '#ffe9ad', '#b8e8ff'];
+    for (let i = 0; i < obsMoteCount; i++) {
+      obsMotes.setColorAt(i, new THREE.Color(obsMotePalette[i % obsMotePalette.length]));
+    }
+    if (obsMotes.instanceColor) obsMotes.instanceColor.needsUpdate = true;
+    obs.add(obsMotes);
+    observatoryMotes = {
+      motes: obsMotes,
+      moteMat: obsMoteMat,
+      moteSpecs: obsMoteSpecs,
+    };
 
     // Invisible tap collider mesh for click/tap Starry Night FX toggle
     const tapMat = new THREE.MeshBasicMaterial({
@@ -2140,7 +3103,10 @@ export function buildFaunaSettlementModules(
       colorWrite: false,
     });
     localMaterials.push(tapMat);
-    const tapCollider = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.72, 0.78, 2.25, 10)), tapMat);
+    const tapCollider = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(0.74, 0.8, 2.25, 10)),
+      tapMat,
+    );
     tapCollider.name = 'observatory-tap-target';
     tapCollider.position.y = 1.05;
     obs.add(tapCollider);
@@ -2148,7 +3114,7 @@ export function buildFaunaSettlementModules(
 
     observatoryGlowMat = new THREE.SpriteMaterial({
       map: mats.glowHaloTexture,
-      color: 0x9ec4ff,
+      color: 0xa6caff,
       transparent: true,
       opacity: 0.22,
       blending: THREE.AdditiveBlending,
@@ -2156,33 +3122,49 @@ export function buildFaunaSettlementModules(
     });
     localMaterials.push(observatoryGlowMat);
     observatoryGlowSprite = new THREE.Sprite(observatoryGlowMat);
-    observatoryGlowSprite.position.set(0, 1.82, 0);
-    observatoryGlowSprite.scale.setScalar(1.35);
+    observatoryGlowSprite.position.set(0, 1.72, 0);
+    observatoryGlowSprite.scale.setScalar(1.38);
     obs.add(observatoryGlowSprite);
 
     g.add(obs);
 
+    // Subtle stone astrolabe markers framing the terrace
     const monoRaw = new THREE.Group();
-    const monoGeo = new THREE.BoxGeometry(0.14, 0.52, 0.1);
+    const monoGeo = new THREE.BoxGeometry(0.12, 0.44, 0.09);
+    const monoCapGeo = new THREE.SphereGeometry(0.036, 6, 5);
     for (let i = 0; i < 6; i++) {
       const a = (i / 6) * Math.PI * 2;
-      const mx = ox + Math.cos(a) * 1.08;
-      const mz = oz + Math.sin(a) * 1.08;
+      const mx = ox + Math.cos(a) * 1.1;
+      const mz = oz + Math.sin(a) * 1.1;
+      const my = groundHeightAt(mx, mz);
       const stone = new THREE.Mesh(monoGeo, mats.slateStone);
-      stone.position.set(mx, groundHeightAt(mx, mz) + 0.2, mz);
+      stone.position.set(mx, my + 0.16, mz);
       stone.rotation.y = -a;
       stone.castShadow = true;
       monoRaw.add(stone);
+
+      const capGlow = new THREE.Mesh(monoCapGeo, mats.lanternGlow);
+      capGlow.position.set(mx, my + 0.4, mz);
+      monoRaw.add(capGlow);
     }
     g.add(mergeGroupByMaterial(monoRaw, trackGeo));
 
     // 4 Additional Smaller Visual-Only Floating Satellite Islands cleanly outside expanded rim
     const isletSpecs = [
-      { angle: 0.65, orbitRadius: 8.85, baseY: 0.75, scale: 0.88, prop: 'pine', bobSpeed: 0.72, orbitSpeed: 0.045 },
-      { angle: 2.35, orbitRadius: 9.55, baseY: 1.25, scale: 0.72, prop: 'crystal', bobSpeed: 0.88, orbitSpeed: -0.038 },
-      { angle: 3.95, orbitRadius: 9.15, baseY: 0.25, scale: 0.94, prop: 'bush', bobSpeed: 0.65, orbitSpeed: 0.032 },
-      { angle: 5.35, orbitRadius: 10.05, baseY: 0.95, scale: 0.66, prop: 'lantern', bobSpeed: 0.96, orbitSpeed: -0.042 },
+      { angle: 0.65, orbitRadius: 8.85, baseY: 0.75, scale: 0.88, prop: 'pine', label: 'Pine Islet', glowHex: 0xa8f0c8, bobSpeed: 0.72, orbitSpeed: 0.045 },
+      { angle: 2.35, orbitRadius: 9.55, baseY: 1.25, scale: 0.72, prop: 'crystal', label: 'Crystal Spire Islet', glowHex: 0xd1b3ff, bobSpeed: 0.88, orbitSpeed: -0.038 },
+      { angle: 3.95, orbitRadius: 9.15, baseY: 0.25, scale: 0.94, prop: 'bush', label: 'Blossom Islet', glowHex: 0xf7b9d4, bobSpeed: 0.65, orbitSpeed: 0.032 },
+      { angle: 5.35, orbitRadius: 10.05, baseY: 0.95, scale: 0.66, prop: 'lantern', label: 'Lantern Cairn Islet', glowHex: 0xffd992, bobSpeed: 0.96, orbitSpeed: -0.042 },
     ];
+    const satTapGeo = trackGeo(new THREE.SphereGeometry(1.18, 10, 8));
+    const satTapMat = new THREE.MeshBasicMaterial({
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      colorWrite: false,
+    });
+    localMaterials.push(satTapMat);
+
     isletSpecs.forEach((isSpec, idx) => {
       const iRaw = new THREE.Group();
       const underCone = new THREE.Mesh(new THREE.ConeGeometry(0.68, 0.88, 7), mats.cliffPrimary);
@@ -2232,6 +3214,29 @@ export function buildFaunaSettlementModules(
       }
 
       const isletMeshGroup = mergeGroupByMaterial(iRaw, trackGeo);
+      const beaconMat = new THREE.SpriteMaterial({
+        map: mats.glowHaloTexture,
+        color: isSpec.glowHex,
+        transparent: true,
+        opacity: 0.16,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      localMaterials.push(beaconMat);
+      const beaconSprite = new THREE.Sprite(beaconMat);
+      beaconSprite.position.set(0, 0.24, 0);
+      beaconSprite.scale.setScalar(2.4);
+      isletMeshGroup.add(beaconSprite);
+
+      const tapTarget = new THREE.Mesh(satTapGeo, satTapMat);
+      tapTarget.position.set(0, 0.12, 0);
+      tapTarget.userData = {
+        obsSatelliteIndex: idx,
+        obsSatelliteLabel: isSpec.label,
+      };
+      isletMeshGroup.add(tapTarget);
+      observatorySatelliteTargets.push(tapTarget);
+
       isletMeshGroup.scale.setScalar(isSpec.scale);
       isletMeshGroup.position.set(
         Math.cos(isSpec.angle) * isSpec.orbitRadius,
@@ -2241,6 +3246,10 @@ export function buildFaunaSettlementModules(
       g.add(isletMeshGroup);
       observatoryIslets.push({
         group: isletMeshGroup,
+        beaconSprite,
+        beaconMat,
+        tapTarget,
+        label: isSpec.label,
         baseAngle: isSpec.angle,
         orbitRadius: isSpec.orbitRadius,
         baseY: isSpec.baseY,
@@ -2264,12 +3273,12 @@ export function buildFaunaSettlementModules(
     modules['legacy_stone_observatory'] = g;
   }
 
-  // 10C. legacy_temple: Sanctuary Temple + Golden Holy Aura + Unique Elder Leader (Robes, Cane & Beard)
+  // 10C. legacy_temple: Arched Open Sanctuary Cloister + Persistent Soft Aura + Unique Elder Villager
   {
     const g = new THREE.Group();
     const tx = -2.75;
     const tz = -2.05;
-    const tBounds = getFootprintGroundBounds(tx, tz, 0.86, 0.86);
+    const tBounds = getFootprintGroundBounds(tx, tz, 0.88, 0.88);
     const templeTopY = tBounds.maxY + 0.02;
     const subPlinthH = tBounds.maxY - tBounds.minY + 0.14;
     const temple = new THREE.Group();
@@ -2278,127 +3287,218 @@ export function buildFaunaSettlementModules(
 
     const tStaticRaw = new THREE.Group();
     const subPlinth = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.84, 0.92, subPlinthH, 8),
+      new THREE.CylinderGeometry(0.86, 0.94, subPlinthH, 8),
       mats.pathStone,
     );
     subPlinth.position.y = -subPlinthH * 0.5;
     subPlinth.receiveShadow = true;
     tStaticRaw.add(subPlinth);
 
-    // Two-tier octagonal limestone plinth & front steps
-    const step1 = new THREE.Mesh(new THREE.CylinderGeometry(0.76, 0.84, 0.12, 8), mats.templeMarble);
-    step1.position.y = 0.06;
+    // Two-tier octagonal limestone courtyard plinth & wide welcoming front steps
+    const step1 = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.78, 0.86, 0.11, 8),
+      mats.templeMarble,
+    );
+    step1.position.y = 0.055;
     step1.receiveShadow = true;
     tStaticRaw.add(step1);
 
-    const step2 = new THREE.Mesh(new THREE.CylinderGeometry(0.62, 0.68, 0.12, 8), mats.templeMarble);
-    step2.position.y = 0.18;
+    const step2 = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.66, 0.72, 0.11, 8),
+      mats.templeMarble,
+    );
+    step2.position.y = 0.165;
     step2.receiveShadow = true;
     tStaticRaw.add(step2);
 
-    const frontStair = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.14, 0.28), mats.templeMarble);
-    frontStair.position.set(0, 0.09, 0.68);
-    tStaticRaw.add(frontStair);
+    const frontStairLower = new THREE.Mesh(
+      new THREE.BoxGeometry(0.42, 0.08, 0.28),
+      mats.templeMarble,
+    );
+    frontStairLower.position.set(0, 0.04, 0.74);
+    frontStairLower.receiveShadow = true;
+    tStaticRaw.add(frontStairLower);
 
-    // Inner recessed sanctuary walls
-    const cella = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.38, 0.62, 8), mats.templeMarble);
-    cella.position.y = 0.55;
-    cella.castShadow = true;
-    tStaticRaw.add(cella);
+    const frontStairUpper = new THREE.Mesh(
+      new THREE.BoxGeometry(0.36, 0.14, 0.18),
+      mats.templeMarble,
+    );
+    frontStairUpper.position.set(0, 0.12, 0.65);
+    frontStairUpper.receiveShadow = true;
+    tStaticRaw.add(frontStairUpper);
 
-    const doorway = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.42, 0.14), mats.leaderRobeBurgundy);
-    doorway.position.set(0, 0.44, 0.33);
-    tStaticRaw.add(doorway);
+    // Flanking stone flower/moss planters beside stairs
+    [-0.28, 0.28].forEach((px) => {
+      const planter = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.085, 0.095, 0.1, 6),
+        mats.templeMarble,
+      );
+      planter.position.set(px, 0.24, 0.58);
+      tStaticRaw.add(planter);
 
-    // 6 Colonnade Pillars
-    const colGeo = new THREE.CylinderGeometry(0.044, 0.054, 0.72, 8);
+      const moss = new THREE.Mesh(new THREE.SphereGeometry(0.068, 6, 5), mats.leafMint);
+      moss.position.set(px, 0.3, 0.58);
+      moss.scale.set(1.0, 0.65, 1.0);
+      tStaticRaw.add(moss);
+    });
+
+    // Calm open central sanctuary courtyard: shallow reflecting water basin + lotus altar pedestal
+    const basinRim = new THREE.Mesh(
+      new THREE.TorusGeometry(0.24, 0.035, 5, 10),
+      mats.templeMarble,
+    );
+    basinRim.rotation.x = Math.PI / 2;
+    basinRim.position.y = 0.23;
+    tStaticRaw.add(basinRim);
+
+    const centralPedestal = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.09, 0.12, 0.22, 8),
+      mats.templeMarble,
+    );
+    centralPedestal.position.y = 0.31;
+    tStaticRaw.add(centralPedestal);
+
+    const altarBowl = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.11, 0.06, 0.05, 8),
+      mats.templeGold,
+    );
+    altarBowl.position.y = 0.43;
+    tStaticRaw.add(altarBowl);
+
+    // 6 Slender Colonnade Pillars + 6 Gentle Stone Arches framing the open sanctuary
+    const colRadius = 0.56;
+    const colGeo = new THREE.CylinderGeometry(0.04, 0.05, 0.64, 8);
+    const capBlockGeo = new THREE.CylinderGeometry(0.068, 0.052, 0.05, 8);
+    const archSpanHalf = colRadius * Math.sin(Math.PI / 6); // 0.28
+    const archMidDist = colRadius * Math.cos(Math.PI / 6); // 0.485
+    const archGeo = new THREE.TorusGeometry(archSpanHalf - 0.02, 0.038, 6, 10, Math.PI);
+
     for (let i = 0; i < 6; i++) {
       const a = (i / 6) * Math.PI * 2 + Math.PI / 6;
+      const cx = Math.cos(a) * colRadius;
+      const cz = Math.sin(a) * colRadius;
+
       const col = new THREE.Mesh(colGeo, mats.templeMarble);
-      col.position.set(Math.cos(a) * 0.5, 0.58, Math.sin(a) * 0.5);
+      col.position.set(cx, 0.53, cz);
       col.castShadow = true;
       tStaticRaw.add(col);
+
+      const capBlock = new THREE.Mesh(capBlockGeo, mats.templeMarble);
+      capBlock.position.set(cx, 0.85, cz);
+      tStaticRaw.add(capBlock);
+
+      // Gentle stone arch connecting column i to column (i + 1)
+      const midA = a + Math.PI / 6;
+      const arch = new THREE.Mesh(archGeo, mats.templeMarble);
+      arch.position.set(Math.cos(midA) * archMidDist, 0.84, Math.sin(midA) * archMidDist);
+      arch.rotation.y = -midA + Math.PI / 2;
+      arch.castShadow = true;
+      tStaticRaw.add(arch);
     }
 
-    // Ornate cornice + gilded dome & finial spire
-    const cornice = new THREE.Mesh(new THREE.CylinderGeometry(0.64, 0.62, 0.1, 8), mats.templeMarble);
-    cornice.position.y = 0.96;
+    // Airy ring cornice + gentle pastel-gold & marble ribbed canopy dome
+    const cornice = new THREE.Mesh(
+      new THREE.TorusGeometry(0.56, 0.055, 6, 12),
+      mats.templeMarble,
+    );
+    cornice.rotation.x = Math.PI / 2;
+    cornice.position.y = 1.07;
     cornice.castShadow = true;
     tStaticRaw.add(cornice);
 
-    const roofCap = new THREE.Mesh(
-      new THREE.SphereGeometry(0.46, 10, 6, 0, Math.PI * 2, 0, Math.PI * 0.55),
+    const roofCanopy = new THREE.Mesh(
+      new THREE.SphereGeometry(0.5, 12, 6, 0, Math.PI * 2, 0, Math.PI * 0.44),
       mats.templeGold,
     );
-    roofCap.position.y = 1.0;
-    roofCap.castShadow = true;
-    tStaticRaw.add(roofCap);
+    roofCanopy.position.y = 1.08;
+    roofCanopy.scale.set(1.06, 0.85, 1.06);
+    roofCanopy.castShadow = true;
+    tStaticRaw.add(roofCanopy);
 
-    const spireFinial = new THREE.Mesh(new THREE.ConeGeometry(0.08, 0.28, 7), mats.templeGold);
+    // Sculpted marble arch ribs over the gold canopy
+    const canopyRibGeo = new THREE.TorusGeometry(0.49, 0.024, 5, 10, Math.PI);
+    for (let r = 0; r < 3; r++) {
+      const rib = new THREE.Mesh(canopyRibGeo, mats.templeMarble);
+      rib.position.y = 1.08;
+      rib.scale.set(1.06, 0.85, 1.06);
+      rib.rotation.y = (r * Math.PI) / 3;
+      tStaticRaw.add(rib);
+    }
+
+    const spireFinial = new THREE.Mesh(new THREE.ConeGeometry(0.065, 0.24, 8), mats.templeGold);
     spireFinial.position.y = 1.56;
     tStaticRaw.add(spireFinial);
 
     temple.add(mergeGroupByMaterial(tStaticRaw, trackGeo));
 
-    // Holy Aura Visuals (additive halo ring, pulsing aura dome, floating altar orb, rising golden motes)
+    // Serene central water disk inside the lotus basin
+    const basinWater = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(0.22, 0.22, 0.018, 10)),
+      mats.water,
+    );
+    basinWater.position.y = 0.225;
+    temple.add(basinWater);
+
+    // Persistent Luminous Sanctuary Aura Visuals (deepening softly at dusk & night)
     const haloMat = new THREE.MeshBasicMaterial({
-      color: '#ffe28a',
+      color: '#ffe6a3',
       transparent: true,
-      opacity: 0.48,
+      opacity: 0.42,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       side: THREE.DoubleSide,
     });
     localMaterials.push(haloMat);
-    const haloGeo = trackGeo(new THREE.RingGeometry(0.84, 1.32, 32));
+    const haloGeo = trackGeo(new THREE.RingGeometry(0.86, 1.38, 32));
     haloGeo.rotateX(-Math.PI / 2);
     const haloRing = new THREE.Mesh(haloGeo, haloMat);
     haloRing.position.y = 0.025;
     temple.add(haloRing);
 
     const auraMat = new THREE.MeshBasicMaterial({
-      color: '#ffdf80',
+      color: '#ffdf8c',
       transparent: true,
-      opacity: 0.14,
+      opacity: 0.11,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       side: THREE.DoubleSide,
     });
     localMaterials.push(auraMat);
     const auraDome = new THREE.Mesh(
-      trackGeo(new THREE.CylinderGeometry(0.86, 1.06, 1.75, 16, 1, true)),
+      trackGeo(new THREE.CylinderGeometry(0.84, 1.06, 1.75, 16, 1, true)),
       auraMat,
     );
     auraDome.position.y = 0.88;
     temple.add(auraDome);
 
-    const altarOrb = new THREE.Mesh(trackGeo(new THREE.OctahedronGeometry(0.11, 1)), mats.templeGold);
-    altarOrb.position.set(0, 1.74, 0);
+    // Floating luminous lotus orb hovering calmly inside the open sanctuary space
+    const altarOrb = new THREE.Mesh(trackGeo(new THREE.OctahedronGeometry(0.085, 1)), mats.templeGold);
+    altarOrb.position.set(0, 0.62, 0);
     temple.add(altarOrb);
 
     const moteCount = 18;
-    const auraMoteGeo = trackGeo(new THREE.SphereGeometry(0.032, 5, 4));
+    const auraMoteGeo = trackGeo(new THREE.SphereGeometry(0.03, 5, 4));
     const auraMotes = new THREE.InstancedMesh(auraMoteGeo, mats.fireflyGlow, moteCount);
     auraMotes.frustumCulled = false;
     temple.add(auraMotes);
     const moteSpecs = Array.from({ length: moteCount }, (_, i) => ({
-      radius: 0.65 + (i % 4) * 0.18,
-      speed: 0.45 + (i % 5) * 0.11,
+      radius: 0.64 + (i % 4) * 0.19,
+      speed: 0.38 + (i % 5) * 0.09,
       phase: (i / moteCount) * Math.PI * 2,
       baseY: 0.25 + (i % 6) * 0.22,
     }));
 
     const templeGlowMat = new THREE.SpriteMaterial({
       map: mats.glowHaloTexture,
-      color: 0xffe28a,
+      color: 0xffe599,
       transparent: true,
-      opacity: 0.34,
+      opacity: 0.32,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
     localMaterials.push(templeGlowMat);
     const templeGlowSprite = new THREE.Sprite(templeGlowMat);
-    templeGlowSprite.position.set(0, 1.74, 0);
+    templeGlowSprite.position.set(0, 0.72, 0);
     templeGlowSprite.scale.setScalar(1.55);
     temple.add(templeGlowSprite);
 
@@ -2416,18 +3516,16 @@ export function buildFaunaSettlementModules(
 
     g.add(temple);
 
-    // Unique Religious Leader Villager (Nicer Layered Robes + Gilded Sash + White Beard + Walking Cane)
+    // Unique Elder Villager (Cream Linen Robe, Soft Pastel Mantle & Gold Stole, Long White Beard & Walking Cane)
     {
       const elder = new THREE.Group();
 
-      // Inner cream tunic
       const innerRobeGeo = trackGeo(new THREE.CylinderGeometry(0.072, 0.118, 0.26, 8));
       innerRobeGeo.translate(0, 0.16, 0);
       const innerRobe = new THREE.Mesh(innerRobeGeo, mats.leaderRobeCream);
       innerRobe.castShadow = true;
       elder.add(innerRobe);
 
-      // Sweeping flared burgundy ceremonial outer robe
       const outerCloakGeo = trackGeo(
         new THREE.CylinderGeometry(0.082, 0.132, 0.23, 8, 1, false, Math.PI * 0.22, Math.PI * 1.56),
       );
@@ -2436,7 +3534,6 @@ export function buildFaunaSettlementModules(
       outerCloak.castShadow = true;
       elder.add(outerCloak);
 
-      // Gilded ceremonial stole / collar trim across shoulders & front
       const stole = new THREE.Mesh(
         trackGeo(new THREE.BoxGeometry(0.055, 0.21, 0.17)),
         mats.templeGold,
@@ -2444,7 +3541,6 @@ export function buildFaunaSettlementModules(
       stole.position.set(0, 0.22, 0.01);
       elder.add(stole);
 
-      // Head + Tall Ceremonial Mitre Cap
       const head = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.072, 8, 6)), mats.villagerSkin);
       head.position.y = 0.37;
       head.castShadow = true;
@@ -2458,45 +3554,44 @@ export function buildFaunaSettlementModules(
       elder.add(whiteHair);
 
       const capCrown = new THREE.Mesh(
-        trackGeo(new THREE.ConeGeometry(0.068, 0.12, 7)),
+        trackGeo(new THREE.CylinderGeometry(0.054, 0.07, 0.075, 8)),
         mats.leaderRobeBurgundy,
       );
-      capCrown.position.y = 0.47;
+      capCrown.position.y = 0.45;
       elder.add(capCrown);
 
       const capTrim = new THREE.Mesh(
-        trackGeo(new THREE.CylinderGeometry(0.072, 0.074, 0.025, 7)),
+        trackGeo(new THREE.CylinderGeometry(0.072, 0.074, 0.022, 8)),
         mats.templeGold,
       );
       capTrim.position.y = 0.42;
       elder.add(capTrim);
 
-      // Sculpted Full White Beard + Mustache
-      const beardConeGeo = trackGeo(new THREE.ConeGeometry(0.048, 0.11, 6));
+      // Long Flowing White Beard + Mustache
+      const beardConeGeo = trackGeo(new THREE.ConeGeometry(0.048, 0.145, 6));
       beardConeGeo.rotateX(Math.PI);
       const beard = new THREE.Mesh(beardConeGeo, mats.whiteBeard);
-      beard.position.set(0, 0.3, 0.058);
+      beard.position.set(0, 0.285, 0.06);
       elder.add(beard);
 
       const mustache = new THREE.Mesh(
-        trackGeo(new THREE.BoxGeometry(0.065, 0.02, 0.028)),
+        trackGeo(new THREE.BoxGeometry(0.068, 0.02, 0.028)),
         mats.whiteBeard,
       );
-      mustache.position.set(0, 0.34, 0.066);
+      mustache.position.set(0, 0.34, 0.068);
       elder.add(mustache);
 
-      // Robed Sleeved Arms + Walking Cane Held in Right Hand
       const armGeo = trackGeo(new THREE.CylinderGeometry(0.024, 0.028, 0.14, 6));
       armGeo.translate(0, -0.065, 0);
-      const armL = new THREE.Mesh(armGeo, mats.leaderRobeBurgundy);
+      const armL = new THREE.Mesh(armGeo, mats.leaderRobeCream);
       armL.position.set(-0.098, 0.28, 0);
       elder.add(armL);
 
-      const armR = new THREE.Mesh(armGeo, mats.leaderRobeBurgundy);
+      const armR = new THREE.Mesh(armGeo, mats.leaderRobeCream);
       armR.position.set(0.098, 0.28, 0);
       elder.add(armR);
 
-      // Walking Cane attached to right arm hand pivot
+      // Walking Cane attached to right hand
       const caneGroup = new THREE.Group();
       caneGroup.position.set(0.015, -0.11, 0.04);
       const caneShaft = new THREE.Mesh(
@@ -2535,6 +3630,7 @@ export function buildFaunaSettlementModules(
       elder.scale.setScalar(1.08);
       g.add(elder);
 
+      // Walk calmly right in front of the Sanctuary Temple courtyard steps
       villagers.push({
         moduleKey: 'legacy_temple',
         actor: {
@@ -2544,12 +3640,12 @@ export function buildFaunaSettlementModules(
           legL,
           legR,
           mode: 'walk',
-          centerX: -1.15,
-          centerZ: -0.85,
-          radiusX: 0.72,
-          radiusZ: 0.52,
-          speed: 0.42,
-          phase: 0.8,
+          centerX: -2.06,
+          centerZ: -1.16,
+          radiusX: 0.42,
+          radiusZ: 0.34,
+          speed: 0.36,
+          phase: 0.6,
           baseRotY: 0,
         },
       });
@@ -2562,7 +3658,7 @@ export function buildFaunaSettlementModules(
         { x: -1.12, z: 1.75, rotY: 0.4 },
         { x: 0.38, z: 1.82, rotY: -0.5 },
         { x: -1.55, z: -1.05, rotY: 0.8 },
-        { x: -2.45, z: -1.02, rotY: 0.6 },
+        { x: -2.45, z: -0.96, rotY: 0.6 },
       ],
       false,
       0xffe082,
@@ -2587,7 +3683,12 @@ export function buildFaunaSettlementModules(
     observatoryGlowSprite,
     observatoryGlowMat,
     observatoryIslets,
+    observatorySatelliteTargets,
+    observatoryMotes,
+    windmillBiomeRefs,
     templeAura,
+    bellTowerAnim,
+    tideGateAnim,
     localMaterials,
   };
 }

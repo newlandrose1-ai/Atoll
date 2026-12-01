@@ -4,12 +4,16 @@ import {
   ARCHIPELAGO_PERKS,
   BIOME_DEFS,
   getCompatibleOptionsForSlot,
+  getMaxSubIslands,
+  getMoonTideInfo,
   getOptionById,
   getStartingRelicDef,
+  getVillageBuildLimit,
   LAYER_CATALOG,
   LAYER_SLOTS,
   MAX_SUB_ISLANDS,
   MILESTONE_CATALOG,
+  MOSS_LIBRARY_BONUS_SLOTS,
   STACK_DEFS,
   SUB_ISLAND_CATALOG,
   VILLAGE_BUILD_CATALOG,
@@ -55,6 +59,8 @@ interface EcologyDrawerProps {
   onToggleStarryNightFx: () => void;
   onToggleSubIsland: (subIslandId: SubIslandId) => void;
   onFocusSubIsland: (subIslandId: SubIslandId | null) => void;
+  chronicleMemoryMode?: boolean;
+  onToggleChronicleMemoryMode?: () => void;
   onOpenNewIsland: () => void;
   onClose: () => void;
 }
@@ -95,6 +101,8 @@ export function EcologyDrawer({
   onToggleStarryNightFx,
   onToggleSubIsland,
   onFocusSubIsland,
+  chronicleMemoryMode = false,
+  onToggleChronicleMemoryMode,
   onOpenNewIsland,
   onClose,
 }: EcologyDrawerProps) {
@@ -127,6 +135,15 @@ export function EcologyDrawer({
   const gateStatus = getLayerGateStatus(island, nowMs);
   const subIslandStatus = getSubIslandUnlockStatus(island, nowMs);
   const relicDef = getStartingRelicDef(island.startingRelic);
+  const hasMossLibrary =
+    island.unlockedLayer >= 9 && island.villageBuilds.includes('moss_library');
+  const hasTideGate =
+    island.unlockedLayer >= 9 && island.villageBuilds.includes('tide_gate');
+  const villageLimit = getVillageBuildLimit(
+    island.unlockedLayer >= 9 ? island.villageBuilds : [],
+  );
+  const maxSubIslands = getMaxSubIslands(island);
+  const moonTide = getMoonTideInfo(nowMs, overrideHours);
 
   const accentTitleClass = isDarkSky ? 'text-emerald-300' : 'text-emerald-700';
 
@@ -260,18 +277,22 @@ export function EcologyDrawer({
                   <div className="flex flex-wrap items-baseline justify-between gap-2">
                     <h3 className="font-display text-sm font-semibold">Island Architecture</h3>
                     <span className="text-xs opacity-75 tabular-nums">
-                      Village Plots {island.villageBuilds.length}/{VILLAGE_BUILD_LIMIT} · Monument{' '}
+                      Village Plots {island.villageBuilds.length}/{villageLimit} · Monument{' '}
                       {island.unlockedLayer >= 10 ? '1/1' : 'Next'}
                     </span>
                   </div>
 
-                  {/* Village Build Sets + Individual Plots (3/3 Limit) */}
+                  {/* Village Build Sets + Individual Plots (3 base plots, 4 with Moss Library) */}
                   <div>
                     <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
                       <span className="text-xs font-semibold">
-                        Villager Buildings ({island.villageBuilds.length}/{VILLAGE_BUILD_LIMIT} Limit)
+                        Villager Buildings ({island.villageBuilds.length}/{villageLimit} Limit)
                       </span>
-                      <span className="text-xs opacity-70">Pick up to 3 plots</span>
+                      <span className="text-xs opacity-70">
+                        {hasMossLibrary
+                          ? '4 plots unlocked via Moss Library'
+                          : 'Up to 3 plots (+1 with Moss Library)'}
+                      </span>
                     </div>
 
                     <div className="mb-2 flex flex-wrap gap-1.5">
@@ -301,8 +322,11 @@ export function EcologyDrawer({
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
                       {VILLAGE_BUILD_CATALOG.map((vb) => {
                         const active = island.villageBuilds.includes(vb.id);
-                        const atLimit =
-                          !active && island.villageBuilds.length >= VILLAGE_BUILD_LIMIT;
+                        const slotCap =
+                          vb.id === 'moss_library'
+                            ? VILLAGE_BUILD_LIMIT + MOSS_LIBRARY_BONUS_SLOTS
+                            : villageLimit;
+                        const atLimit = !active && island.villageBuilds.length >= slotCap;
                         return (
                           <button
                             key={vb.id}
@@ -330,6 +354,24 @@ export function EcologyDrawer({
                             <p className="mt-0.5 text-[11px] opacity-80 leading-snug">
                               {vb.subtitle}
                             </p>
+                            {vb.effectNote && (
+                              <p
+                                className={`mt-1 text-[11px] font-medium leading-snug ${
+                                  active
+                                    ? 'opacity-95'
+                                    : isDarkSky
+                                      ? 'text-emerald-300/90'
+                                      : 'text-emerald-700'
+                                }`}
+                              >
+                                {vb.effectNote}
+                              </p>
+                            )}
+                            {vb.id === 'tide_gate' && hasTideGate && active && (
+                              <p className="mt-0.5 text-[10px] opacity-85 tabular-nums">
+                                {moonTide.phaseName} · {moonTide.tideStateLabel}
+                              </p>
+                            )}
                           </button>
                         );
                       })}
@@ -390,6 +432,19 @@ export function EcologyDrawer({
                               <p className="mt-0.5 text-xs opacity-80 leading-snug">
                                 {monument.subtitle}
                               </p>
+                              <p
+                                className={`mt-1 text-[11px] font-medium leading-snug ${
+                                  chosen
+                                    ? isDarkSky
+                                      ? 'text-amber-200'
+                                      : 'text-amber-900'
+                                    : isDarkSky
+                                      ? 'text-slate-300/90'
+                                      : 'text-slate-600'
+                                }`}
+                              >
+                                {monument.enablesNote}
+                              </p>
                             </button>
 
                             {isObservatory && chosen && island.unlockedLayer >= 10 && (
@@ -429,7 +484,7 @@ export function EcologyDrawer({
                     <h3 className="font-display text-sm font-semibold">Companion Sub-Islands</h3>
                     <span className="text-xs opacity-75 tabular-nums">
                       {subIslandStatus.unlocked
-                        ? `${island.grownSubIslands.length}/${MAX_SUB_ISLANDS} Active`
+                        ? `${island.grownSubIslands.length}/${maxSubIslands} Active`
                         : `${Math.floor(subIslandStatus.thrivingMs / 3_600_000)}/48h Thriving`}
                     </span>
                   </div>
@@ -454,13 +509,14 @@ export function EcologyDrawer({
                   ) : (
                     <>
                       <p className="text-xs opacity-80 leading-snug">
-                        Grow up to {MAX_SUB_ISLANDS} miniature spectacle islets around {island.islandName}. Tap any islet or use Zoom to inspect it up close.
+                        Grow up to {maxSubIslands} miniature companion islets around {island.islandName}
+                        {maxSubIslands > MAX_SUB_ISLANDS ? ' (+1 from Observatory)' : ''}. Tap any islet or use Zoom to inspect it up close.
                       </p>
                       <div className="space-y-1.5">
                         {SUB_ISLAND_CATALOG.map((sub) => {
                           const grown = island.grownSubIslands.includes(sub.id);
                           const focused = focusSubIslandId === sub.id;
-                          const atLimit = !grown && island.grownSubIslands.length >= MAX_SUB_ISLANDS;
+                          const atLimit = !grown && island.grownSubIslands.length >= maxSubIslands;
                           return (
                             <div
                               key={sub.id}
@@ -871,9 +927,83 @@ export function EcologyDrawer({
 
           {activeTab === 'chronicle' && (
             <div className="space-y-2.5">
+              {hasMossLibrary ? (
+                <div
+                  className={`rounded-2xl border p-3 flex flex-wrap items-center justify-between gap-2 ${
+                    isDarkSky
+                      ? 'bg-emerald-500/10 border-emerald-400/28'
+                      : 'bg-emerald-50/90 border-emerald-600/20'
+                  }`}
+                >
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold">Moss Library Reading Alcoves</div>
+                    <p className="text-[11px] opacity-80 leading-snug">
+                      {chronicleMemoryMode
+                        ? 'Quiet Memory view reflects key chapters of this island.'
+                        : 'Chronological ledger of emergence and care.'}
+                    </p>
+                  </div>
+                  {onToggleChronicleMemoryMode && (
+                    <button
+                      type="button"
+                      aria-pressed={chronicleMemoryMode}
+                      onClick={onToggleChronicleMemoryMode}
+                      className={`min-h-[40px] px-3 rounded-xl text-xs font-semibold transition-colors ${
+                        chronicleMemoryMode
+                          ? isDarkSky
+                            ? 'bg-emerald-400 text-slate-950'
+                            : 'bg-emerald-700 text-white'
+                          : isDarkSky
+                            ? 'bg-slate-800 text-slate-200 hover:bg-slate-700'
+                            : 'bg-white text-emerald-900 border border-emerald-600/25 hover:bg-emerald-100'
+                      }`}
+                    >
+                      {chronicleMemoryMode ? 'Memory View: On' : 'Open Memory View'}
+                    </button>
+                  )}
+                </div>
+              ) : (
+                island.unlockedLayer >= 9 && (
+                  <div className={`rounded-2xl border p-3 text-xs opacity-75 ${rowSurface}`}>
+                    Build the Moss Library in Layers &amp; Builds to unlock Quiet Memory reflection view.
+                  </div>
+                )
+              )}
+
               {island.chronicle.length === 0 ? (
                 <div className={`rounded-2xl border p-4 text-xs opacity-75 text-center ${rowSurface}`}>
                   No island events recorded yet. Tend the island to begin its chronicle.
+                </div>
+              ) : hasMossLibrary && chronicleMemoryMode ? (
+                <div className="space-y-2.5">
+                  <div className={`rounded-2xl border p-4 space-y-2 ${rowSurface}`}>
+                    <div className="font-display text-sm font-semibold">
+                      Memory of {island.islandName}
+                    </div>
+                    <p className="text-xs opacity-85 leading-relaxed">
+                      First stirred beside the {relicDef.name}, shaped by {stackDef.name} into{' '}
+                      {island.biomeId ? biomeDef.name : `a young ${biomeDef.name}`}. Now resting at{' '}
+                      Layer {island.unlockedLayer}/10 ({harmonyRank}) with{' '}
+                      {island.discoveredMilestones.length} field journal{' '}
+                      {island.discoveredMilestones.length === 1 ? 'memory' : 'memories'} preserved.
+                    </p>
+                  </div>
+                  {[...island.chronicle]
+                    .filter((ev) => ev.kind !== 'tend')
+                    .reverse()
+                    .map((ev) => (
+                      <div key={ev.id} className={`rounded-2xl border p-3.5 ${rowSurface}`}>
+                        <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
+                          <span className="font-display text-xs font-semibold leading-snug">
+                            {ev.title}
+                          </span>
+                          <span className="text-[11px] opacity-70 tabular-nums shrink-0">
+                            Layer {ev.slot} · {formatChronicleTime(ev.timestampMs)}
+                          </span>
+                        </div>
+                        <p className="mt-1 text-xs opacity-80 leading-relaxed">{ev.detail}</p>
+                      </div>
+                    ))}
                 </div>
               ) : (
                 island.chronicle.map((ev) => (

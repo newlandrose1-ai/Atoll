@@ -7,6 +7,7 @@ import {
   LayerSlot,
   LayerSlotMeta,
   MilestoneDef,
+  MoonTideInfo,
   StackDef,
   StackId,
   StartingRelicDef,
@@ -20,11 +21,100 @@ export const MIN_LAYER: LayerSlot = 1;
 export const MAX_LAYER: LayerSlot = 10;
 
 export const VILLAGE_BUILD_LIMIT = 3;
+export const MOSS_LIBRARY_BONUS_SLOTS = 1;
 export const UNIQUE_MONUMENT_LIMIT = 1;
+
+export function getVillageBuildLimit(villageBuilds: readonly VillageBuildId[] = []): number {
+  return villageBuilds.includes('moss_library')
+    ? VILLAGE_BUILD_LIMIT + MOSS_LIBRARY_BONUS_SLOTS
+    : VILLAGE_BUILD_LIMIT;
+}
+
+const SYNODIC_MONTH_DAYS = 29.53058867;
+const NEW_MOON_EPOCH_MS = Date.UTC(2000, 0, 6, 18, 14, 0);
+
+/**
+ * Deterministic astronomical moon phase and semi-diurnal tidal level derived from device time
+ * (and optional time-scrubber hour offset for smooth day/night previewing).
+ */
+export function getMoonTideInfo(
+  nowMs: number = Date.now(),
+  overrideHours: number | null = null,
+): MoonTideInfo {
+  let effectiveMs = nowMs;
+  let localHours: number;
+  if (overrideHours !== null) {
+    const d = new Date(nowMs);
+    const curLocal = d.getHours() + d.getMinutes() / 60 + d.getSeconds() / 3600;
+    const normOverride = ((overrideHours % 24) + 24) % 24;
+    effectiveMs += (normOverride - curLocal) * 3_600_000;
+    localHours = normOverride;
+  } else {
+    const d = new Date(nowMs);
+    localHours = d.getHours() + d.getMinutes() / 60 + d.getSeconds() / 3600;
+  }
+
+  const daysSinceEpoch = (effectiveMs - NEW_MOON_EPOCH_MS) / 86_400_000;
+  const rawFrac = (daysSinceEpoch / SYNODIC_MONTH_DAYS) % 1;
+  const phaseFraction = rawFrac < 0 ? rawFrac + 1 : rawFrac;
+  const illumination = 0.5 * (1 - Math.cos(phaseFraction * Math.PI * 2));
+
+  let phaseName = 'New Moon';
+  if (phaseFraction < 0.0625 || phaseFraction >= 0.9375) phaseName = 'New Moon';
+  else if (phaseFraction < 0.1875) phaseName = 'Waxing Crescent';
+  else if (phaseFraction < 0.3125) phaseName = 'First Quarter';
+  else if (phaseFraction < 0.4375) phaseName = 'Waxing Gibbous';
+  else if (phaseFraction < 0.5625) phaseName = 'Full Moon';
+  else if (phaseFraction < 0.6875) phaseName = 'Waning Gibbous';
+  else if (phaseFraction < 0.8125) phaseName = 'Last Quarter';
+  else phaseName = 'Waning Crescent';
+
+  // Spring/neap harmonic modulation from lunar alignment + 12.42h lunar tidal period
+  const springFactor = 0.5 + 0.5 * Math.cos(phaseFraction * Math.PI * 4); // 1 near New & Full Moon
+  const isSpringTide = springFactor > 0.72;
+  const tidalPeriodMs = 12.4206 * 3_600_000;
+  const tideAngle = ((effectiveMs % tidalPeriodMs) / tidalPeriodMs) * Math.PI * 2;
+  // Blend gentle daily coastal rhythm when scrubbing hours interactively
+  const previewShift = overrideHours !== null ? Math.sin((localHours / 12.42) * Math.PI * 2) * 0.18 : 0;
+  const amp = 0.34 + springFactor * 0.14;
+  const tideLevel = Math.max(0.06, Math.min(0.98, 0.5 + amp * Math.sin(tideAngle) + previewShift));
+  const tideDeriv = Math.cos(tideAngle);
+
+  let tideStateLabel: MoonTideInfo['tideStateLabel'];
+  if (tideLevel >= 0.74) tideStateLabel = 'High Tide';
+  else if (tideLevel <= 0.28) tideStateLabel = 'Low Tide';
+  else tideStateLabel = tideDeriv >= 0 ? 'Rising Tide' : 'Ebbing Tide';
+
+  return {
+    phaseFraction,
+    phaseName,
+    illumination,
+    tideLevel,
+    tideStateLabel,
+    isSpringTide,
+  };
+}
 
 export const SUB_ISLAND_UNLOCK_HOURS = 48; // 2 in-game days thriving at Layer 10
 export const SUB_ISLAND_UNLOCK_MS = SUB_ISLAND_UNLOCK_HOURS * 3_600_000;
 export const MAX_SUB_ISLANDS = 3;
+export const OBSERVATORY_BONUS_SUB_ISLANDS = 1;
+
+export function getMaxSubIslands(
+  island?: {
+    unlockedLayer: LayerSlot;
+    selectedOptions: Partial<Record<LayerSlot, string>>;
+  } | null,
+): number {
+  if (
+    island &&
+    island.unlockedLayer >= 10 &&
+    island.selectedOptions[10] === 'legacy_stone_observatory'
+  ) {
+    return MAX_SUB_ISLANDS + OBSERVATORY_BONUS_SUB_ISLANDS;
+  }
+  return MAX_SUB_ISLANDS;
+}
 
 export const SUB_ISLAND_CATALOG: readonly SubIslandDef[] = [
   {
@@ -147,6 +237,24 @@ export const VILLAGE_BUILD_CATALOG: readonly VillageBuildDef[] = [
     name: 'Herb Terraces',
     subtitle: 'Raised wooden planter beds brimming with culinary & dye greens',
   },
+  {
+    id: 'bell_tower',
+    name: 'Bell Tower',
+    subtitle: 'Tall stone & timber belfry with glowing bronze bells',
+    effectNote: 'Gentle ambient chimes on the hour + +25% peaceful tend recharge window',
+  },
+  {
+    id: 'moss_library',
+    name: 'Moss Library',
+    subtitle: 'Low, ivy-draped stone sanctuary with open reading alcoves',
+    effectNote: 'Unlocks Quiet Memory Chronicle view +1 extra village build slot',
+  },
+  {
+    id: 'tide_gate',
+    name: 'Tide Gate Pool',
+    subtitle: 'Circular stone tidal basin filling and ebbing with real-time moon & tide',
+    effectNote: 'Moisture buffer (+target humidity) + night bioluminescence',
+  },
 ];
 
 export const DEFAULT_SETTLEMENT_BUILDS: Record<string, readonly VillageBuildId[]> = {
@@ -232,9 +340,9 @@ export const LAYER_SLOTS: readonly LayerSlotMeta[] = [
   {
     slot: 9,
     name: 'Settlement',
-    purpose: 'Establish village buildings up to the island build limit (3 plots)',
+    purpose: 'Establish village buildings up to the island build limit (3 plots, or 4 with Moss Library)',
     enablesSummary: 'Unlocks 1 unique late-game landmark at Layer 10',
-    visualSign: 'Cottages, campfires, hunting tents, anvils, stables, and folk settle in',
+    visualSign: 'Cottages, campfires, bell towers, moss libraries, tide pools, and folk settle in',
   },
   {
     slot: 10,
@@ -916,9 +1024,12 @@ export const LAYER_CATALOG: readonly LayerOptionDef[] = [
     ],
     conditionPreference: { idealShelter: 60, idealMoisture: 56 },
     title: 'Windmill · Farmland & Creek',
-    subtitle: 'Turns the valley into tilled wheat farmland watered by a winding creek',
-    ecologyNote: 'Unique Building (1/1): Harvest winds power the mill and fresh creek waters.',
-    enablesNote: 'Adds fenced wheat farmland, footbridge, winding creek, and festival lanterns.',
+    subtitle:
+      'Timber windmill with turning sails, biome-tuned farmlands, and a clear creek that gently steadies soil & water',
+    ecologyNote:
+      'Unique Building (1/1): Sculpted timber sails turn in the breeze beside terraced biome crops and a meandering stream.',
+    enablesNote:
+      'Adds permanent biome-blended farmlands, arched creek bridge, and light passive moisture/fertility stabilization.',
     visualModuleId: 'legacy_windmill_festival',
     techEra: 'medieval',
   },
@@ -936,10 +1047,13 @@ export const LAYER_CATALOG: readonly LayerOptionDef[] = [
       'settle_smithy_hamlet',
     ],
     conditionPreference: { idealShelter: 48, idealFertility: 56 },
-    title: 'Observatory · Starry Night & Islets',
-    subtitle: 'Tap tower to toggle Starry Night FX; summons smaller floating islets around the rim',
-    ecologyNote: 'Unique Building (1/1): Brass armillary and telescope align with orbiting rocklets.',
-    enablesNote: 'Tap the Observatory to toggle Starry Night sky FX and visual satellite islets.',
+    title: 'Observatory · Starry Sky & Orbits',
+    subtitle:
+      'Stone & timber viewing dome raising orbital sub-island capacity to 4 and awakening night starlight particles',
+    ecologyNote:
+      'Unique Building (1/1): Cantilevered timber gallery, brass armillary, and night-lit celestial accents.',
+    enablesNote:
+      'Raises orbital sub-island limit to 4 and strengthens Starry Night sky & soft celestial particles at night.',
     visualModuleId: 'legacy_stone_observatory',
     techEra: 'medieval',
   },
@@ -957,10 +1071,13 @@ export const LAYER_CATALOG: readonly LayerOptionDef[] = [
       'settle_smithy_hamlet',
     ],
     conditionPreference: { idealShelter: 66, idealMoisture: 60 },
-    title: 'Temple · Holy Aura & Elder',
-    subtitle: 'Radiates a golden holy aura and welcomes a robed religious leader with cane and beard',
-    ecologyNote: 'Unique Building (1/1): Columned limestone sanctuary blessed beneath twilight skies.',
-    enablesNote: 'Produces a warm holy aura and a robed religious leader walking with cane and beard.',
+    title: 'Sanctuary Temple · Aura & Elder',
+    subtitle:
+      'Serene arched pastel cloister radiating a gentle luminous aura with a robed elder walking its courtyard',
+    ecologyNote:
+      'Unique Building (1/1): Graceful stone arches frame a glowing lotus sanctuary overlooking the quiet atoll.',
+    enablesNote:
+      'Emits a persistent soft aura (deepening at dusk and night) and welcomes the unique elder villager with cane and beard.',
     visualModuleId: 'legacy_temple',
     techEra: 'medieval',
   },

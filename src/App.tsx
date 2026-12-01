@@ -7,6 +7,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   isSoundMuted,
   pauseWeatherAmbientAudio,
+  playBellTowerChime,
   playBuildPlotSound,
   playEmergeChime,
   playMilestoneChime,
@@ -28,16 +29,16 @@ import { NewIslandModal } from './components/NewIslandModal';
 import {
   BIOME_DEFS,
   getDefaultVillageBuilds,
+  getMaxSubIslands,
   getOptionById,
+  getVillageBuildLimit,
   LAYER_SLOTS,
   MAX_LAYER,
-  MAX_SUB_ISLANDS,
   MILESTONE_CATALOG,
   resolveOptionForSlot,
   SUB_ISLAND_CATALOG,
   SUB_ISLAND_UNLOCK_MS,
   VILLAGE_BUILD_CATALOG,
-  VILLAGE_BUILD_LIMIT,
 } from './game/layerCatalog';
 import {
   advanceAppState,
@@ -47,6 +48,7 @@ import {
   deleteIslandInApp,
   getActiveIsland,
   getEffectiveBiome,
+  getIslandHealthSummary,
   getLayerGateStatus,
   getNextChargeWaitSeconds,
   getUnlockedPerks,
@@ -69,6 +71,8 @@ import {
   saveTerrariumState,
 } from './game/terrariumStorage';
 import { evaluateWeatherCycle } from './game/weatherCycle';
+import type { CameraScaleBand } from './three/cameraFoundation';
+import type { CosmicIslandSummary } from './three/cosmicSystem';
 import { getTimeInfo } from './three/sky';
 import {
   BiomeId,
@@ -106,6 +110,21 @@ export default function App() {
   const [overrideWeather, setOverrideWeather] = useState<WeatherState | null>(null);
   const [focusSubIslandId, setFocusSubIslandId] = useState<SubIslandId | null>(null);
   const [resetCameraSignal, setResetCameraSignal] = useState<number>(0);
+  const [cameraBand, setCameraBand] = useState<CameraScaleBand>('island');
+  const [cosmicZoomSignal, setCosmicZoomSignal] = useState<{
+    target: 'cosmic' | 'island';
+    seq: number;
+  } | null>(null);
+  const [bellChimeSignal, setBellChimeSignal] = useState<number>(0);
+  const [chronicleMemoryMode, setChronicleMemoryMode] = useState<boolean>(false);
+  const [dofEnabled, setDofEnabled] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return true;
+    try {
+      return window.localStorage.getItem('atoll_dof_enabled') !== 'false';
+    } catch {
+      return true;
+    }
+  });
   const [timeInfo, setTimeInfo] = useState<TimeInfo>(() => getTimeInfo(null));
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [hudCue, setHudCue] = useState<HudFeedbackCue | null>(null);
@@ -150,6 +169,25 @@ export default function App() {
 
   const handleToggleSoundMuted = useCallback(() => {
     setSoundMutedState(toggleSoundMuted());
+  }, []);
+
+  const handleToggleDof = useCallback(() => {
+    setDofEnabled((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem('atoll_dof_enabled', String(next));
+      } catch {
+        // Ignore storage errors
+      }
+      return next;
+    });
+  }, []);
+
+  const cosmicZoomSeqRef = useRef(0);
+  const triggerCosmicZoom = useCallback((target: 'cosmic' | 'island') => {
+    setFocusSubIslandId(null);
+    setRelicMenuOpen(false);
+    setCosmicZoomSignal({ target, seq: ++cosmicZoomSeqRef.current });
   }, []);
 
   const cueSeqRef = useRef(0);
@@ -538,6 +576,10 @@ export default function App() {
           handleToggleSoundMuted();
           return;
         }
+        if (k === 'c') {
+          triggerCosmicZoom(cameraBand === 'cosmic' ? 'island' : 'cosmic');
+          return;
+        }
       }
 
       if (activeOverlay === 'none') {
@@ -558,6 +600,7 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
     activeOverlay,
+    cameraBand,
     closeNewIsland,
     exitedAtMs,
     handleTend,
@@ -565,6 +608,7 @@ export default function App() {
     openEcology,
     relicMenuOpen,
     togglePreview,
+    triggerCosmicZoom,
   ]);
 
   const handleChooseBranch = useCallback(
@@ -605,21 +649,23 @@ export default function App() {
         setAppState(next);
       }
       if (res.status === 'limit_reached') {
+        const cap = getVillageBuildLimit(res.island.villageBuilds);
         playBuildPlotSound('limit');
         emitFeedback({
           kind: 'tend',
           icon: 'steer',
-          title: `Build Limit Reached (${VILLAGE_BUILD_LIMIT}/${VILLAGE_BUILD_LIMIT})`,
+          title: `Build Limit Reached (${cap}/${cap})`,
           detail: 'Remove a village building to place another',
         });
       } else if ((res.status === 'added' || res.status === 'removed') && def) {
+        const cap = getVillageBuildLimit(res.island.villageBuilds);
         playBuildPlotSound(res.status === 'added' ? 'add' : 'remove');
         emitFeedback(
           {
             kind: 'steer',
             icon: 'steer',
             title: `${res.status === 'added' ? 'Built' : 'Removed'} · ${def.name}`,
-            detail: `${res.island.villageBuilds.length}/${VILLAGE_BUILD_LIMIT} village plots used`,
+            detail: `${res.island.villageBuilds.length}/${cap} village plots used`,
           },
           { kind: 'steer', slot: 9 },
         );
@@ -638,15 +684,17 @@ export default function App() {
         saveTerrariumState(next);
         setAppState(next);
       }
+      const nextIsle = getActiveIsland(next);
       const opt = getOptionById(settlementOptionId);
       if (opt) {
+        const cap = getVillageBuildLimit(nextIsle.villageBuilds);
         playBuildPlotSound('add');
         emitFeedback(
           {
             kind: 'steer',
             icon: 'steer',
             title: `Village Set · ${opt.title}`,
-            detail: `${VILLAGE_BUILD_LIMIT}/${VILLAGE_BUILD_LIMIT} village plots arranged`,
+            detail: `${nextIsle.villageBuilds.length}/${cap} village plots arranged`,
           },
           { kind: 'steer', slot: 9 },
         );
@@ -658,7 +706,8 @@ export default function App() {
   const handleSelectUniqueMonument = useCallback(
     (optionId: string) => {
       const prev = appStateRef.current;
-      const next = updateActiveIsland(prev, (isle) => selectUniqueMonument(isle, optionId));
+      const now = Date.now();
+      const next = updateActiveIsland(prev, (isle) => selectUniqueMonument(isle, optionId, now));
       if (next !== prev) {
         saveTerrariumState(next);
         setAppState(next);
@@ -731,13 +780,17 @@ export default function App() {
         setAppState(next);
       }
 
+      const maxSubIslands = getMaxSubIslands(res.island);
       if (res.status === 'limit_reached') {
         playBuildPlotSound('limit');
         emitFeedback({
           kind: 'tend',
           icon: 'steer',
-          title: `Sub-Island Limit (${MAX_SUB_ISLANDS}/${MAX_SUB_ISLANDS})`,
-          detail: 'Remove a companion islet to grow another',
+          title: `Sub-Island Limit (${maxSubIslands}/${maxSubIslands})`,
+          detail:
+            maxSubIslands < 4
+              ? 'Remove an islet or build the Observatory to host 4'
+              : 'Remove a companion islet to grow another',
         });
       } else if (res.status === 'added' && def) {
         playSubIslandSound('grow');
@@ -755,7 +808,7 @@ export default function App() {
           kind: 'steer',
           icon: 'steer',
           title: `Removed · ${def.name}`,
-          detail: `${res.island.grownSubIslands.length}/${MAX_SUB_ISLANDS} companion islets active`,
+          detail: `${res.island.grownSubIslands.length}/${maxSubIslands} companion islets active`,
         });
       }
     },
@@ -1108,6 +1161,7 @@ export default function App() {
     displayOptions[10] === 'legacy_stone_observatory' &&
     activeIsland.starryNightFx;
   const isDarkSky =
+    cameraBand === 'cosmic' ||
     observatoryStarryActive ||
     timeInfo.nightAmount > 0.42 ||
     activeWeather === 'rain' ||
@@ -1115,6 +1169,79 @@ export default function App() {
   const gateStatus = getLayerGateStatus(activeIsland, nowMs);
   const vitalityFactor = getVitalityFactor(activeIsland, nowMs, appState.archipelagoMilestones);
   const unlockedPerks = getUnlockedPerks(appState.archipelagoMilestones);
+
+  // Bell Tower hourly gentle ambient chime & belfry swing
+  const hasBellTowerActive =
+    displayLayer >= 9 && displayVillageBuilds.includes('bell_tower');
+  const lastBellHourRef = useRef<{ islandId: string; hour: number } | null>(null);
+  const wholeHourNow = Math.floor(timeInfo.hoursFloat);
+
+  useEffect(() => {
+    if (exitedAtMs !== null) {
+      lastBellHourRef.current = null;
+      return;
+    }
+    const prev = lastBellHourRef.current;
+    if (!prev || prev.islandId !== activeIsland.islandId) {
+      lastBellHourRef.current = { islandId: activeIsland.islandId, hour: wholeHourNow };
+      return;
+    }
+    if (prev.hour !== wholeHourNow) {
+      lastBellHourRef.current = { islandId: activeIsland.islandId, hour: wholeHourNow };
+      if (hasBellTowerActive) {
+        const chimes = wholeHourNow % 12 === 0 ? 3 : wholeHourNow % 3 === 0 ? 2 : 1;
+        playBellTowerChime(chimes);
+        setBellChimeSignal((n) => n + 1);
+        setHudCue((cur) => {
+          if (cur && (cur.kind === 'emerge' || cur.kind === 'biome' || cur.kind === 'milestone')) {
+            return cur;
+          }
+          const seq = ++cueSeqRef.current;
+          if (cueTimerRef.current !== null) {
+            window.clearTimeout(cueTimerRef.current);
+          }
+          cueTimerRef.current = window.setTimeout(() => {
+            setHudCue((latest) => (latest && latest.seq === seq ? null : latest));
+          }, 2700);
+          return {
+            seq,
+            kind: 'steer',
+            icon: 'nurture',
+            title: 'Bell Tower Chimes',
+            detail: 'Soft belfry tones mark the turning hour',
+          };
+        });
+      }
+    }
+  }, [activeIsland.islandId, exitedAtMs, hasBellTowerActive, wholeHourNow]);
+
+  const cosmicIslands = useMemo<CosmicIslandSummary[]>(
+    () =>
+      appState.islands.map((isle) => ({
+        islandId: isle.islandId,
+        islandName: isle.islandName,
+        seed: isle.seed,
+        stackId: isle.stackId,
+        biomeId: isle.biomeId,
+        effectiveBiomeId: getEffectiveBiome(isle),
+        unlockedLayer: isle.unlockedLayer,
+        startingRelic: isle.startingRelic,
+        healthLabel: getIslandHealthSummary(isle, nowMs).label,
+      })),
+    [appState.islands, nowMs],
+  );
+
+  const handleFocusObservatorySatellite = useCallback(
+    (label: string) => {
+      emitFeedback({
+        kind: 'steer',
+        icon: 'nurture',
+        title: `Observatory Orbit · ${label}`,
+        detail: 'Pinch or scroll to orbit · Reset View to recenter',
+      });
+    },
+    [emitFeedback],
+  );
 
   const effectiveFocusSubIslandId =
     displayLayer >= 10 &&
@@ -1150,20 +1277,28 @@ export default function App() {
             overrideWeather={overrideWeather}
             conditions={activeIsland.conditions}
             islandSeed={activeIsland.seed}
+            islands={cosmicIslands}
+            activeIslandId={activeIsland.islandId}
             weatherBoostUntilMs={activeIsland.weatherBoostUntilMs}
             recoveryUntilMs={activeIsland.recoveryUntilMs}
             weatherClockOffsetMs={activeIsland.weatherClockOffsetMs ?? 0}
             vitalityFactor={vitalityFactor}
             overrideHours={overrideHours}
             reducedMotion={reducedMotion}
+            dofEnabled={dofEnabled}
+            bellChimeSignal={bellChimeSignal}
             resetCameraSignal={resetCameraSignal}
+            cosmicZoomSignal={cosmicZoomSignal}
             feedbackSignal={canvasFeedback}
             onTimeUpdate={handleTimeUpdate}
             onTapRelic={handleTapRelic}
             onMoveRelic={handleMoveRelic}
             onRelicDragStateChange={setIsMovingRelic}
             onTapObservatory={handleToggleStarryNightFx}
+            onFocusObservatorySatellite={handleFocusObservatorySatellite}
             onInteractSubIsland={handleInteractSubIsland}
+            onSwitchIslandFromCosmos={handleSwitchIsland}
+            onCameraBandChange={setCameraBand}
           />
           <AtollHud
             island={activeIsland}
@@ -1212,6 +1347,15 @@ export default function App() {
               setFocusSubIslandId(null);
               setResetCameraSignal((n) => n + 1);
             }}
+            cameraBand={cameraBand}
+            onZoomToCosmos={() => triggerCosmicZoom('cosmic')}
+            onReturnFromCosmos={() => triggerCosmicZoom('island')}
+            onOpenChronicleMemory={() => {
+              setChronicleMemoryMode(true);
+              openEcology('chronicle');
+            }}
+            dofEnabled={dofEnabled}
+            onToggleDof={handleToggleDof}
             onRequestExit={() => setActiveOverlay('exit_confirm')}
             soundMuted={soundMuted}
             onToggleSoundMuted={handleToggleSoundMuted}
@@ -1237,6 +1381,8 @@ export default function App() {
             onToggleStarryNightFx={handleToggleStarryNightFx}
             onToggleSubIsland={handleToggleSubIsland}
             onFocusSubIsland={setFocusSubIslandId}
+            chronicleMemoryMode={chronicleMemoryMode}
+            onToggleChronicleMemoryMode={() => setChronicleMemoryMode((v) => !v)}
             onOpenNewIsland={() => openNewIsland('islands')}
             onClose={() => setActiveOverlay('none')}
           />

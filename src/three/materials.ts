@@ -83,6 +83,9 @@ export interface AtollMaterialLibrary {
   leaderRobeCream: THREE.MeshStandardMaterial;
   whiteBeard: THREE.MeshStandardMaterial;
   creekBed: THREE.MeshStandardMaterial;
+  bellBronzeGlow: THREE.MeshStandardMaterial;
+  mossIvy: THREE.MeshStandardMaterial;
+  tidalBiolume: THREE.MeshStandardMaterial;
   glowHaloTexture: THREE.DataTexture;
   updateWaterTime: (elapsed: number) => void;
   updateEnvironmentUniforms: (
@@ -90,6 +93,7 @@ export interface AtollMaterialLibrary {
     windStrength: number,
     reducedMotion: boolean,
   ) => void;
+  updateMicroCutawayUniforms: (fade: number, radius?: number) => void;
   dispose: () => void;
 }
 
@@ -275,6 +279,8 @@ export function createMaterialLibrary(isSoftwareGl: boolean): AtollMaterialLibra
   const waterTimeUniform = { value: 0 };
   const windTimeUniform = { value: 0 };
   const windStrengthUniform = { value: 0.35 };
+  const cutawayCenterUniform = { value: new THREE.Vector2(-0.18, 0.64) };
+  const cutawayRadiusUniform = { value: 0 };
 
   const track = <T extends THREE.Material>(mat: T): T => {
     allMaterials.push(mat);
@@ -380,6 +386,36 @@ export function createMaterialLibrary(isSoftwareGl: boolean): AtollMaterialLibra
     bumpMap: soilMicroBump,
     bumpScale: isSoftwareGl ? 0.01 : 0.018,
   });
+  soil.customProgramCacheKey = () => 'atoll_soil_micro_cutaway_v1';
+  soil.onBeforeCompile = (shader) => {
+    shader.uniforms.uCutawayCenter = cutawayCenterUniform;
+    shader.uniforms.uCutawayRadius = cutawayRadiusUniform;
+    shader.vertexShader =
+      'varying vec3 vSoilLocalPos;\n' +
+      shader.vertexShader.replace(
+        '#include <begin_vertex>',
+        `
+        #include <begin_vertex>
+        vSoilLocalPos = transformed;
+        `,
+      );
+    shader.fragmentShader =
+      'uniform vec2 uCutawayCenter;\nuniform float uCutawayRadius;\nvarying vec3 vSoilLocalPos;\n' +
+      shader.fragmentShader.replace(
+        '#include <color_fragment>',
+        `
+        #include <color_fragment>
+        if (uCutawayRadius > 0.005) {
+          float cDist = length(vSoilLocalPos.xz - uCutawayCenter);
+          if (cDist < uCutawayRadius) {
+            discard;
+          }
+          float rimBand = smoothstep(uCutawayRadius, uCutawayRadius + 0.055, cDist);
+          diffuseColor.rgb = mix(diffuseColor.rgb * 0.84, diffuseColor.rgb, rimBand);
+        }
+        `,
+      );
+  };
   const cliffPrimary = std('#848a96', 0.94, 0.04, {
     vertexColors: true,
     roughnessMap: stoneRoughness,
@@ -607,6 +643,15 @@ export function createMaterialLibrary(isSoftwareGl: boolean): AtollMaterialLibra
   const whiteBeard = std('#f2f0eb', 0.86, 0.0);
   const creekBed = std('#7b9491', 0.88, 0.02, { roughnessMap: stoneRoughness });
   const wheatGoldAnimated = attachFoliageWindShader(wheatGold, 1.25);
+  const bellBronzeGlow = std('#e6b85c', 0.28, 0.78, {
+    emissive: new THREE.Color('#ffd072'),
+    emissiveIntensity: 0.28,
+  });
+  const mossIvy = std('#5f9c6d', 0.88, 0.0);
+  const tidalBiolume = std('#72f2e0', 0.26, 0.04, {
+    emissive: new THREE.Color('#49e3d4'),
+    emissiveIntensity: 0.9,
+  });
 
   return {
     soil,
@@ -691,6 +736,9 @@ export function createMaterialLibrary(isSoftwareGl: boolean): AtollMaterialLibra
     leaderRobeCream,
     whiteBeard,
     creekBed,
+    bellBronzeGlow,
+    mossIvy,
+    tidalBiolume,
     glowHaloTexture,
     updateWaterTime: (elapsed: number) => {
       waterTimeUniform.value = elapsed;
@@ -703,6 +751,10 @@ export function createMaterialLibrary(isSoftwareGl: boolean): AtollMaterialLibra
       waterTimeUniform.value = reducedMotion ? elapsed * 0.2 : elapsed;
       windTimeUniform.value = reducedMotion ? 0 : elapsed;
       windStrengthUniform.value = reducedMotion ? 0 : windStrength;
+    },
+    updateMicroCutawayUniforms: (fade: number, radius = 0.52) => {
+      const clampedFade = THREE.MathUtils.clamp(fade, 0, 1);
+      cutawayRadiusUniform.value = clampedFade <= 0.015 ? 0 : radius * clampedFade;
     },
     dispose: () => {
       allMaterials.forEach((m) => m.dispose());

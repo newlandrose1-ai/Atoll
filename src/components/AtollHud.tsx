@@ -26,14 +26,18 @@ import { useEffect, useRef, useState } from 'react';
 import type { EcologyTab } from './EcologyDrawer';
 import {
   BIOME_DEFS,
+  getMaxSubIslands,
+  getMoonTideInfo,
   getOptionById,
   getStartingRelicDef,
+  getVillageBuildLimit,
   LAYER_SLOTS,
   MAX_LAYER,
   MILESTONE_CATALOG,
   STACK_DEFS,
   SUB_ISLAND_CATALOG,
 } from '../game/layerCatalog';
+import type { CameraScaleBand } from '../three/cameraFoundation';
 import {
   getDevelopingBranchChoices,
   getEffectiveBiome,
@@ -121,6 +125,12 @@ interface AtollHudProps {
   debugOpen: boolean;
   onToggleDebug: () => void;
   onResetCamera: () => void;
+  cameraBand?: CameraScaleBand;
+  onZoomToCosmos?: () => void;
+  onReturnFromCosmos?: () => void;
+  onOpenChronicleMemory?: () => void;
+  dofEnabled?: boolean;
+  onToggleDof?: () => void;
   onRequestExit: () => void;
   soundMuted: boolean;
   onToggleSoundMuted: () => void;
@@ -186,12 +196,22 @@ export function AtollHud({
   debugOpen,
   onToggleDebug,
   onResetCamera,
+  cameraBand = 'island',
+  onZoomToCosmos,
+  onReturnFromCosmos,
+  onOpenChronicleMemory,
+  dofEnabled = true,
+  onToggleDof,
   onRequestExit,
   soundMuted,
   onToggleSoundMuted,
 }: AtollHudProps) {
+  const isCosmicView = cameraBand === 'cosmic';
   const isDarkSky =
-    timeInfo.nightAmount > 0.42 || weather === 'rain' || weather === 'ash_wind';
+    isCosmicView ||
+    timeInfo.nightAmount > 0.42 ||
+    weather === 'rain' ||
+    weather === 'ash_wind';
   const activeSlotMeta = LAYER_SLOTS[displayLayer - 1] ?? LAYER_SLOTS[0];
   const activeOption = getOptionById(displayOptions[displayLayer]);
   const nextThreshold = nextThresholdForLayer(island.unlockedLayer);
@@ -225,6 +245,15 @@ export function AtollHud({
     : null;
   const nextChargeWait = getNextChargeWaitSeconds(island, nowMs, archipelagoMilestones);
   const isRechargingAll = island.tendCharges < 1;
+  const hasBellTower = displayLayer >= 9 && villageBuilds.includes('bell_tower');
+  const hasMossLibrary = displayLayer >= 9 && villageBuilds.includes('moss_library');
+  const hasTideGate = displayLayer >= 9 && villageBuilds.includes('tide_gate');
+  const villageLimit = getVillageBuildLimit(displayLayer >= 9 ? villageBuilds : []);
+  const maxSubIslands = getMaxSubIslands({
+    unlockedLayer: displayLayer,
+    selectedOptions: displayOptions,
+  });
+  const moonTide = getMoonTideInfo(nowMs, overrideHours);
   const developing = getDevelopingBranchChoices(island);
   const nextSlotMeta =
     island.unlockedLayer < MAX_LAYER ? LAYER_SLOTS[island.unlockedLayer] : null;
@@ -330,15 +359,28 @@ export function AtollHud({
               {island.islandName}
             </span>
             <span className={`mt-1 block text-xs font-medium tabular-nums ${heroSubClass}`}>
-              {previewLayer !== null ? 'Preview · ' : ''}
-              Layer {displayLayer}/10 · {resolvedWeatherLabel}
+              {isCosmicView
+                ? `Cosmos · ${islandCount} Saved World${islandCount === 1 ? '' : 's'}`
+                : `${previewLayer !== null ? 'Preview · ' : cameraBand === 'micro' ? 'Micro · ' : ''}Layer ${displayLayer}/10 · ${resolvedWeatherLabel}`}
             </span>
           </button>
         </div>
 
         {/* Top-Right: Sound Toggle + Contextual Return Controls Only */}
         <div className="pointer-events-auto flex items-center gap-2 shrink-0">
-          {focusedSubDef && !debugOpen && (
+          {isCosmicView && !debugOpen && onReturnFromCosmos && (
+            <button
+              type="button"
+              onClick={onReturnFromCosmos}
+              aria-label={`Return to ${island.islandName}`}
+              className={`min-h-[44px] px-3.5 inline-flex items-center gap-1.5 rounded-2xl border text-xs font-semibold transition-colors ${glassBarClass}`}
+            >
+              <RotateCcw className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>Return to {island.islandName}</span>
+            </button>
+          )}
+
+          {focusedSubDef && !isCosmicView && !debugOpen && (
             <button
               type="button"
               onClick={() => onFocusSubIsland(null)}
@@ -719,6 +761,28 @@ export function AtollHud({
                   })}
                 </div>
               </div>
+
+              {onToggleDof && (
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-current/10">
+                  <span className="text-xs font-semibold">Camera Depth Focus (Bokeh)</span>
+                  <button
+                    type="button"
+                    aria-pressed={dofEnabled}
+                    onClick={onToggleDof}
+                    className={`min-h-[40px] px-3 rounded-xl text-xs font-semibold transition-colors ${
+                      dofEnabled
+                        ? isDarkSky
+                          ? 'bg-emerald-500 text-slate-950'
+                          : 'bg-emerald-700 text-white'
+                        : isDarkSky
+                          ? 'bg-slate-800 text-slate-200 hover:bg-slate-700'
+                          : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                    }`}
+                  >
+                    {dofEnabled ? 'Soft Bokeh On' : 'Off'}
+                  </button>
+                </div>
+              )}
             </div>
 
             {confirmResetAll ? (
@@ -791,8 +855,19 @@ export function AtollHud({
           </div>
         )}
 
+        {/* Cosmic Navigation Whisper */}
+        {isCosmicView && !relicMenuOpen && !debugOpen && !hasOpenModal && (
+          <div
+            role="status"
+            aria-live="polite"
+            className={`pointer-events-none px-4 py-2 text-xs sm:text-sm font-medium tracking-tight text-center ${heroSubClass}`}
+          >
+            <span>Scroll to zoom · Tap any glowing orb to visit</span>
+          </div>
+        )}
+
         {/* Severely Minimized Idle Hero Whisper (shown only until Relic is opened once) */}
-        {!movingRelic && !relicMenuOpen && !debugOpen && !hasOpenModal && showRelicHint && (
+        {!isCosmicView && !movingRelic && !relicMenuOpen && !debugOpen && !hasOpenModal && showRelicHint && (
           <button
             type="button"
             onClick={onOpenRelicMenu}
@@ -862,11 +937,15 @@ export function AtollHud({
                 <div className={`text-[11px] ${textMutedClass}`}>Tends</div>
                 <div className="text-xs sm:text-sm font-semibold">
                   {island.tendCharges}/{MAX_TEND_CHARGES}
-                  {island.tendCharges < MAX_TEND_CHARGES && nextChargeWait > 0 && (
+                  {island.tendCharges < MAX_TEND_CHARGES && nextChargeWait > 0 ? (
                     <span className={`block text-[10px] font-normal ${textMutedClass}`}>
-                      +1 in {nextChargeWait}s
+                      +1 in {nextChargeWait}s{hasBellTower ? ' · +25% Calm' : ''}
                     </span>
-                  )}
+                  ) : hasBellTower ? (
+                    <span className={`block text-[10px] font-normal ${textMutedClass}`}>
+                      +25% Calm
+                    </span>
+                  ) : null}
                 </div>
               </div>
             </div>
@@ -982,8 +1061,28 @@ export function AtollHud({
                   className={`min-h-[44px] px-3 py-1.5 inline-flex items-center gap-1.5 rounded-xl border text-xs font-semibold transition-colors ${secondaryBtnClass}`}
                 >
                   <Layers className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                  <span className="tabular-nums">Village ({villageBuilds.length}/3)</span>
+                  <span className="tabular-nums">Village ({villageBuilds.length}/{villageLimit})</span>
                 </button>
+
+                {hasMossLibrary && (
+                  <button
+                    type="button"
+                    onClick={() => (onOpenChronicleMemory ? onOpenChronicleMemory() : onOpenEcology('chronicle'))}
+                    className={`min-h-[44px] px-3 py-1.5 inline-flex items-center gap-1.5 rounded-xl border text-xs font-semibold transition-colors ${secondaryBtnClass}`}
+                  >
+                    <BookOpen className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span>Memory</span>
+                  </button>
+                )}
+
+                {hasTideGate && (
+                  <span
+                    className={`min-h-[44px] px-3 py-1.5 inline-flex items-center gap-1.5 rounded-xl border text-xs font-medium tabular-nums ${secondaryBtnClass}`}
+                  >
+                    <Droplets className="h-3.5 w-3.5 text-sky-400 shrink-0" aria-hidden="true" />
+                    <span>{moonTide.phaseName} · {moonTide.tideStateLabel}</span>
+                  </span>
+                )}
 
                 {displayLayer >= 10 && displayOptions[10] === 'legacy_stone_observatory' && (
                   <button
@@ -1017,7 +1116,7 @@ export function AtollHud({
                   >
                     <Compass className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                     <span className="tabular-nums">
-                      Sub-Islands ({island.grownSubIslands.length}/3)
+                      Sub-Islands ({island.grownSubIslands.length}/{maxSubIslands})
                     </span>
                   </button>
                 )}
@@ -1216,6 +1315,21 @@ export function AtollHud({
                 <RotateCcw className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                 <span>Reset View</span>
               </button>
+
+              {onZoomToCosmos && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onCloseRelicMenu();
+                    onZoomToCosmos();
+                  }}
+                  title="Zoom out to pastel Cosmos (C)"
+                  className={`min-h-[44px] px-3 inline-flex items-center gap-1.5 rounded-xl border text-xs font-medium transition-colors ${secondaryBtnClass}`}
+                >
+                  <Sparkles className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span>Cosmos</span>
+                </button>
+              )}
 
               <button
                 type="button"

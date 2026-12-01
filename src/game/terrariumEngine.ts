@@ -3,15 +3,18 @@ import {
   BIOME_DEFS,
   getCompatibleOptionsForSlot,
   getDefaultVillageBuilds,
+  getMaxSubIslands,
+  getMoonTideInfo,
   getOptionById,
+  getVillageBuildLimit,
   inferBiomeFromConditions,
   LAYER_CATALOG,
   LAYER_SLOTS,
   LAYER_THRESHOLDS,
   MAX_LAYER,
-  MAX_SUB_ISLANDS,
   MILESTONE_CATALOG,
   MIN_LAYER,
+  MOSS_LIBRARY_BONUS_SLOTS,
   pickRandomStartingRelic,
   resolveOptionForSlot,
   STACK_DEFS,
@@ -93,10 +96,18 @@ export function hasPerk(archipelagoMilestones: readonly string[], perkId: string
   return def ? count >= def.requiredCount : false;
 }
 
-export function getTendRechargeIntervalMs(archipelagoMilestones: readonly string[] = []): number {
-  return hasPerk(archipelagoMilestones, 'perk_swift_awakening')
+export function getTendRechargeIntervalMs(
+  archipelagoMilestones: readonly string[] = [],
+  villageBuilds: readonly VillageBuildId[] = [],
+  unlockedLayer: LayerSlot = 1,
+): number {
+  let interval = hasPerk(archipelagoMilestones, 'perk_swift_awakening')
     ? Math.round(TEND_RECHARGE_MS * 0.75)
     : TEND_RECHARGE_MS;
+  if (unlockedLayer >= 9 && villageBuilds.includes('bell_tower')) {
+    interval = Math.round(interval * 1.25);
+  }
+  return interval;
 }
 
 export function syncTendCharges(
@@ -111,7 +122,11 @@ export function syncTendCharges(
     return { ...island, tendCharges: MAX_TEND_CHARGES, lastTendChargeAt: nowMs };
   }
 
-  const interval = getTendRechargeIntervalMs(archipelagoMilestones);
+  const interval = getTendRechargeIntervalMs(
+    archipelagoMilestones,
+    island.villageBuilds,
+    island.unlockedLayer,
+  );
   const elapsed = Math.max(0, nowMs - lastAt);
   const gained = Math.floor(elapsed / interval);
   if (gained <= 0) {
@@ -137,7 +152,11 @@ export function getNextChargeWaitSeconds(
   archipelagoMilestones: readonly string[] = [],
 ): number {
   if (island.tendCharges >= MAX_TEND_CHARGES) return 0;
-  const interval = getTendRechargeIntervalMs(archipelagoMilestones);
+  const interval = getTendRechargeIntervalMs(
+    archipelagoMilestones,
+    island.villageBuilds,
+    island.unlockedLayer,
+  );
   const elapsed = Math.max(0, nowMs - (island.lastTendChargeAt ?? nowMs));
   const remainingMs = Math.max(0, interval - (elapsed % interval));
   return Math.ceil(remainingMs / 1000);
@@ -158,20 +177,53 @@ export function nextThresholdForLayer(layer: LayerSlot): number | null {
   return LAYER_THRESHOLDS[layer];
 }
 
-export function getAmbientTargets(biomeId: BiomeId | null): ConditionSnapshot {
+export function getAmbientTargets(
+  biomeId: BiomeId | null,
+  villageBuilds: readonly VillageBuildId[] = [],
+  unlockedLayer: LayerSlot = 1,
+  nowMs: number = Date.now(),
+  overrideHours: number | null = null,
+  selectedOptions?: Partial<Record<LayerSlot, string>>,
+): ConditionSnapshot {
+  let base: ConditionSnapshot;
   switch (biomeId) {
     case 'coastal_marsh':
-      return { moisture: 76, shelter: 54, fertility: 54 };
+      base = { moisture: 76, shelter: 54, fertility: 54 };
+      break;
     case 'volcanic_ashland':
-      return { moisture: 36, shelter: 38, fertility: 64 };
+      base = { moisture: 36, shelter: 38, fertility: 64 };
+      break;
     case 'dry_steppe':
-      return { moisture: 32, shelter: 46, fertility: 46 };
+      base = { moisture: 32, shelter: 46, fertility: 46 };
+      break;
     case 'fungal_hollow':
-      return { moisture: 70, shelter: 76, fertility: 70 };
+      base = { moisture: 70, shelter: 76, fertility: 70 };
+      break;
     case 'temperate_grove':
     default:
-      return { moisture: 58, shelter: 62, fertility: 58 };
+      base = { moisture: 58, shelter: 62, fertility: 58 };
+      break;
   }
+
+  let moisture = base.moisture;
+  let fertility = base.fertility;
+
+  if (unlockedLayer >= 9 && villageBuilds.includes('tide_gate')) {
+    const tide = getMoonTideInfo(nowMs, overrideHours);
+    const tideBuffer = 4 + (tide.tideLevel - 0.5) * 3;
+    moisture = clampStat(moisture + tideBuffer);
+  }
+
+  if (unlockedLayer >= 10 && selectedOptions?.[10] === 'legacy_windmill_festival') {
+    moisture = clampStat(moisture + 4);
+    fertility = clampStat(fertility + 5);
+  }
+
+  return {
+    moisture,
+    shelter: base.shelter,
+    fertility,
+  };
 }
 
 export function isHarmonicEquilibrium(
@@ -181,7 +233,14 @@ export function isHarmonicEquilibrium(
   if (island.recoveryUntilMs !== null && nowMs < island.recoveryUntilMs) {
     return false;
   }
-  const targets = getAmbientTargets(island.biomeId ?? island.preferredBiome);
+  const targets = getAmbientTargets(
+    island.biomeId ?? island.preferredBiome,
+    island.villageBuilds,
+    island.unlockedLayer,
+    nowMs,
+    null,
+    island.selectedOptions,
+  );
   const mFit = 1 - Math.min(1, Math.abs(island.conditions.moisture - targets.moisture) / 62);
   const sFit = 1 - Math.min(1, Math.abs(island.conditions.shelter - targets.shelter) / 62);
   return mFit >= 0.72 && sFit >= 0.72 && island.conditions.fertility >= 68;
@@ -195,8 +254,16 @@ export function computeGrowthRatePerMinute(
   archipelagoMilestones: readonly string[] = [],
   unlockedLayer: LayerSlot = 1,
   villageBuilds: readonly VillageBuildId[] = [],
+  selectedOptions?: Partial<Record<LayerSlot, string>>,
 ): number {
-  const targets = getAmbientTargets(biomeId);
+  const targets = getAmbientTargets(
+    biomeId,
+    villageBuilds,
+    unlockedLayer,
+    Date.now(),
+    null,
+    selectedOptions,
+  );
   const mFit = 1 - Math.min(1, Math.abs(conditions.moisture - targets.moisture) / 62);
   const sFit = 1 - Math.min(1, Math.abs(conditions.shelter - targets.shelter) / 62);
   const fFit = 0.42 + 0.58 * (conditions.fertility / 100);
@@ -219,7 +286,7 @@ export function computeGrowthRatePerMinute(
       : 1.0;
   const villageMult =
     unlockedLayer >= 9 && villageBuilds.length > 0
-      ? 1 + Math.min(3, villageBuilds.length) * 0.03
+      ? 1 + Math.min(4, villageBuilds.length) * 0.03
       : 1.0;
 
   return (
@@ -833,7 +900,19 @@ export function advanceIslandByTime(
   const dtMinutes = dtMs / 60000;
   const driftMinutes = Math.min(dtMinutes, 720);
   const effectiveBiome = chargeSynced.biomeId ?? chargeSynced.preferredBiome;
-  const ambient = getAmbientTargets(effectiveBiome);
+  const ambient = getAmbientTargets(
+    effectiveBiome,
+    chargeSynced.villageBuilds,
+    chargeSynced.unlockedLayer,
+    nowMs,
+    overrideHours,
+    chargeSynced.selectedOptions,
+  );
+  const hasTideGate =
+    chargeSynced.unlockedLayer >= 9 && chargeSynced.villageBuilds.includes('tide_gate');
+  const hasWindmill =
+    chargeSynced.unlockedLayer >= 10 &&
+    chargeSynced.selectedOptions[10] === 'legacy_windmill_festival';
   const driftRate = 1 - Math.exp(-driftMinutes / 240);
 
   let nextConditions: ConditionSnapshot = {
@@ -867,10 +946,21 @@ export function advanceIslandByTime(
         : 30 * 60_000;
       recoveryUntilMs = nowMs + recoverDuration;
       activePressureLabel = pressure.label;
+      let bufferedDeltaMoisture =
+        hasTideGate && pressure.deltaMoisture < 0
+          ? Math.round(pressure.deltaMoisture * 0.6)
+          : pressure.deltaMoisture;
+      if (hasWindmill && bufferedDeltaMoisture < 0) {
+        bufferedDeltaMoisture = Math.round(bufferedDeltaMoisture * 0.8);
+      }
+      const bufferedDeltaFertility =
+        hasWindmill && pressure.deltaFertility < 0
+          ? Math.round(pressure.deltaFertility * 0.8)
+          : pressure.deltaFertility;
       nextConditions = {
-        moisture: clampStat(nextConditions.moisture + pressure.deltaMoisture),
+        moisture: clampStat(nextConditions.moisture + bufferedDeltaMoisture),
         shelter: clampStat(nextConditions.shelter + pressure.deltaShelter),
-        fertility: clampStat(nextConditions.fertility + pressure.deltaFertility),
+        fertility: clampStat(nextConditions.fertility + bufferedDeltaFertility),
       };
       nextChronicle = [
         {
@@ -894,6 +984,7 @@ export function advanceIslandByTime(
     archipelagoMilestones,
     chargeSynced.unlockedLayer,
     chargeSynced.villageBuilds,
+    chargeSynced.selectedOptions,
   );
   const maxGrowth = LAYER_THRESHOLDS[MAX_LAYER - 1] + 24;
   const nextGrowth = Math.min(maxGrowth, chargeSynced.growthPoints + dtMinutes * avgRate);
@@ -1059,7 +1150,8 @@ const VALID_VILLAGE_BUILD_SET = new Set<VillageBuildId>(
 );
 
 /**
- * Toggles a modular village building while enforcing the island VILLAGE_BUILD_LIMIT (3).
+ * Toggles a modular village building while enforcing the island build limit
+ * (3 base plots, expanded to 4 when Moss Library is active).
  */
 export function toggleVillageBuild(
   island: TerrariumIslandState,
@@ -1083,7 +1175,13 @@ export function toggleVillageBuild(
     };
   }
 
-  if (current.length >= VILLAGE_BUILD_LIMIT) {
+  // Moss Library provides its own +1 bonus slot upon construction
+  const effectiveLimit =
+    buildId === 'moss_library'
+      ? VILLAGE_BUILD_LIMIT + MOSS_LIBRARY_BONUS_SLOTS
+      : getVillageBuildLimit(current);
+
+  if (current.length >= effectiveLimit) {
     return { island, status: 'limit_reached' };
   }
 
@@ -1127,6 +1225,7 @@ export function applySettlementPreset(
 export function selectUniqueMonument(
   island: TerrariumIslandState,
   optionId: string,
+  nowMs: number = Date.now(),
 ): TerrariumIslandState {
   const opt = getOptionById(optionId);
   if (!opt || opt.slot !== 10) return island;
@@ -1139,6 +1238,26 @@ export function selectUniqueMonument(
     return island;
   }
 
+  const detailByMonument: Record<string, string> = {
+    legacy_windmill_festival:
+      'A timber windmill now turns above biome-blended farmlands and a clear meandering creek that gently steadies soil and moisture.',
+    legacy_stone_observatory:
+      'Stone and timber arches now crown the terrace, lifting the orbital sub-island cap to 4 and awakening soft night starlight particles.',
+    legacy_temple:
+      'An arched pastel cloister now radiates a persistent calm aura while a robed elder walks beside the lotus courtyard.',
+  };
+
+  const entry: ChronicleEntry = {
+    id: `monument_${nowMs}_${optionId}`,
+    timestampMs: nowMs,
+    slot: MAX_LAYER,
+    title: `Unique Landmark: ${opt.title}`,
+    detail: detailByMonument[optionId] ?? `${opt.ecologyNote} ${opt.enablesNote}`,
+    kind: 'emerge',
+  };
+
+  const nextChronicle: ChronicleEntry[] = [entry, ...island.chronicle].slice(0, 40);
+
   return ensureValidRelicPosition({
     ...island,
     selectedOptions: {
@@ -1146,6 +1265,7 @@ export function selectUniqueMonument(
       10: optionId,
     },
     starryNightFx: optionId === 'legacy_stone_observatory' ? island.starryNightFx : false,
+    chronicle: nextChronicle,
   });
 }
 
@@ -1268,7 +1388,8 @@ export function toggleSubIsland(
     };
   }
 
-  if (current.length >= MAX_SUB_ISLANDS) {
+  const maxSubIslands = getMaxSubIslands(island);
+  if (current.length >= maxSubIslands) {
     return { island, status: 'limit_reached' };
   }
 
@@ -1438,7 +1559,14 @@ export function getIslandHealthSummary(
   nowMs: number = Date.now(),
 ): IslandHealthSummary {
   const { moisture, shelter, fertility } = island.conditions;
-  const ambient = getAmbientTargets(island.biomeId ?? island.preferredBiome);
+  const ambient = getAmbientTargets(
+    island.biomeId ?? island.preferredBiome,
+    island.villageBuilds,
+    island.unlockedLayer,
+    nowMs,
+    null,
+    island.selectedOptions,
+  );
 
   const mFit = 100 - Math.min(100, Math.abs(moisture - ambient.moisture) * 1.45);
   const sFit = 100 - Math.min(100, Math.abs(shelter - ambient.shelter) * 1.45);

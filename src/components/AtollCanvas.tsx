@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
-import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import {
   pauseRelicHumAudio,
   pauseWeatherAmbientAudio,
   playRelicMoveSound,
+  playUiSteerSound,
   updateRelicHumAudio,
   updateWeatherAmbientAudio,
 } from '../audio/soundscape';
@@ -14,6 +14,17 @@ import {
   resolveRelicPosition,
 } from '../game/relicPlacement';
 import { evaluateWeatherCycle } from '../game/weatherCycle';
+import {
+  CameraFoundationController,
+  CameraScaleBand,
+  createCameraFoundation,
+} from '../three/cameraFoundation';
+import {
+  CosmicIslandSummary,
+  CosmicSystemController,
+  createCosmicSystem,
+  MAX_COSMIC_SIBLING_ORBS,
+} from '../three/cosmicSystem';
 import { createIslandBase } from '../three/islandBase';
 import {
   buildWorldLayers,
@@ -57,20 +68,28 @@ interface AtollCanvasProps {
   overrideWeather?: WeatherState | null;
   conditions: ConditionSnapshot;
   islandSeed: number;
+  islands?: CosmicIslandSummary[];
+  activeIslandId?: string;
   weatherBoostUntilMs: number | null;
   recoveryUntilMs: number | null;
   weatherClockOffsetMs?: number;
   vitalityFactor?: number;
   overrideHours: number | null;
   reducedMotion: boolean;
+  dofEnabled?: boolean;
+  bellChimeSignal?: number;
   resetCameraSignal: number;
+  cosmicZoomSignal?: { target: 'cosmic' | 'island'; seq: number } | null;
   feedbackSignal?: CanvasFeedbackSignal | null;
   onTimeUpdate: (info: TimeInfo) => void;
   onTapRelic?: () => void;
   onMoveRelic?: (pos: RelicPosition) => void;
   onRelicDragStateChange?: (dragging: boolean) => void;
   onTapObservatory?: () => void;
+  onFocusObservatorySatellite?: (label: string) => void;
   onInteractSubIsland?: (id: SubIslandId) => void;
+  onSwitchIslandFromCosmos?: (islandId: string) => void;
+  onCameraBandChange?: (band: CameraScaleBand) => void;
 }
 
 function detectSoftwareWebGL(): boolean {
@@ -88,11 +107,6 @@ function detectSoftwareWebGL(): boolean {
   }
 }
 
-function computeInitialCameraPos(aspect: number): THREE.Vector3 {
-  const dist = aspect < 0.75 ? 21.8 : aspect < 1.0 ? 19.2 : 17.0;
-  return new THREE.Vector3(dist * 0.68, dist * 0.44, dist * 0.72);
-}
-
 export function AtollCanvas({
   layer,
   selectedOptions,
@@ -108,26 +122,41 @@ export function AtollCanvas({
   overrideWeather = null,
   conditions,
   islandSeed,
+  islands = [],
+  activeIslandId = '',
   weatherBoostUntilMs,
   recoveryUntilMs,
   weatherClockOffsetMs = 0,
   vitalityFactor = 1.0,
   overrideHours,
   reducedMotion,
+  dofEnabled = true,
+  bellChimeSignal = 0,
   resetCameraSignal,
+  cosmicZoomSignal = null,
   feedbackSignal,
   onTimeUpdate,
   onTapRelic,
   onMoveRelic,
   onRelicDragStateChange,
   onTapObservatory,
+  onFocusObservatorySatellite,
   onInteractSubIsland,
+  onSwitchIslandFromCosmos,
+  onCameraBandChange,
 }: AtollCanvasProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const sunOverlayRef = useRef<HTMLDivElement | null>(null);
   const mistOverlayRef = useRef<HTMLDivElement | null>(null);
   const rainOverlayRef = useRef<HTMLDivElement | null>(null);
   const rainStreaksRef = useRef<HTMLDivElement | null>(null);
+  const switchVeilRef = useRef<HTMLDivElement | null>(null);
+  const orbLabelBtnRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const orbLabelSwatchRefs = useRef<Array<HTMLSpanElement | null>>([]);
+  const orbLabelTitleRefs = useRef<Array<HTMLSpanElement | null>>([]);
+  const orbLabelSubRefs = useRef<Array<HTMLSpanElement | null>>([]);
+  const orbLabelIdsRef = useRef<string[]>(Array(MAX_COSMIC_SIBLING_ORBS).fill(''));
+
   const [contextError, setContextError] = useState(false);
 
   const layerRef = useRef(layer);
@@ -172,6 +201,12 @@ export function AtollCanvas({
   const islandSeedRef = useRef(islandSeed);
   islandSeedRef.current = islandSeed;
 
+  const islandsRef = useRef(islands);
+  islandsRef.current = islands;
+
+  const activeIslandIdRef = useRef(activeIslandId);
+  activeIslandIdRef.current = activeIslandId;
+
   const weatherBoostRef = useRef(weatherBoostUntilMs);
   weatherBoostRef.current = weatherBoostUntilMs;
 
@@ -190,6 +225,9 @@ export function AtollCanvas({
   const reducedMotionRef = useRef(reducedMotion);
   reducedMotionRef.current = reducedMotion;
 
+  const dofEnabledRef = useRef(dofEnabled);
+  dofEnabledRef.current = dofEnabled;
+
   const onTimeUpdateRef = useRef(onTimeUpdate);
   onTimeUpdateRef.current = onTimeUpdate;
 
@@ -205,23 +243,63 @@ export function AtollCanvas({
   const onTapObservatoryRef = useRef(onTapObservatory);
   onTapObservatoryRef.current = onTapObservatory;
 
+  const onFocusObservatorySatelliteRef = useRef(onFocusObservatorySatellite);
+  onFocusObservatorySatelliteRef.current = onFocusObservatorySatellite;
+
   const onInteractSubIslandRef = useRef(onInteractSubIsland);
   onInteractSubIslandRef.current = onInteractSubIsland;
 
-  const controlsRef = useRef<OrbitControls | null>(null);
-  const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
+  const onSwitchIslandFromCosmosRef = useRef(onSwitchIslandFromCosmos);
+  onSwitchIslandFromCosmosRef.current = onSwitchIslandFromCosmos;
+
+  const onCameraBandChangeRef = useRef(onCameraBandChange);
+  onCameraBandChangeRef.current = onCameraBandChange;
+
+  const cameraCtrlRef = useRef<CameraFoundationController | null>(null);
   const layersCtrlRef = useRef<LayersController | null>(null);
   const subIslandsCtrlRef = useRef<SubIslandsController | null>(null);
   const relicCtrlRef = useRef<StartingRelicController | null>(null);
-  const resetAnimRef = useRef(false);
+  const cosmicCtrlRef = useRef<CosmicSystemController | null>(null);
+  const beginCosmicSwitchRef = useRef<((islandId: string) => void) | null>(null);
   const prevFocusRef = useRef<SubIslandId | null>(focusSubIslandId);
   const prevRelicSeedRef = useRef<number>(islandSeed);
 
   useEffect(() => {
-    if (resetCameraSignal > 0) {
-      resetAnimRef.current = true;
+    cameraCtrlRef.current?.setDofEnabled(dofEnabled);
+  }, [dofEnabled]);
+
+  useEffect(() => {
+    cameraCtrlRef.current?.setReducedMotion(reducedMotion);
+  }, [reducedMotion]);
+
+  useEffect(() => {
+    if (resetCameraSignal > 0 && cameraCtrlRef.current) {
+      const subId = focusSubIslandIdRef.current;
+      const anchor = new THREE.Vector3();
+      const hasSub =
+        subId !== null &&
+        Boolean(subIslandsCtrlRef.current?.getAnchorWorldPosition(subId, anchor));
+      cameraCtrlRef.current.resetFraming({
+        subIslandAnchor: hasSub ? anchor : null,
+        immediate: reducedMotionRef.current,
+      });
     }
   }, [resetCameraSignal]);
+
+  useEffect(() => {
+    if (cosmicZoomSignal && cosmicZoomSignal.seq > 0 && cameraCtrlRef.current) {
+      cameraCtrlRef.current.zoomToBand(
+        cosmicZoomSignal.target,
+        reducedMotionRef.current,
+      );
+    }
+  }, [cosmicZoomSignal]);
+
+  useEffect(() => {
+    if (bellChimeSignal > 0 && layersCtrlRef.current) {
+      layersCtrlRef.current.triggerBellChime();
+    }
+  }, [bellChimeSignal]);
 
   useEffect(() => {
     if (relicCtrlRef.current) {
@@ -239,10 +317,15 @@ export function AtollCanvas({
   useEffect(() => {
     if (prevFocusRef.current !== focusSubIslandId) {
       prevFocusRef.current = focusSubIslandId;
-      resetAnimRef.current = true;
       if (focusSubIslandId && subIslandsCtrlRef.current) {
         subIslandsCtrlRef.current.triggerInteract(focusSubIslandId);
+        const anchor = new THREE.Vector3();
+        if (subIslandsCtrlRef.current.getAnchorWorldPosition(focusSubIslandId, anchor)) {
+          cameraCtrlRef.current?.setSubIslandFocus(anchor, reducedMotionRef.current);
+          return;
+        }
       }
+      cameraCtrlRef.current?.setSubIslandFocus(null, reducedMotionRef.current);
     }
   }, [focusSubIslandId]);
 
@@ -271,12 +354,12 @@ export function AtollCanvas({
 
     const width = container.clientWidth || window.innerWidth;
     const height = container.clientHeight || window.innerHeight;
-    const aspect = width / Math.max(1, height);
+    const dpr = isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2);
 
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.06;
-    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setPixelRatio(dpr);
     renderer.setSize(width, height);
     renderer.shadowMap.enabled = !isSoftwareGl;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -297,32 +380,18 @@ export function AtollCanvas({
     roomEnv.dispose();
     pmremGenerator.dispose();
 
-    const camera = new THREE.PerspectiveCamera(42, aspect, 0.14, 200);
-    camera.position.copy(computeInitialCameraPos(aspect));
-    cameraRef.current = camera;
-
-    const controls = new OrbitControls(camera, renderer.domElement);
-    controls.target.set(0, 0.1, 0);
-    controls.enablePan = false;
-    controls.enableDamping = !isSoftwareGl;
-    controls.dampingFactor = 0.055;
-    controls.rotateSpeed = 0.72;
-    controls.zoomSpeed = 0.92;
-    controls.minDistance = 4.0;
-    controls.maxDistance = 42.0;
-    controls.minPolarAngle = Math.PI * 0.12;
-    controls.maxPolarAngle = Math.PI * 0.64;
-    controls.touches = {
-      ONE: THREE.TOUCH.ROTATE,
-      TWO: THREE.TOUCH.DOLLY_ROTATE,
-    };
-    controls.update();
-    controlsRef.current = controls;
-
-    const cancelReset = () => {
-      resetAnimRef.current = false;
-    };
-    controls.addEventListener('start', cancelReset);
+    const cameraCtrl = createCameraFoundation({
+      renderer,
+      scene,
+      width,
+      height,
+      dpr,
+      isSoftwareGl,
+      reducedMotion: reducedMotionRef.current,
+      dofEnabled: dofEnabledRef.current,
+    });
+    cameraCtrlRef.current = cameraCtrl;
+    const camera = cameraCtrl.camera;
 
     const mats = createMaterialLibrary(isSoftwareGl);
     const sky = createSkySystem(scene, isSoftwareGl);
@@ -348,6 +417,9 @@ export function AtollCanvas({
     const subIslands = createSubIslandsSystem(scene, mats);
     subIslandsCtrlRef.current = subIslands;
 
+    const cosmic = createCosmicSystem(scene, mats, isSoftwareGl);
+    cosmicCtrlRef.current = cosmic;
+
     if (!isSoftwareGl) {
       renderer.compile(scene, camera);
     }
@@ -362,7 +434,37 @@ export function AtollCanvas({
     renderer.domElement.addEventListener('webglcontextlost', handleContextLost);
     renderer.domElement.addEventListener('webglcontextrestored', handleContextRestored);
 
-    // Raycast tap + 300ms tap-and-hold drag on Starting Relic, Observatory & Sub-Islands
+    // Smooth Cosmic -> Island switch transition state (reuses scratch vectors)
+    const switchOrbPos = new THREE.Vector3();
+    const satFocusVec = new THREE.Vector3();
+    let pendingSwitch: {
+      islandId: string;
+      phase: 'approach' | 'settle';
+      phaseElapsed: number;
+    } | null = null;
+
+    const beginCosmicSwitch = (targetIslandId: string) => {
+      if (pendingSwitch) return;
+      playUiSteerSound();
+      if (reducedMotionRef.current) {
+        onSwitchIslandFromCosmosRef.current?.(targetIslandId);
+        cameraCtrl.resetFraming({ subIslandAnchor: null, immediate: true });
+        if (switchVeilRef.current) switchVeilRef.current.style.opacity = '0';
+        return;
+      }
+      if (cosmic.getOrbWorldPosition(targetIslandId, switchOrbPos)) {
+        cameraCtrl.focusPoint(switchOrbPos, 8.8);
+      }
+      cameraCtrl.setInteractiveLock(true);
+      pendingSwitch = {
+        islandId: targetIslandId,
+        phase: 'approach',
+        phaseElapsed: 0,
+      };
+    };
+    beginCosmicSwitchRef.current = beginCosmicSwitch;
+
+    // Raycast tap + 300ms tap-and-hold drag on Starting Relic, Observatory, Sub-Islands & Cosmic Orbs
     const HOLD_DELAY_MS = 300;
     const HOLD_MOVE_TOLERANCE_PX = 10;
     const TAP_MOVE_TOLERANCE_PX = 8;
@@ -432,7 +534,6 @@ export function AtollCanvas({
     const engageRelicDrag = (pointerId: number, clientX: number, clientY: number) => {
       clearHoldCandidate();
       draggingRelicPointerId = pointerId;
-      controls.enabled = false;
       try {
         renderer.domElement.setPointerCapture(pointerId);
       } catch {
@@ -466,7 +567,6 @@ export function AtollCanvas({
       } catch {
         // Ignore release errors
       }
-      controls.enabled = true;
       startingRelicCtrl.setDragging(false);
       onRelicDragStateChangeRef.current?.(false);
       renderer.domElement.style.cursor = relicHovered ? 'pointer' : '';
@@ -489,7 +589,7 @@ export function AtollCanvas({
 
     const handlePointerDown = (e: PointerEvent) => {
       if (e.button !== 0 && e.pointerType === 'mouse') return;
-      if (draggingRelicPointerId !== null) return;
+      if (draggingRelicPointerId !== null || pendingSwitch !== null) return;
 
       // Cancel active single-touch hold if a second finger pinches/rotates
       if (holdCandidate !== null && holdCandidate.pointerId !== e.pointerId) {
@@ -502,7 +602,7 @@ export function AtollCanvas({
       lastClientX = e.clientX;
       lastClientY = e.clientY;
 
-      if (updatePointerNdc(e.clientX, e.clientY)) {
+      if (cameraCtrl.getLodState().cosmicFade < 0.35 && updatePointerNdc(e.clientX, e.clientY)) {
         raycaster.setFromCamera(pointerNdc, camera);
         const relicTarget = startingRelicCtrl.getTapTarget();
         if (raycaster.intersectObject(relicTarget, false).length > 0) {
@@ -531,18 +631,41 @@ export function AtollCanvas({
 
       if (downPointerId !== e.pointerId) return;
       downPointerId = null;
+      if (pendingSwitch !== null) return;
       if (Math.hypot(e.clientX - downX, e.clientY - downY) >= TAP_MOVE_TOLERANCE_PX) return;
       if (!updatePointerNdc(e.clientX, e.clientY)) return;
       raycaster.setFromCamera(pointerNdc, camera);
 
-      const relicTarget = startingRelicCtrl.getTapTarget();
-      if (raycaster.intersectObject(relicTarget, false).length > 0) {
-        startingRelicCtrl.triggerTap();
-        island.triggerImpulse(0.22);
-        onTapRelicRef.current?.();
-        return;
+      // 1. Cosmic Mode Interactive Orbs & Sanctuary Cradle
+      const cosmicTargets = cosmic.getInteractiveTargets();
+      if (cosmicTargets.length > 0) {
+        const cosmicHits = raycaster.intersectObjects(cosmicTargets, false);
+        if (cosmicHits.length > 0) {
+          const hitData = cosmicHits[0].object.userData;
+          if (hitData?.cosmicActiveIsland) {
+            playUiSteerSound();
+            cameraCtrl.zoomToBand('island', reducedMotionRef.current);
+            return;
+          }
+          if (typeof hitData?.cosmicIslandId === 'string' && hitData.cosmicIslandId) {
+            beginCosmicSwitch(hitData.cosmicIslandId);
+            return;
+          }
+        }
       }
 
+      // 2. Starting Relic (disabled when far in Cosmic scale so accidental taps don't fire)
+      if (cameraCtrl.getLodState().cosmicFade < 0.45) {
+        const relicTarget = startingRelicCtrl.getTapTarget();
+        if (raycaster.intersectObject(relicTarget, false).length > 0) {
+          startingRelicCtrl.triggerTap();
+          island.triggerImpulse(0.22);
+          onTapRelicRef.current?.();
+          return;
+        }
+      }
+
+      // 3. Companion Sub-Islands
       const subTargets = subIslands.getInteractiveTargets();
       if (subTargets.length > 0) {
         const subHits = raycaster.intersectObjects(subTargets, false);
@@ -556,6 +679,23 @@ export function AtollCanvas({
         }
       }
 
+      // 4. Observatory Orbital Satellite Islets (inspect up close at Archipelago / Cosmic scales)
+      const obsSatTargets = layers.getObservatorySatelliteTargets();
+      if (obsSatTargets.length > 0) {
+        const satHits = raycaster.intersectObjects(obsSatTargets, false);
+        if (satHits.length > 0) {
+          const hitObj = satHits[0].object;
+          const label = (hitObj.userData?.obsSatelliteLabel as string | undefined) ?? 'Orbital Islet';
+          hitObj.getWorldPosition(satFocusVec);
+          playUiSteerSound();
+          island.triggerImpulse(0.16);
+          cameraCtrl.focusPoint(satFocusVec, 4.35);
+          onFocusObservatorySatelliteRef.current?.(label);
+          return;
+        }
+      }
+
+      // 5. Observatory Building Toggle
       const tapTarget = layers.getObservatoryTapTarget();
       if (!tapTarget) return;
       const hits = raycaster.intersectObject(tapTarget, false);
@@ -591,13 +731,34 @@ export function AtollCanvas({
       if (!updatePointerNdc(e.clientX, e.clientY)) return;
       raycaster.setFromCamera(pointerNdc, camera);
 
-      const relicTarget = startingRelicCtrl.getTapTarget();
-      const hitRelic = raycaster.intersectObject(relicTarget, false).length > 0;
+      const curCosmicFade = cameraCtrl.getLodState().cosmicFade;
+
+      let hoveredCosmic: string | null = null;
+      let hoveredCosmicActive = false;
+      const cosmicTargets = cosmic.getInteractiveTargets();
+      if (cosmicTargets.length > 0) {
+        const cosmicHits = raycaster.intersectObjects(cosmicTargets, false);
+        if (cosmicHits.length > 0) {
+          const ud = cosmicHits[0].object.userData;
+          if (ud?.cosmicActiveIsland) {
+            hoveredCosmicActive = true;
+          } else if (typeof ud?.cosmicIslandId === 'string' && ud.cosmicIslandId) {
+            hoveredCosmic = ud.cosmicIslandId;
+          }
+        }
+      }
+      cosmic.setHoveredIsland(hoveredCosmic);
+
+      let hitRelic = false;
+      if (!hoveredCosmic && !hoveredCosmicActive && curCosmicFade < 0.45) {
+        const relicTarget = startingRelicCtrl.getTapTarget();
+        hitRelic = raycaster.intersectObject(relicTarget, false).length > 0;
+      }
       relicHovered = hitRelic;
       startingRelicCtrl.setHovered(hitRelic);
 
       let hoveredSub: SubIslandId | null = null;
-      if (!hitRelic) {
+      if (!hoveredCosmic && !hoveredCosmicActive && !hitRelic) {
         const subTargets = subIslands.getInteractiveTargets();
         if (subTargets.length > 0) {
           const subHits = raycaster.intersectObjects(subTargets, false);
@@ -608,15 +769,29 @@ export function AtollCanvas({
       }
       subIslands.setHovered(hoveredSub);
 
+      let hoveredObsSat = false;
+      if (!hoveredCosmic && !hoveredCosmicActive && !hitRelic && !hoveredSub) {
+        const obsSatTargets = layers.getObservatorySatelliteTargets();
+        if (obsSatTargets.length > 0) {
+          hoveredObsSat = raycaster.intersectObjects(obsSatTargets, false).length > 0;
+        }
+      }
+
       let obsHover = false;
-      if (!hitRelic && !hoveredSub) {
+      if (!hoveredCosmic && !hoveredCosmicActive && !hitRelic && !hoveredSub && !hoveredObsSat) {
         const tapTarget = layers.getObservatoryTapTarget();
         if (tapTarget) {
           obsHover = raycaster.intersectObject(tapTarget, false).length > 0;
         }
       }
 
-      const nextPointer = hitRelic || hoveredSub !== null || obsHover;
+      const nextPointer =
+        hoveredCosmic !== null ||
+        hoveredCosmicActive ||
+        hitRelic ||
+        hoveredSub !== null ||
+        hoveredObsSat ||
+        obsHover;
       if (nextPointer !== cursorIsPointer) {
         renderer.domElement.style.cursor = nextPointer ? 'pointer' : '';
         cursorIsPointer = nextPointer;
@@ -643,6 +818,7 @@ export function AtollCanvas({
       relicHovered = false;
       startingRelicCtrl.setHovered(false);
       subIslands.setHovered(null);
+      cosmic.setHoveredIsland(null);
       if (cursorIsPointer) {
         renderer.domElement.style.cursor = '';
         cursorIsPointer = false;
@@ -655,14 +831,16 @@ export function AtollCanvas({
     renderer.domElement.addEventListener('pointercancel', handlePointerCancel);
     renderer.domElement.addEventListener('pointerleave', handlePointerLeave);
 
+    let viewportW = width;
+    let viewportH = height;
     const handleResize = () => {
       if (!container) return;
-      const w = container.clientWidth || window.innerWidth;
-      const h = container.clientHeight || window.innerHeight;
-      camera.aspect = w / Math.max(1, h);
-      camera.updateProjectionMatrix();
-      renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
-      renderer.setSize(w, h);
+      viewportW = container.clientWidth || window.innerWidth;
+      viewportH = container.clientHeight || window.innerHeight;
+      const nextDpr = isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2);
+      renderer.setPixelRatio(nextDpr);
+      renderer.setSize(viewportW, viewportH);
+      cameraCtrl.resize(viewportW, viewportH, nextDpr);
     };
     window.addEventListener('resize', handleResize);
     const resizeObserver =
@@ -677,6 +855,7 @@ export function AtollCanvas({
     let lastPushedOverride: number | null = null;
     let cachedHours = getHoursFloat(overrideHoursRef.current);
     let lastHoursReadElapsed = -1;
+    let lastReportedBand: CameraScaleBand = cameraCtrl.getLodState().band;
 
     function afterDraw(cb: () => void) {
       const gl = renderer.getContext() as WebGL2RenderingContext;
@@ -702,9 +881,8 @@ export function AtollCanvas({
       frameId = window.setTimeout(poll, 5);
     }
 
-    const targetResetPos = new THREE.Vector3();
     const focusAnchorPos = new THREE.Vector3();
-    const targetLookPos = new THREE.Vector3();
+    const relicWorldFocusPos = new THREE.Vector3();
     const cycleSample: WeatherCycleSample = evaluateWeatherCycle({
       conditions: conditionsRef.current,
       biomeId: biomeIdRef.current,
@@ -757,6 +935,34 @@ export function AtollCanvas({
         onTimeUpdateRef.current(getTimeInfo(override));
       }
 
+      // Advance Cosmic island switch veil transition cleanly
+      if (pendingSwitch) {
+        pendingSwitch.phaseElapsed += delta;
+        if (pendingSwitch.phase === 'approach') {
+          const t = Math.min(1, pendingSwitch.phaseElapsed / 0.34);
+          if (switchVeilRef.current) {
+            switchVeilRef.current.style.opacity = (t * 0.85).toFixed(3);
+          }
+          if (t >= 1) {
+            const targetId = pendingSwitch.islandId;
+            onSwitchIslandFromCosmosRef.current?.(targetId);
+            cameraCtrl.resetFraming({ subIslandAnchor: null, immediate: true });
+            pendingSwitch.phase = 'settle';
+            pendingSwitch.phaseElapsed = 0;
+          }
+        } else {
+          const t = Math.min(1, pendingSwitch.phaseElapsed / 0.36);
+          if (switchVeilRef.current) {
+            switchVeilRef.current.style.opacity = ((1 - t) * 0.85).toFixed(3);
+          }
+          if (t >= 1) {
+            if (switchVeilRef.current) switchVeilRef.current.style.opacity = '0';
+            cameraCtrl.setInteractiveLock(false);
+            pendingSwitch = null;
+          }
+        }
+      }
+
       subIslands.update(
         layerRef.current >= 10 ? grownSubIslandsRef.current : [],
         elapsed,
@@ -768,42 +974,25 @@ export function AtollCanvas({
       const activeFocusId = focusSubIslandIdRef.current;
       const hasFocusedSub =
         activeFocusId !== null && subIslands.getAnchorWorldPosition(activeFocusId, focusAnchorPos);
-      if (hasFocusedSub) {
-        targetLookPos.set(focusAnchorPos.x, focusAnchorPos.y + 0.34, focusAnchorPos.z);
-        controls.minDistance = 2.1;
-      } else {
-        targetLookPos.set(0, 0.1, 0);
-        controls.minDistance = 4.0;
+
+      let preferredFocusDist: number | null = null;
+      if (!hasFocusedSub && (relicHovered || draggingRelicPointerId !== null || relicMenuOpenRef.current)) {
+        startingRelicCtrl.getCurrentPosition(relicWorldFocusPos);
+        relicWorldFocusPos.y += island.islandGroup.position.y + 0.32;
+        preferredFocusDist = camera.position.distanceTo(relicWorldFocusPos);
       }
 
-      controls.target.x = THREE.MathUtils.damp(controls.target.x, targetLookPos.x, 5.2, delta);
-      controls.target.y = THREE.MathUtils.damp(controls.target.y, targetLookPos.y, 5.2, delta);
-      controls.target.z = THREE.MathUtils.damp(controls.target.z, targetLookPos.z, 5.2, delta);
+      const lodState = cameraCtrl.update(delta, {
+        islandBaseY: island.islandGroup.position.y,
+        preferredFocusDist,
+        isDraggingRelic: draggingRelicPointerId !== null,
+        subIslandAnchor: hasFocusedSub ? focusAnchorPos : null,
+      });
 
-      if (resetAnimRef.current) {
-        if (hasFocusedSub) {
-          const radLen = Math.max(0.001, Math.hypot(focusAnchorPos.x, focusAnchorPos.z));
-          const ux = focusAnchorPos.x / radLen;
-          const uz = focusAnchorPos.z / radLen;
-          const framingDist = camera.aspect < 0.75 ? 5.6 : 4.55;
-          targetResetPos.set(
-            focusAnchorPos.x + ux * framingDist + uz * 1.15,
-            focusAnchorPos.y + framingDist * 0.52,
-            focusAnchorPos.z + uz * framingDist - ux * 1.15,
-          );
-        } else {
-          targetResetPos.copy(computeInitialCameraPos(camera.aspect));
-        }
-
-        camera.position.x = THREE.MathUtils.damp(camera.position.x, targetResetPos.x, 5, delta);
-        camera.position.y = THREE.MathUtils.damp(camera.position.y, targetResetPos.y, 5, delta);
-        camera.position.z = THREE.MathUtils.damp(camera.position.z, targetResetPos.z, 5, delta);
-        if (camera.position.distanceTo(targetResetPos) < 0.06) {
-          resetAnimRef.current = false;
-        }
+      if (lodState.band !== lastReportedBand) {
+        lastReportedBand = lodState.band;
+        onCameraBandChangeRef.current?.(lodState.band);
       }
-
-      controls.update();
 
       evaluateWeatherCycle(
         {
@@ -842,12 +1031,10 @@ export function AtollCanvas({
         delta,
       );
 
-      const starryTarget =
-        starryNightFxRef.current &&
+      const observatoryActive =
         layerRef.current >= 10 &&
-        selectedOptionsRef.current[10] === 'legacy_stone_observatory'
-          ? 1
-          : 0;
+        selectedOptionsRef.current[10] === 'legacy_stone_observatory';
+      const starryTarget = observatoryActive && starryNightFxRef.current ? 1 : 0;
       starryNightFactor = THREE.MathUtils.damp(starryNightFactor, starryTarget, 3.0, delta);
 
       mats.updateEnvironmentUniforms(
@@ -869,6 +1056,10 @@ export function AtollCanvas({
         reducedMotionRef.current,
         vitalityRef.current,
         starryNightFactor,
+        lodState,
+        Date.now(),
+        override,
+        conditionsRef.current,
       );
       if (holdCandidate !== null && draggingRelicPointerId === null) {
         const progress = THREE.MathUtils.clamp(
@@ -895,7 +1086,21 @@ export function AtollCanvas({
         breezeFactor,
         droughtFactor,
         biomeIdRef.current,
+        lodState,
+        camera,
       );
+      cosmic.update({
+        islands: islandsRef.current,
+        activeIslandId: activeIslandIdRef.current,
+        archipelagoFade: lodState.archipelagoFade,
+        cosmicFade: lodState.cosmicFade,
+        observatoryActive,
+        starryNightFactor,
+        elapsed,
+        delta,
+        nightAmount,
+        reducedMotion: reducedMotionRef.current,
+      });
 
       const greenFactor = layers.layerProgress[1];
       const auroraFactor = layers.layerProgress[9];
@@ -916,17 +1121,61 @@ export function AtollCanvas({
         reducedMotionRef.current,
         starryNightFactor,
         sunFactor,
+        lodState.cosmicFade,
+        observatoryActive,
       );
+
+      // Update floating sibling island labels via DOM refs (zero React re-renders)
+      const orbProjections = cosmic.projectOrbLabels(camera, viewportW, viewportH);
+      const cosmicLabelAlpha = THREE.MathUtils.smoothstep(lodState.cosmicFade, 0.28, 0.56);
+      for (let i = 0; i < MAX_COSMIC_SIBLING_ORBS; i++) {
+        const proj = orbProjections[i];
+        const btn = orbLabelBtnRefs.current[i];
+        if (!btn) continue;
+        if (!proj.visible || cosmicLabelAlpha <= 0.02 || pendingSwitch !== null) {
+          if (btn.style.display !== 'none') {
+            btn.style.display = 'none';
+          }
+          orbLabelIdsRef.current[i] = '';
+          continue;
+        }
+        if (btn.style.display !== 'flex') {
+          btn.style.display = 'flex';
+        }
+        orbLabelIdsRef.current[i] = proj.islandId;
+        btn.style.transform = `translate3d(${proj.x.toFixed(1)}px, ${proj.y.toFixed(1)}px, 0) translate(-50%, -100%)`;
+        btn.style.opacity = cosmicLabelAlpha.toFixed(3);
+        btn.style.borderColor = proj.hovered ? proj.accentHex : 'rgba(255,255,255,0.22)';
+        const sw = orbLabelSwatchRefs.current[i];
+        if (sw && sw.style.backgroundColor !== proj.accentHex) {
+          sw.style.backgroundColor = proj.accentHex;
+        }
+        const tit = orbLabelTitleRefs.current[i];
+        if (tit && tit.textContent !== proj.islandName) {
+          tit.textContent = proj.islandName;
+        }
+        const sub = orbLabelSubRefs.current[i];
+        if (sub && sub.textContent !== proj.subtitle) {
+          sub.textContent = proj.subtitle;
+        }
+      }
 
       // Update subtle GPU-composited screen-space atmospheric overlays at ~12Hz (zero React re-renders)
       if (elapsed - lastOverlayPushElapsed >= 0.08 || lastOverlayPushElapsed < 0) {
         lastOverlayPushElapsed = elapsed;
+        const weatherScreenScale =
+          1 - THREE.MathUtils.smoothstep(lodState.cosmicFade, 0.12, 0.52);
         const sunOp =
-          sunFactor * (1 - nightAmount * 0.88) * (1 - starryNightFactor) * (1 - rainFactor * 0.85) * 0.24;
+          sunFactor *
+          (1 - nightAmount * 0.88) *
+          (1 - starryNightFactor) *
+          (1 - rainFactor * 0.85) *
+          0.24 *
+          weatherScreenScale;
         const mistBreath = reducedMotionRef.current ? 1 : 0.92 + 0.08 * Math.sin(elapsed * 0.45);
-        const mistOp = mistFactor * (nightAmount > 0.5 ? 0.26 : 0.4) * mistBreath;
-        const rainOp = rainFactor * 0.34;
-        const streakOp = rainFactor * (reducedMotionRef.current ? 0.08 : 0.16);
+        const mistOp = mistFactor * (nightAmount > 0.5 ? 0.26 : 0.4) * mistBreath * weatherScreenScale;
+        const rainOp = rainFactor * 0.34 * weatherScreenScale;
+        const streakOp = rainFactor * (reducedMotionRef.current ? 0.08 : 0.16) * weatherScreenScale;
 
         if (sunOverlayRef.current) sunOverlayRef.current.style.opacity = sunOp.toFixed(3);
         if (mistOverlayRef.current) mistOverlayRef.current.style.opacity = mistOp.toFixed(3);
@@ -936,21 +1185,22 @@ export function AtollCanvas({
 
       if (elapsed - lastAudioPushElapsed >= 0.2 || lastAudioPushElapsed < 0) {
         lastAudioPushElapsed = elapsed;
-        updateWeatherAmbientAudio(mistFactor, rainFactor, true);
+        const audioCosmicScale = 1 - lodState.cosmicFade * 0.65;
+        updateWeatherAmbientAudio(mistFactor * audioCosmicScale, rainFactor * audioCosmicScale, true);
         updateRelicHumAudio(
           startingRelicRef.current,
           relicHovered,
           relicMenuOpenRef.current,
-          true,
+          lodState.cosmicFade < 0.72,
         );
       }
 
       renderer.toneMappingExposure = THREE.MathUtils.lerp(
         1.06,
         1.14,
-        Math.max(nightAmount, starryNightFactor),
+        Math.max(nightAmount, starryNightFactor, lodState.cosmicFade * 0.45),
       );
-      renderer.render(scene, camera);
+      cameraCtrl.render();
 
       if (isSoftwareGl) {
         afterDraw(tick);
@@ -985,17 +1235,18 @@ export function AtollCanvas({
       disposed = true;
       pauseWeatherAmbientAudio();
       pauseRelicHumAudio();
+      cameraCtrlRef.current = null;
       layersCtrlRef.current = null;
       subIslandsCtrlRef.current = null;
       relicCtrlRef.current = null;
+      cosmicCtrlRef.current = null;
+      beginCosmicSwitchRef.current = null;
       cancelAnimationFrame(frameId);
       clearTimeout(frameId);
       document.removeEventListener('visibilitychange', handleVisibility);
       window.removeEventListener('resize', handleResize);
       resizeObserver?.disconnect();
-      controls.removeEventListener('start', cancelReset);
       clearHoldCandidate();
-      controls.dispose();
       renderer.domElement.removeEventListener('pointerdown', handlePointerDown);
       renderer.domElement.removeEventListener('pointerup', handlePointerUp);
       renderer.domElement.removeEventListener('pointermove', handlePointerMove);
@@ -1004,6 +1255,8 @@ export function AtollCanvas({
       renderer.domElement.removeEventListener('webglcontextlost', handleContextLost);
       renderer.domElement.removeEventListener('webglcontextrestored', handleContextRestored);
 
+      cameraCtrl.dispose();
+      cosmic.dispose();
       subIslands.dispose();
       startingRelicCtrl.dispose();
       layers.dispose();
@@ -1069,6 +1322,61 @@ export function AtollCanvas({
           }}
         />
       </div>
+
+      {/* Zero-Re-Render Projected Labels for Selectable Cosmic Real-Island Orbs */}
+      <div className="pointer-events-none fixed inset-0 z-[5] overflow-hidden">
+        {Array.from({ length: MAX_COSMIC_SIBLING_ORBS }).map((_, idx) => (
+          <button
+            key={idx}
+            ref={(el) => {
+              orbLabelBtnRefs.current[idx] = el;
+            }}
+            type="button"
+            style={{ display: 'none', left: 0, top: 0, willChange: 'transform, opacity' }}
+            onClick={() => {
+              const targetId = orbLabelIdsRef.current[idx];
+              if (targetId) {
+                beginCosmicSwitchRef.current?.(targetId);
+              }
+            }}
+            className="pointer-events-auto absolute flex items-center gap-2 rounded-2xl border bg-slate-950/78 px-2.5 py-1.5 text-left text-white shadow-md transition-colors hover:bg-slate-900/90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-300"
+          >
+            <span
+              ref={(el) => {
+                orbLabelSwatchRefs.current[idx] = el;
+              }}
+              aria-hidden="true"
+              className="h-2.5 w-2.5 rounded-sm shrink-0 border border-white/25"
+            />
+            <span className="min-w-0 leading-tight">
+              <span
+                ref={(el) => {
+                  orbLabelTitleRefs.current[idx] = el;
+                }}
+                className="block font-display text-xs font-semibold truncate max-w-[132px]"
+              />
+              <span
+                ref={(el) => {
+                  orbLabelSubRefs.current[idx] = el;
+                }}
+                className="block text-[10px] text-slate-300 truncate max-w-[132px] tabular-nums"
+              />
+            </span>
+          </button>
+        ))}
+      </div>
+
+      {/* Serene Pastel Veil During Cosmic -> Island Transition */}
+      <div
+        ref={switchVeilRef}
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 z-10 opacity-0"
+        style={{
+          background:
+            'radial-gradient(circle at 50% 50%, rgba(236, 230, 250, 0.92) 0%, rgba(196, 206, 240, 0.96) 100%)',
+        }}
+      />
+
       {contextError && (
         <div
           role="alert"

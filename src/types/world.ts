@@ -48,12 +48,25 @@ export type VillageBuildId =
   | 'stable'
   | 'market_stall'
   | 'reed_docks'
-  | 'herb_gardens';
+  | 'herb_gardens'
+  | 'bell_tower'
+  | 'moss_library'
+  | 'tide_gate';
 
 export interface VillageBuildDef {
   id: VillageBuildId;
   name: string;
   subtitle: string;
+  effectNote?: string;
+}
+
+export interface MoonTideInfo {
+  phaseFraction: number; // 0 = New Moon, 0.5 = Full Moon
+  phaseName: string;
+  illumination: number; // 0..1
+  tideLevel: number; // 0..1 water height inside tidal basin
+  tideStateLabel: 'Low Tide' | 'Rising Tide' | 'High Tide' | 'Ebbing Tide';
+  isSpringTide: boolean;
 }
 
 export type SubIslandId =

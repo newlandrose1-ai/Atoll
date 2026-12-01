@@ -1,7 +1,7 @@
 import {
   getDefaultVillageBuilds,
+  getMaxSubIslands,
   getOptionById,
-  MAX_SUB_ISLANDS,
   MILESTONE_CATALOG,
   STARTING_RELIC_CATALOG,
   SUB_ISLAND_CATALOG,
@@ -166,12 +166,14 @@ function sanitizeSubIslands(
   rawSubs: unknown,
   unlockedLayer: LayerSlot,
   maxLayerThrivingMs: number,
+  selectedOptions: Partial<Record<LayerSlot, string>>,
 ): SubIslandId[] {
   if (unlockedLayer < 10 || maxLayerThrivingMs < SUB_ISLAND_UNLOCK_MS || !Array.isArray(rawSubs)) {
     return [];
   }
+  const maxAllowed = getMaxSubIslands({ unlockedLayer, selectedOptions });
   const out: SubIslandId[] = [];
-  for (let i = 0; i < rawSubs.length && out.length < MAX_SUB_ISLANDS; i++) {
+  for (let i = 0; i < rawSubs.length && out.length < maxAllowed; i++) {
     const id = rawSubs[i];
     if (
       typeof id === 'string' &&
@@ -250,6 +252,7 @@ function sanitizeIsland(
     raw.grownSubIslands,
     unlockedLayer,
     maxLayerThrivingMs,
+    selectedOptions,
   );
 
   const tendCharges =

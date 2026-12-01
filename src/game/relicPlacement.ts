@@ -166,6 +166,9 @@ const VILLAGE_OBSTACLES: Record<VillageBuildId, ReadonlyArray<readonly [number, 
     [-2.75, 0.42, 0.42],
     [-2.35, -0.38, 0.42],
   ],
+  bell_tower: [[0.42, -2.96, 0.56]],
+  moss_library: [[-2.15, 3.78, 0.64]],
+  tide_gate: [[2.18, 3.08, 0.64]],
 };
 
 function pushOutOfDisk(
@@ -282,12 +285,12 @@ export function resolveRelicPosition(
     }
   }
 
-  // Layer 10 Monument Sanctuary + Windmill Farms/Springhead
-  const hasWindmill = ctx.layer >= 10 && ctx.monumentOptionId === 'legacy_windmill';
+  // Layer 10 Monument Sanctuary + Windmill Farmlands/Creek
+  const hasWindmill = ctx.layer >= 10 && ctx.monumentOptionId === 'legacy_windmill_festival';
   if (ctx.layer >= 10) {
-    disks.push([-2.75, -2.05, 1.05]);
+    disks.push([-2.75, -2.05, 1.08]);
     if (hasWindmill) {
-      disks.push([-2.85, 2.75, 0.72], [0.35, 3.85, 0.72], [-1.82, -1.25, 0.32]);
+      disks.push([-2.72, 2.65, 0.78], [0.32, 3.65, 0.78], [-1.85, -1.28, 0.36]);
     }
   }
 
@@ -317,11 +320,20 @@ export function resolveRelicPosition(
       [x, z] = pushOutOfSegment(
         x,
         z,
-        -1.82,
-        -1.25,
-        1.45,
-        0.8,
-        0.26 + RELIC_CLEARANCE_RADIUS,
+        -1.85,
+        -1.28,
+        -0.38,
+        -0.18,
+        0.32 + RELIC_CLEARANCE_RADIUS,
+      );
+      [x, z] = pushOutOfSegment(
+        x,
+        z,
+        -0.38,
+        -0.18,
+        1.32,
+        0.72,
+        0.32 + RELIC_CLEARANCE_RADIUS,
       );
     }
   }

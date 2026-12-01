@@ -8,6 +8,7 @@ import {
   CLOUD_FUNGAL_COLOR,
   CLOUD_RAIN_COLOR,
 } from './materials';
+import { CameraLodState } from './cameraFoundation';
 import {
   _colorA,
   _colorB,
@@ -40,6 +41,8 @@ export interface IslandBase {
     breezeFactor: number,
     droughtFactor: number,
     biomeId: BiomeId | null,
+    lodState?: CameraLodState,
+    camera?: THREE.Camera,
   ) => void;
   dispose: () => void;
 }
@@ -53,7 +56,7 @@ interface CloudActor {
 }
 
 interface FloatingPebble {
-  mesh: THREE.Object3D;
+  mesh: THREE.LOD;
   baseY: number;
   phase: number;
   spinSpeed: number;
@@ -328,10 +331,11 @@ export function createIslandBase(
   }
   islandGroup.add(mergeGroupByMaterial(rockRaw, trackGeo));
 
-  // Hovering satellite rock islets & tumbling pebbles around the expanded island
+  // Hovering satellite rock islets & tumbling pebbles around the expanded island (wrapped in THREE.LOD)
   const floatingPebbles: FloatingPebble[] = [];
   const isletBaseGeo = trackGeo(new THREE.ConeGeometry(0.62, 0.92, 7));
   const isletCapGeo = trackGeo(new THREE.CylinderGeometry(0.64, 0.58, 0.16, 7));
+  const isletLowGeo = trackGeo(new THREE.OctahedronGeometry(0.56, 0));
 
   const isletSpecs = [
     { x: -8.15, y: -0.68, z: 3.35, s: 1.05, spin: 0.03 },
@@ -339,24 +343,39 @@ export function createIslandBase(
     { x: -2.85, y: -1.6, z: -7.95, s: 0.76, spin: 0.02 },
   ];
   isletSpecs.forEach((islet, idx) => {
-    const grp = new THREE.Group();
+    const lod = new THREE.LOD();
+
+    // High detail tier (Terrain & Island views)
+    const highGrp = new THREE.Group();
     const rock = new THREE.Mesh(isletBaseGeo, mats.rockPrimary);
     rock.rotation.x = Math.PI;
     rock.position.y = -0.46;
     rock.receiveShadow = true;
-    grp.add(rock);
+    highGrp.add(rock);
 
     const cap = new THREE.Mesh(isletCapGeo, mats.grass);
     cap.position.y = 0.04;
     cap.receiveShadow = true;
-    grp.add(cap);
+    highGrp.add(cap);
 
-    grp.position.set(islet.x, islet.y, islet.z);
-    grp.scale.setScalar(islet.s);
-    grp.rotation.y = idx * 1.3;
-    islandGroup.add(grp);
+    // Simplified silhouette tier (Macro edge)
+    const lowRock = new THREE.Mesh(isletLowGeo, mats.rockPrimary);
+    lowRock.position.y = -0.18;
+    lowRock.scale.set(1.05, 0.75, 1.05);
+
+    // Far horizon cull tier
+    const cullEmpty = new THREE.Group();
+
+    lod.addLevel(highGrp, 0);
+    lod.addLevel(lowRock, 23);
+    lod.addLevel(cullEmpty, 37);
+
+    lod.position.set(islet.x, islet.y, islet.z);
+    lod.scale.setScalar(islet.s);
+    lod.rotation.y = idx * 1.3;
+    islandGroup.add(lod);
     floatingPebbles.push({
-      mesh: grp,
+      mesh: lod,
       baseY: islet.y,
       phase: idx * 1.9,
       spinSpeed: islet.spin,
@@ -466,9 +485,11 @@ export function createIslandBase(
     breezeFactor: number,
     droughtFactor: number,
     biomeId: BiomeId | null,
+    lodState?: CameraLodState,
+    camera?: THREE.Camera,
   ) => {
     const dt = Math.min(delta, 0.05);
-    const amp = reducedMotion ? 0.2 : 1.0;
+    const amp = reducedMotion ? 0 : 1.0;
     const windBoost = 1 + rainFactor * 1.05 + breezeFactor * 1.35;
 
     if (reducedMotion) {
@@ -502,26 +523,37 @@ export function createIslandBase(
     if (biomeId === 'volcanic_ashland') _colorA.lerp(CLOUD_ASHLAND_COLOR, 0.55);
     else if (biomeId === 'fungal_hollow') _colorA.lerp(CLOUD_FUNGAL_COLOR, 0.5);
 
+    const cloudCosmicAlpha =
+      1 - THREE.MathUtils.smoothstep(lodState?.cosmicFade ?? 0, 0.08, 0.48);
+    cloudsGroup.visible = cloudCosmicAlpha > 0.02;
+
     _colorB.copy(_colorA).lerp(CLOUD_DROUGHT_COLOR, droughtFactor);
     _colorB.lerp(CLOUD_RAIN_COLOR, rainFactor);
     mats.cloud.color.copy(_colorB);
-    mats.cloud.opacity = THREE.MathUtils.lerp(0.9, 0.55, droughtFactor * 0.7);
+    mats.cloud.opacity = THREE.MathUtils.lerp(0.9, 0.55, droughtFactor * 0.7) * cloudCosmicAlpha;
 
-    islandGroup.position.y = Math.sin(elapsed * 0.82) * 0.12 * amp + springY;
+    islandGroup.position.y = reducedMotion ? 0 : Math.sin(elapsed * 0.82) * 0.12 + springY;
     islandGroup.rotation.x = tiltX;
-    islandGroup.rotation.z = Math.sin(elapsed * 0.4) * 0.01 * amp + tiltZ;
+    islandGroup.rotation.z = reducedMotion ? 0 : Math.sin(elapsed * 0.4) * 0.01 + tiltZ;
 
-    // Subtle secondary float on satellite mini-islets
+    // Secondary float & THREE.LOD tiering on satellite mini-islets
     for (let i = 0; i < floatingPebbles.length; i++) {
       const fp = floatingPebbles[i];
-      fp.mesh.position.y = fp.baseY + Math.sin(elapsed * 1.1 + fp.phase) * 0.11 * amp;
+      fp.mesh.position.y = fp.baseY + (reducedMotion ? 0 : Math.sin(elapsed * 1.1 + fp.phase) * 0.11);
       fp.mesh.rotation.y += delta * fp.spinSpeed * amp;
+      if (camera) {
+        fp.mesh.update(camera);
+      }
     }
 
-    // Batched floating underside pebbles (1 InstancedMesh draw call)
-    for (let i = 0; i < pebbleSpecs.length; i++) {
+    // Batched floating underside pebbles (1 InstancedMesh draw call, density-scaled by camera LOD)
+    const activePebbleCount = lodState
+      ? Math.max(2, Math.round(pebbleSpecs.length * lodState.particleDensity))
+      : pebbleSpecs.length;
+    pebbleInstances.count = activePebbleCount;
+    for (let i = 0; i < activePebbleCount; i++) {
       const ps = pebbleSpecs[i];
-      const py = ps.baseY + Math.sin(elapsed * 1.1 + ps.phase) * 0.11 * amp;
+      const py = ps.baseY + (reducedMotion ? 0 : Math.sin(elapsed * 1.1 + ps.phase) * 0.11);
       pebbleEuler.set(ps.rotX, ps.rotY + elapsed * 0.12 * amp, ps.rotZ);
       _quatA.setFromEuler(pebbleEuler);
       _vec3A.set(ps.x, py, ps.z);
@@ -531,13 +563,15 @@ export function createIslandBase(
     }
     pebbleInstances.instanceMatrix.needsUpdate = true;
 
-    // Drifting clouds
-    for (let i = 0; i < clouds.length; i++) {
-      const c = clouds[i];
-      c.mesh.position.x += c.speed * windBoost * delta * amp;
-      c.mesh.position.y = c.baseY + Math.sin(elapsed * 0.55 + c.bobPhase) * 0.14 * amp;
-      if (c.mesh.position.x > c.orbitLimit) {
-        c.mesh.position.x = -c.orbitLimit;
+    // Drifting clouds (skip drift when faded in cosmic scale)
+    if (cloudsGroup.visible) {
+      for (let i = 0; i < clouds.length; i++) {
+        const c = clouds[i];
+        c.mesh.position.x += c.speed * windBoost * delta * amp;
+        c.mesh.position.y = c.baseY + (reducedMotion ? 0 : Math.sin(elapsed * 0.55 + c.bobPhase) * 0.14);
+        if (c.mesh.position.x > c.orbitLimit) {
+          c.mesh.position.x = -c.orbitLimit;
+        }
       }
     }
   };

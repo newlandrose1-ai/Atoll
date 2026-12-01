@@ -209,6 +209,14 @@ const STARRY_FX_ZENITH = new THREE.Color('#0c122e');
 const STARRY_FX_HORIZON = new THREE.Color('#1d2b5c');
 const STARRY_FX_NADIR = new THREE.Color('#0c1026');
 
+const COSMIC_ZENITH_DAY = new THREE.Color('#475285');
+const COSMIC_HORIZON_DAY = new THREE.Color('#c8bfe3');
+const COSMIC_NADIR_DAY = new THREE.Color('#6670a1');
+
+const COSMIC_ZENITH_NIGHT = new THREE.Color('#1c244a');
+const COSMIC_HORIZON_NIGHT = new THREE.Color('#424a7d');
+const COSMIC_NADIR_NIGHT = new THREE.Color('#232b54');
+
 export interface SkySystem {
   group: THREE.Group;
   keyLight: THREE.DirectionalLight;
@@ -233,6 +241,8 @@ export interface SkySystem {
     reducedMotion: boolean,
     starryNightFactor?: number,
     sunFactor?: number,
+    cosmicFade?: number,
+    observatoryActive?: boolean,
   ) => void;
   dispose: () => void;
 }
@@ -247,7 +257,7 @@ export function createSkySystem(scene: THREE.Scene, _isSoftwareGl: boolean): Sky
     uHorizon: { value: new THREE.Color('#dff0fa') },
     uNadir: { value: new THREE.Color('#c5dfef') },
   };
-  const skyGeo = new THREE.SphereGeometry(72, 32, 24);
+  const skyGeo = new THREE.SphereGeometry(280, 32, 24);
   geometries.push(skyGeo);
 
   const skyMat = new THREE.ShaderMaterial({
@@ -329,8 +339,8 @@ export function createSkySystem(scene: THREE.Scene, _isSoftwareGl: boolean): Sky
   moonMesh.add(moonHaloMesh);
   group.add(moonMesh);
 
-  const starCount = 96;
-  const starGeo = new THREE.SphereGeometry(0.11, 6, 6);
+  const starCount = 128;
+  const starGeo = new THREE.SphereGeometry(0.28, 6, 6);
   const starMat = new THREE.MeshBasicMaterial({
     color: '#f8f9ff',
     transparent: true,
@@ -346,14 +356,14 @@ export function createSkySystem(scene: THREE.Scene, _isSoftwareGl: boolean): Sky
   const dummy = new THREE.Object3D();
   for (let i = 0; i < starCount; i++) {
     const theta = rng() * Math.PI * 2;
-    const phi = rng() * Math.PI * 0.44;
-    const r = 56 + rng() * 6;
+    const phi = rng() * Math.PI * 0.85;
+    const r = 195 + rng() * 24;
     dummy.position.set(
       r * Math.sin(phi) * Math.cos(theta),
       r * Math.cos(phi),
       r * Math.sin(phi) * Math.sin(theta),
     );
-    const s = 0.55 + rng() * 1.1;
+    const s = 0.6 + rng() * 1.15;
     dummy.scale.setScalar(s);
     dummy.updateMatrix();
     stars.setMatrixAt(i, dummy.matrix);
@@ -364,7 +374,7 @@ export function createSkySystem(scene: THREE.Scene, _isSoftwareGl: boolean): Sky
 
   // Observatory Starry Night FX: 220 twinkling high-density celestial stars (1 InstancedMesh draw call)
   const starryFxCount = 220;
-  const starryFxGeo = new THREE.OctahedronGeometry(0.14, 0);
+  const starryFxGeo = new THREE.OctahedronGeometry(0.32, 0);
   const starryFxMat = new THREE.MeshBasicMaterial({
     color: '#ffffff',
     transparent: true,
@@ -389,12 +399,12 @@ export function createSkySystem(scene: THREE.Scene, _isSoftwareGl: boolean): Sky
   const starryPalette = ['#ffffff', '#ffe5a3', '#a8d4ff', '#d8bfff', '#fff5d6'];
   for (let i = 0; i < starryFxCount; i++) {
     const theta = rng() * Math.PI * 2;
-    const phi = rng() * Math.PI * 0.56;
-    const r = 46 + rng() * 14;
+    const phi = rng() * Math.PI * 0.72;
+    const r = 165 + rng() * 34;
     const sx = r * Math.sin(phi) * Math.cos(theta);
-    const sy = r * Math.cos(phi) - 3;
+    const sy = r * Math.cos(phi) - 6;
     const sz = r * Math.sin(phi) * Math.sin(theta);
-    const sc = 0.55 + rng() * 1.35;
+    const sc = 0.65 + rng() * 1.4;
     starryFxSpecs.push({
       x: sx,
       y: sy,
@@ -668,10 +678,15 @@ export function createSkySystem(scene: THREE.Scene, _isSoftwareGl: boolean): Sky
     reducedMotion: boolean,
     starryNightFactor = 0,
     sunFactor = 0,
+    cosmicFade = 0,
+    observatoryActive = false,
   ) => {
     const dt = Math.min(delta, 0.08);
-    const animAmp = reducedMotion ? 0.2 : 1.0;
+    const animAmp = reducedMotion ? 0 : 1.0;
     const starryMix = THREE.MathUtils.clamp(starryNightFactor, 0, 1);
+    const obsNightBoost = observatoryActive ? nightAmount * (1 - rainFactor * 0.85) * 0.44 : 0;
+    const starFxStrength = Math.max(starryMix, obsNightBoost);
+    const cosmicMix = THREE.MathUtils.clamp(cosmicFade, 0, 1);
     const sunMix = THREE.MathUtils.clamp(sunFactor, 0, 1) * (1 - nightAmount * 0.85);
 
     let s0 = SKY_STOPS[0];
@@ -687,7 +702,7 @@ export function createSkySystem(scene: THREE.Scene, _isSoftwareGl: boolean): Sky
     const dullMix = 1 - THREE.MathUtils.clamp(greenFactor, 0, 1);
     const dayTint = 1 - nightAmount;
 
-    // Zenith (subtle biome sky identity in daylight, shifting deep indigo on Starry Night FX)
+    // Zenith (subtle biome sky identity in daylight, shifting deep indigo on Starry Night FX, soft twilight pastel in Cosmic)
     _colorA.copy(s0.zenith).lerp(s1.zenith, t);
     if (biomeId === 'coastal_marsh') _colorA.lerp(MARSH_ZENITH_TINT, 0.24 * dayTint);
     else if (biomeId === 'volcanic_ashland') _colorA.lerp(ASHLAND_ZENITH_TINT, 0.34 * dayTint);
@@ -700,6 +715,10 @@ export function createSkySystem(scene: THREE.Scene, _isSoftwareGl: boolean): Sky
     _colorC.lerp(SPORE_ZENITH, sporeFactor * 0.55);
     _colorC.lerp(RAIN_ZENITH, rainFactor * 0.78);
     _colorC.lerp(STARRY_FX_ZENITH, starryMix * 0.92);
+    if (cosmicMix > 0.005) {
+      _colorB.copy(COSMIC_ZENITH_DAY).lerp(COSMIC_ZENITH_NIGHT, nightAmount);
+      _colorC.lerp(_colorB, cosmicMix * 0.9);
+    }
     skyUniforms.uZenith.value.copy(_colorC);
 
     // Horizon (stronger biome atmospheric signature)
@@ -720,6 +739,10 @@ export function createSkySystem(scene: THREE.Scene, _isSoftwareGl: boolean): Sky
     _colorC.lerp(SPORE_HORIZON, sporeFactor * 0.5);
     _colorC.lerp(RAIN_HORIZON, rainFactor * 0.78);
     _colorC.lerp(STARRY_FX_HORIZON, starryMix * 0.88);
+    if (cosmicMix > 0.005) {
+      _colorB.copy(COSMIC_HORIZON_DAY).lerp(COSMIC_HORIZON_NIGHT, nightAmount);
+      _colorC.lerp(_colorB, cosmicMix * 0.9);
+    }
     skyUniforms.uHorizon.value.copy(_colorC);
 
     // Nadir
@@ -735,6 +758,10 @@ export function createSkySystem(scene: THREE.Scene, _isSoftwareGl: boolean): Sky
     _colorC.lerp(SPORE_NADIR, sporeFactor * 0.5);
     _colorC.lerp(RAIN_NADIR, rainFactor * 0.78);
     _colorC.lerp(STARRY_FX_NADIR, starryMix * 0.9);
+    if (cosmicMix > 0.005) {
+      _colorB.copy(COSMIC_NADIR_DAY).lerp(COSMIC_NADIR_NIGHT, nightAmount);
+      _colorC.lerp(_colorB, cosmicMix * 0.92);
+    }
     skyUniforms.uNadir.value.copy(_colorC);
 
     fog.color.copy(skyUniforms.uHorizon.value);
@@ -746,7 +773,8 @@ export function createSkySystem(scene: THREE.Scene, _isSoftwareGl: boolean): Sky
         droughtFactor * 0.005 +
         ashFactor * 0.0065 +
         sporeFactor * 0.0055) *
-      (1 - starryMix * 0.35);
+      (1 - starryMix * 0.35) *
+      (1 - cosmicMix * 0.88);
 
     keyLight.color.copy(s0.keyColor).lerp(s1.keyColor, t);
     keyLight.color.lerp(DROUGHT_KEY_COLOR, droughtFactor * 0.65);
@@ -784,17 +812,19 @@ export function createSkySystem(scene: THREE.Scene, _isSoftwareGl: boolean): Sky
     );
 
     const sunAngle = ((hoursFloat - 6) / 12) * Math.PI;
-    const orbitR = 44;
+    const orbitR = 145;
     const sunX = -Math.cos(sunAngle) * orbitR;
     const sunY = Math.sin(sunAngle) * orbitR * 0.85;
-    sunMesh.position.set(sunX, sunY, -18);
+    sunMesh.position.set(sunX, sunY, -46);
+    sunMesh.scale.setScalar(2.6);
     const celestialRainFade = 1 - THREE.MathUtils.smoothstep(rainFactor, 0.2, 0.82);
-    const sunAltFade = THREE.MathUtils.smoothstep(sunY, -6, 2.5);
+    const sunAltFade = THREE.MathUtils.smoothstep(sunY, -16, 8);
     const sunAlpha =
       sunAltFade *
       THREE.MathUtils.clamp((greenFactor - 0.12) / 0.25, 0, 1) *
       celestialRainFade *
-      (1 - starryMix * 0.92);
+      (1 - starryMix * 0.92) *
+      (1 - cosmicMix * 0.45);
     sunMat.opacity = sunAlpha;
     sunHaloMat.opacity = (0.24 + sunMix * 0.09) * sunAlpha;
     sunMesh.visible = sunAlpha > 0.015;
@@ -802,9 +832,13 @@ export function createSkySystem(scene: THREE.Scene, _isSoftwareGl: boolean): Sky
     const moonAngle = sunAngle + Math.PI;
     const moonX = -Math.cos(moonAngle) * orbitR;
     const moonY = Math.sin(moonAngle) * orbitR * 0.85;
-    moonMesh.position.set(moonX, moonY, -20);
-    const moonAltFade = THREE.MathUtils.smoothstep(moonY, -6, 2.5);
-    const moonAlpha = Math.max(moonAltFade, starryMix * 0.78) * celestialRainFade;
+    moonMesh.position.set(moonX, moonY, -52);
+    moonMesh.scale.setScalar(2.6);
+    const moonAltFade = THREE.MathUtils.smoothstep(moonY, -16, 8);
+    const moonAlpha =
+      Math.max(moonAltFade, starryMix * 0.78) *
+      celestialRainFade *
+      (1 - cosmicMix * 0.45);
     moonMat.opacity = moonAlpha;
     moonHaloMat.opacity = (0.2 + starryMix * 0.14) * moonAlpha;
     moonMesh.visible = moonAlpha > 0.015;
@@ -821,22 +855,22 @@ export function createSkySystem(scene: THREE.Scene, _isSoftwareGl: boolean): Sky
       Math.max(0, (nightAmount - 0.15) / 0.85) *
       (1 - dullMix * 0.75) *
       (1 - rainFactor * 0.9) *
-      0.85;
-    starMat.opacity = Math.max(baseStarOpacity, starryMix * 0.94);
+      (observatoryActive ? 0.96 : 0.85);
+    starMat.opacity = Math.max(baseStarOpacity, starryMix * 0.94, cosmicMix * 0.76);
     stars.visible = starMat.opacity > 0.02;
-    stars.rotation.y = elapsed * (0.004 + starryMix * 0.008);
+    stars.rotation.y = elapsed * (0.004 + starryMix * 0.008) * animAmp;
 
-    starryFxStars.visible = starryMix > 0.015 && rainFactor < 0.88;
+    starryFxStars.visible = starFxStrength > 0.015 && rainFactor < 0.88;
     if (starryFxStars.visible) {
-      starryFxMat.opacity = starryMix * (1 - rainFactor * 0.75) * 0.95;
-      starryFxStars.rotation.y = elapsed * 0.014;
+      starryFxMat.opacity = starFxStrength * (1 - rainFactor * 0.75) * 0.95;
+      starryFxStars.rotation.y = elapsed * (0.01 + starryMix * 0.006) * animAmp;
       _quatA.identity();
       for (let i = 0; i < starryFxCount; i++) {
         const sp = starryFxSpecs[i];
         const twinkle =
           sp.scale *
           (0.62 + 0.58 * Math.sin(elapsed * sp.speed * animAmp + sp.phase)) *
-          (0.45 + 0.55 * starryMix);
+          (0.42 + 0.58 * starFxStrength);
         _vec3A.set(sp.x, sp.y, sp.z);
         _vec3B.set(twinkle, twinkle, twinkle);
         _mat4A.compose(_vec3A, _quatA, _vec3B);
@@ -845,9 +879,14 @@ export function createSkySystem(scene: THREE.Scene, _isSoftwareGl: boolean): Sky
       starryFxStars.instanceMatrix.needsUpdate = true;
     }
 
+    const obsShootFloor = observatoryActive ? nightAmount * 0.52 : 0;
     const shootAllowed =
-      !reducedMotion && rainFactor < 0.4 && (starryMix > 0.25 || nightAmount > 0.68);
-    const shootEnvelope = Math.max(starryMix, (nightAmount - 0.68) / 0.32) * (1 - rainFactor * 1.4);
+      !reducedMotion &&
+      rainFactor < 0.4 &&
+      (starryMix > 0.25 || nightAmount > 0.68 || obsShootFloor > 0.28 || cosmicMix > 0.65);
+    const shootEnvelope =
+      Math.max(starryMix, obsShootFloor, (nightAmount - 0.68) / 0.32, cosmicMix * 0.65) *
+      (1 - rainFactor * 1.4);
     for (let i = 0; i < shootingStars.length; i++) {
       const sh = shootingStars[i];
       if (!shootAllowed) {
@@ -868,7 +907,9 @@ export function createSkySystem(scene: THREE.Scene, _isSoftwareGl: boolean): Sky
       }
     }
 
-    auroraGroup.visible = auroraFactor > 0.01 && rainFactor < 0.85;
+    const localWeatherScale = 1 - THREE.MathUtils.smoothstep(cosmicMix, 0.12, 0.62);
+
+    auroraGroup.visible = auroraFactor > 0.01 && rainFactor < 0.85 && localWeatherScale > 0.03;
     if (auroraGroup.visible) {
       if (cachedAuroraBiome !== biomeId) {
         cachedAuroraBiome = biomeId;
@@ -896,21 +937,21 @@ export function createSkySystem(scene: THREE.Scene, _isSoftwareGl: boolean): Sky
       const timeGlow =
         Math.max(THREE.MathUtils.lerp(0.24, 0.82, nightAmount), starryMix * 0.92) *
         (1 - rainFactor);
-      const nextOpacity = auroraFactor * timeGlow;
+      const nextOpacity = auroraFactor * timeGlow * localWeatherScale;
       for (let i = 0; i < auroraUniformsList.length; i++) {
-        auroraUniformsList[i].uTime.value = elapsed;
+        auroraUniformsList[i].uTime.value = elapsed * animAmp;
         auroraUniformsList[i].uOpacity.value = nextOpacity;
       }
     }
 
-    rainMesh.visible = rainFactor > 0.02;
+    rainMesh.visible = rainFactor > 0.02 && localWeatherScale > 0.04;
     if (rainMesh.visible) {
       const activeDropCount = Math.max(
         28,
         Math.min(rainCount, Math.round(rainCount * (0.22 + rainFactor * 0.78))),
       );
       rainMesh.count = activeDropCount;
-      rainMat.opacity = rainFactor * 0.48;
+      rainMat.opacity = rainFactor * 0.48 * localWeatherScale;
       const rainScaleY = 0.82 + rainFactor * 0.38;
       for (let i = 0; i < activeDropCount; i++) {
         const drop = rainDrops[i];
@@ -930,7 +971,7 @@ export function createSkySystem(scene: THREE.Scene, _isSoftwareGl: boolean): Sky
 
     const dustStrength = droughtFactor * 0.55;
     const moteStrength = Math.max(ashFactor, sporeFactor, dustStrength);
-    moteMesh.visible = moteStrength > 0.03;
+    moteMesh.visible = moteStrength > 0.03 && localWeatherScale > 0.04;
     if (moteMesh.visible) {
       const nextMode: 'ash' | 'spore' | 'dust' =
         ashFactor >= sporeFactor && ashFactor >= dustStrength
@@ -944,7 +985,7 @@ export function createSkySystem(scene: THREE.Scene, _isSoftwareGl: boolean): Sky
           nextMode === 'ash' ? ASH_MOTE_COLOR : nextMode === 'spore' ? SPORE_MOTE_COLOR : DUST_MOTE_COLOR,
         );
       }
-      moteMat.opacity = moteStrength * (nextMode === 'dust' ? 0.52 : 0.74);
+      moteMat.opacity = moteStrength * (nextMode === 'dust' ? 0.52 : 0.74) * localWeatherScale;
       _quatA.identity();
       for (let i = 0; i < moteCount; i++) {
         const m = motes[i];
@@ -966,14 +1007,14 @@ export function createSkySystem(scene: THREE.Scene, _isSoftwareGl: boolean): Sky
     }
 
     const windStrength = Math.max(breezeFactor, mistFactor * 0.88);
-    windMesh.visible = windStrength > 0.03;
+    windMesh.visible = windStrength > 0.03 && localWeatherScale > 0.04;
     if (windMesh.visible) {
       const windMode: 'breeze' | 'mist' = breezeFactor >= mistFactor * 0.9 ? 'breeze' : 'mist';
       if (cachedWindMode !== windMode) {
         cachedWindMode = windMode;
         windMat.color.copy(windMode === 'breeze' ? BREEZE_STREAK_COLOR : MIST_WISP_COLOR);
       }
-      windMat.opacity = windMode === 'breeze' ? breezeFactor * 0.34 : mistFactor * 0.24;
+      windMat.opacity = (windMode === 'breeze' ? breezeFactor * 0.34 : mistFactor * 0.24) * localWeatherScale;
       _quatA.identity();
       const speedMult = windMode === 'breeze' ? 1.85 : 0.42;
       for (let i = 0; i < windCount; i++) {

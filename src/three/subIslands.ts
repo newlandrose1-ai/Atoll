@@ -333,7 +333,7 @@ export function createSubIslandsSystem(
       let flowPhase = 0;
       updateVisual = (_elapsed, delta, hover, impulse, nightAmount, reducedMotion) => {
         const speedBoost = 1 + hover * 0.45 + impulse * 1.4;
-        flowPhase += (reducedMotion ? 0.04 : 0.24) * delta * speedBoost;
+        flowPhase += (reducedMotion ? 0 : 0.24) * delta * speedBoost;
         for (let b = 0; b < beads.length; b++) {
           sampleImpossibleRiverPoint(flowPhase + b / beads.length, _tmpVec);
           beads[b].position.copy(_tmpVec);
@@ -497,7 +497,7 @@ export function createSubIslandsSystem(
 
       let walkPhase = 0.6;
       updateVisual = (elapsed, delta, hover, impulse, nightAmount, reducedMotion) => {
-        const speed = reducedMotion ? 0.12 : 0.62 + hover * 0.25 + impulse * 0.95;
+        const speed = reducedMotion ? 0 : 0.62 + hover * 0.25 + impulse * 0.95;
         walkPhase += delta * speed;
 
         // Cinder drake walks an organic figure-8 loop around the caldera edge
@@ -529,7 +529,7 @@ export function createSubIslandsSystem(
         calderaHalo.scale.set(hs, hs, 1);
 
         for (let e = 0; e < embers.length; e++) {
-          const u = ((elapsed * (reducedMotion ? 0.06 : 0.28 + impulse * 0.22) + e / embers.length) % 1);
+          const u = reducedMotion ? e / embers.length : ((elapsed * (0.28 + impulse * 0.22) + e / embers.length) % 1);
           const a = e * 1.15 + elapsed * 0.6;
           const r = 0.14 + u * 0.28;
           embers[e].position.set(Math.cos(a) * r, 0.3 + u * (0.85 + impulse * 0.45), Math.sin(a) * r);
@@ -657,14 +657,14 @@ export function createSubIslandsSystem(
         const targetGlow = Math.min(1, hover * 0.92 + impulse * 1.15);
         activeGlow = THREE.MathUtils.damp(activeGlow, targetGlow, hover > 0 || impulse > 0 ? 9 : 2.2, delta);
 
-        const spinSpeed = reducedMotion ? 0.15 : 0.45 + activeGlow * 1.65;
+        const spinSpeed = reducedMotion ? 0 : 0.45 + activeGlow * 1.65;
         spinAngle += delta * spinSpeed;
 
         monolithGroup.position.y =
           0.72 + activeGlow * 0.16 + (reducedMotion ? 0 : Math.sin(elapsed * 2.1) * 0.055);
         monolithGroup.rotation.y = spinAngle * 0.55;
         orbitRing.rotation.z = spinAngle;
-        orbitRing.rotation.y = elapsed * 0.35;
+        orbitRing.rotation.y = reducedMotion ? 0 : elapsed * 0.35;
         runeCore.rotation.y = -spinAngle * 1.2;
 
         const baseNightGlow = nightAmount * 0.42;
@@ -778,7 +778,7 @@ export function createSubIslandsSystem(
       updateVisual = (elapsed, delta, hover, impulse, nightAmount, reducedMotion) => {
         const target = Math.min(1, hover * 0.85 + impulse * 1.1);
         shimmer = THREE.MathUtils.damp(shimmer, target, 6, delta);
-        spin += delta * (reducedMotion ? 0.14 : 0.55 + shimmer * 1.5);
+        spin += delta * (reducedMotion ? 0 : 0.55 + shimmer * 1.5);
 
         floatPrismA.rotation.y = spin;
         floatPrismA.position.y = 0.82 + shimmer * 0.12 + (reducedMotion ? 0 : Math.sin(elapsed * 2.0) * 0.05);

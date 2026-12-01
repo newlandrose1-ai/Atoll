@@ -801,3 +801,32 @@ export function playSubIslandSound(kind: 'unlock' | 'grow' | 'remove' | 'relic' 
     playTone(880.0, { delay: 0.065, attack: 0.012, decay: 0.52, peak: 0.065 });
   }
 }
+
+export function playBellTowerChime(hourChimeCount = 1): void {
+  if (isSoundMuted()) return;
+  const tolls = Math.max(1, Math.min(3, Math.round(hourChimeCount)));
+  // Warm bronze belfry bells: fifth-octave partial + gentle overtone shimmer
+  const baseNotes = [392.0, 523.25, 587.33];
+  for (let i = 0; i < tolls; i++) {
+    const hz = baseNotes[i % baseNotes.length];
+    const delay = i * 0.48;
+    playTone(hz, {
+      type: 'sine',
+      overtoneType: 'triangle',
+      overtoneRatio: 2.008,
+      overtoneLevel: 0.14,
+      delay,
+      attack: 0.018,
+      decay: 1.55,
+      peak: 0.072,
+    });
+    playTone(hz * 1.498, {
+      type: 'sine',
+      overtoneLevel: 0,
+      delay: delay + 0.01,
+      attack: 0.012,
+      decay: 0.95,
+      peak: 0.028,
+    });
+  }
+}
