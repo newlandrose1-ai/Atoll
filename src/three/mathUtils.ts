@@ -167,6 +167,23 @@ export function mergeGroupByMaterial(
 
   buckets.forEach((bucket) => {
     if (bucket.geos.length === 0) return;
+    if (bucket.geos.length > 1) {
+      let hasIndexed = false;
+      let hasNonIndexed = false;
+      for (let i = 0; i < bucket.geos.length; i++) {
+        if (bucket.geos[i].index !== null) hasIndexed = true;
+        else hasNonIndexed = true;
+      }
+      if (hasIndexed && hasNonIndexed) {
+        for (let i = 0; i < bucket.geos.length; i++) {
+          const g = bucket.geos[i];
+          if (g.index !== null) {
+            bucket.geos[i] = g.toNonIndexed();
+            g.dispose();
+          }
+        }
+      }
+    }
     const merged =
       bucket.geos.length === 1 ? bucket.geos[0] : mergeGeometries(bucket.geos, false);
     if (bucket.geos.length > 1) {

@@ -607,67 +607,113 @@ function playTone(
 
 export function playTendSound(action: TendAction): void {
   if (action === 'moisture') {
-    // Gentle raindrop shimmer with subtle upward pitch bend
+    // Soft mist hush + cascading raindrop chimes
+    playFilteredAirSwell(920, 0.45, 0.85, 0.032);
     playTone(587.33, {
       type: 'sine',
-      overtoneLevel: 0.1,
+      overtoneLevel: 0.08,
       attack: 0.008,
       decay: 0.34,
-      peak: 0.09,
+      peak: 0.082,
       glideTo: 783.99,
     });
     playTone(880.0, {
       type: 'sine',
+      overtoneLevel: 0.05,
+      delay: 0.075,
+      attack: 0.009,
+      decay: 0.4,
+      peak: 0.062,
+    });
+    playTone(1046.5, {
+      type: 'sine',
       overtoneLevel: 0,
-      delay: 0.085,
+      delay: 0.16,
       attack: 0.01,
-      decay: 0.42,
-      peak: 0.06,
+      decay: 0.46,
+      peak: 0.044,
     });
   } else if (action === 'shelter') {
-    // Warm wooden fifth chord
-    playTone(261.63, { type: 'triangle', overtoneLevel: 0.08, attack: 0.01, decay: 0.4, peak: 0.085 });
+    // Calming cedar windbreak hush + warm settled triad
+    playFilteredAirSwell(310, 0.65, 0.95, 0.036);
+    playTone(261.63, { type: 'triangle', overtoneLevel: 0.07, attack: 0.014, decay: 0.44, peak: 0.08 });
+    playTone(329.63, {
+      type: 'sine',
+      overtoneLevel: 0.05,
+      delay: 0.035,
+      attack: 0.016,
+      decay: 0.48,
+      peak: 0.068,
+    });
     playTone(392.0, {
       type: 'sine',
       overtoneLevel: 0.06,
-      delay: 0.04,
-      attack: 0.014,
-      decay: 0.48,
-      peak: 0.075,
+      delay: 0.075,
+      attack: 0.016,
+      decay: 0.54,
+      peak: 0.066,
     });
   } else if (action === 'soil') {
-    // Grounded warm earthy interval
-    playTone(293.66, { type: 'triangle', overtoneLevel: 0.06, attack: 0.015, decay: 0.42, peak: 0.085 });
+    // Gentle loamy brush swell + grounded humus fifth & warm harmonic
+    playFilteredAirSwell(420, 0.8, 0.72, 0.032);
+    playTone(220.0, { type: 'triangle', overtoneLevel: 0.05, attack: 0.016, decay: 0.4, peak: 0.07 });
+    playTone(293.66, {
+      type: 'triangle',
+      overtoneLevel: 0.07,
+      delay: 0.035,
+      attack: 0.015,
+      decay: 0.44,
+      peak: 0.078,
+    });
     playTone(440.0, {
       type: 'sine',
       overtoneLevel: 0.08,
-      delay: 0.055,
-      attack: 0.016,
-      decay: 0.48,
-      peak: 0.07,
+      delay: 0.085,
+      attack: 0.018,
+      decay: 0.5,
+      peak: 0.064,
     });
   } else {
-    // Luminous nurture bell duet
-    playTone(523.25, { type: 'sine', overtoneLevel: 0.14, attack: 0.012, decay: 0.55, peak: 0.095 });
+    // Luminous rising nurture blossom: 4 ascending bell voices + airy shimmer
+    playFilteredAirSwell(1100, 0.7, 0.85, 0.024);
+    playTone(523.25, { type: 'sine', overtoneLevel: 0.14, attack: 0.012, decay: 0.52, peak: 0.088 });
     playTone(659.25, {
       type: 'sine',
       overtoneLevel: 0.12,
-      delay: 0.065,
+      delay: 0.06,
       attack: 0.012,
-      decay: 0.62,
-      peak: 0.085,
+      decay: 0.58,
+      peak: 0.078,
+    });
+    playTone(783.99, {
+      type: 'sine',
+      overtoneLevel: 0.1,
+      delay: 0.125,
+      attack: 0.014,
+      decay: 0.64,
+      peak: 0.068,
+    });
+    playTone(1046.5, {
+      type: 'sine',
+      overtoneLevel: 0.06,
+      delay: 0.195,
+      attack: 0.016,
+      decay: 0.72,
+      peak: 0.048,
     });
   }
 }
 
 export function playRechargeTapSound(): void {
-  playTone(220, {
+  // Calm, non-punishing hollow wooden breath when tends are resting
+  playFilteredAirSwell(360, 0.8, 0.35, 0.018);
+  playTone(196.0, {
     type: 'sine',
-    overtoneLevel: 0,
-    attack: 0.008,
-    decay: 0.16,
-    peak: 0.045,
-    glideTo: 185,
+    overtoneLevel: 0.04,
+    attack: 0.012,
+    decay: 0.22,
+    peak: 0.04,
+    glideTo: 174.61,
   });
 }
 

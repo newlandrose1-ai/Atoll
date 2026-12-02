@@ -146,6 +146,7 @@ export function computeMicroEcologyState(input: MicroEcologyInput): MicroEcology
   const rain = THREE.MathUtils.clamp(input.rainFactor, 0, 1);
   const drought = THREE.MathUtils.clamp(input.droughtFactor, 0, 1);
 
+  const layer2Opt = input.selectedOptions[2];
   const layer4Opt = input.selectedOptions[4];
   const layer6Opt = input.selectedOptions[6];
   const hasFungalSymbiosis =
@@ -155,7 +156,8 @@ export function computeMicroEcologyState(input: MicroEcologyInput): MicroEcology
   const activeTrailCount = input.unlockedLayer >= 4 ? 3 : 1;
 
   // Sparse & calm: 3 pioneer scouts at Layer 2 up to at most 14 unhurried surface workers
-  const baseSurface = 3 + layerProgress * 7.5 + fertility * 3.0 + (layer6Opt ? 1.0 : 0);
+  const soilBonus = layer2Opt === 'soil_mineral_ash' ? 0.6 : layer2Opt === 'soil_peat' ? 0.3 : 0;
+  const baseSurface = 3 + layerProgress * 7.5 + fertility * 3.0 + soilBonus + (layer6Opt ? 1.0 : 0);
   const weatherSurfaceFactor = (1 - rain * 0.62) * (1 - drought * 0.42);
   const surfaceAntCount = THREE.MathUtils.clamp(
     Math.round(baseSurface * weatherSurfaceFactor),

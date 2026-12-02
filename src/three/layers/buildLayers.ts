@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { BIOME_DEFS, getMoonTideInfo, getOptionById } from '../../game/layerCatalog';
+import { BIOME_DEFS, getBiomeDroughtThreshold, getMoonTideInfo, getOptionById } from '../../game/layerCatalog';
 import { CameraLodState } from '../cameraFoundation';
 import { BiomeId, ConditionSnapshot, LayerSlot, TendAction, VillageBuildId } from '../../types/world';
 import {
@@ -18,6 +18,7 @@ import {
   ASHLAND_SPROUT_COLOR,
   AtollMaterialLibrary,
   BARE_SOIL_COLOR,
+  BIOME_PALETTES,
   DROUGHT_GRASS_COLOR,
   DROUGHT_LEAF_BLOSSOM_COLOR,
   DROUGHT_LEAF_MINT_COLOR,
@@ -37,6 +38,9 @@ import {
   FUNGAL_ROCK_SECONDARY,
   FUNGAL_SOIL_COLOR,
   FUNGAL_SPROUT_COLOR,
+  FOUNDATION_BASALT_CLIFF,
+  FOUNDATION_LIMESTONE_CLIFF,
+  FOUNDATION_SANDSTONE_CLIFF,
   HEALTHY_GRASS_COLOR,
   HEALTHY_LEAF_BLOSSOM_COLOR,
   HEALTHY_LEAF_MINT_COLOR,
@@ -52,6 +56,9 @@ import {
   MARSH_ROCK_SECONDARY,
   MARSH_SOIL_COLOR,
   MARSH_SPROUT_COLOR,
+  SOIL_LOAM_TINT,
+  SOIL_MINERAL_ASH_TINT,
+  SOIL_PEAT_TINT,
   STEPPE_CLIFF_PRIMARY,
   STEPPE_CLIFF_SECONDARY,
   STEPPE_GRASS_COLOR,
@@ -71,6 +78,21 @@ import {
   TEMPERATE_ROCK_SECONDARY,
   TEMPERATE_SOIL_COLOR,
   TEMPERATE_WATER_COLOR,
+  TEND_MOISTURE_WATER_TINT,
+  TEND_SOIL_WARMTH_TINT,
+  VILLAGE_PLOWED_ASH,
+  VILLAGE_PLOWED_LOAM,
+  VILLAGE_PLOWED_PEAT,
+  VILLAGE_SLATE_BASE,
+  VILLAGE_STONE_BASALT,
+  VILLAGE_STONE_LIMESTONE,
+  VILLAGE_STONE_SANDSTONE,
+  VILLAGE_TENT_CREAM_BASE,
+  VILLAGE_THATCH_ASH,
+  VILLAGE_THATCH_PEAT,
+  VILLAGE_TIMBER_DARK_BASE,
+  VILLAGE_WOOD_ASH,
+  VILLAGE_WOOD_PEAT,
 } from '../materials';
 import {
   _colorA,
@@ -135,7 +157,11 @@ export interface LayersController {
 
 const MODULE_SLOTS: Record<string, LayerSlot> = {
   foundation_basalt: 1,
+  foundation_limestone: 1,
+  foundation_sandstone: 1,
   soil_loam: 2,
+  soil_peat: 2,
+  soil_mineral_ash: 2,
   biome_temperate_grove: 3,
   biome_coastal_marsh: 3,
   biome_volcanic_ashland: 3,
@@ -369,10 +395,19 @@ export function buildWorldLayers(
   _quatA.identity();
 
   let activeCuePriority = 0;
+  let activeCueKind: TerrariumFeedbackCue['kind'] = 'tend';
+  let activeCueAction: TendAction | undefined;
+  let activeCueSlot: LayerSlot = 2;
   let cueRemaining = 0;
   let cueDuration = 1.15;
   let cueRadius = 2.0;
   const cueOrigin = new THREE.Vector3();
+
+  // Distinct per-action transient surface pulses (decay smoothly to 0 in update)
+  let tendMoisturePulse = 0;
+  let tendShelterPulse = 0;
+  let tendSoilPulse = 0;
+  let tendNurturePulse = 0;
 
   const triggerFeedback = (cue: TerrariumFeedbackCue) => {
     if (onFeedbackImpulse) {
@@ -380,14 +415,25 @@ export function buildWorldLayers(
       else if (cue.kind === 'milestone') onFeedbackImpulse(0.42);
       else if (cue.kind === 'emerge') onFeedbackImpulse(0.35);
       else if (cue.kind === 'tend') {
-        onFeedbackImpulse(
-          0.18,
-          cue.action === 'shelter' ? 0.04 : 0,
-          cue.action === 'moisture' ? -0.04 : 0,
-        );
+        if (cue.action === 'moisture') {
+          onFeedbackImpulse(0.16, -0.025, -0.04);
+        } else if (cue.action === 'shelter') {
+          onFeedbackImpulse(0.14, 0.045, 0.015);
+        } else if (cue.action === 'soil') {
+          onFeedbackImpulse(0.2, 0.02, -0.02);
+        } else {
+          onFeedbackImpulse(-0.22); // Gentle buoyant lift on Nurture
+        }
       } else {
         onFeedbackImpulse(0.12);
       }
+    }
+
+    if (cue.kind === 'tend') {
+      if (cue.action === 'moisture') tendMoisturePulse = 1.0;
+      else if (cue.action === 'shelter') tendShelterPulse = 1.0;
+      else if (cue.action === 'soil') tendSoilPulse = 1.0;
+      else tendNurturePulse = 1.0;
     }
 
     const meta = getAnchorForCue(cue, _vec3B);
@@ -396,13 +442,29 @@ export function buildWorldLayers(
       return;
     }
     activeCuePriority = meta.priority;
+    activeCueKind = cue.kind;
+    activeCueAction = cue.action;
+    activeCueSlot = cue.slot ?? 2;
     cueOrigin.copy(_vec3B);
     cueRadius = meta.radius;
-    cueDuration = cue.kind === 'biome' ? 1.45 : cue.kind === 'emerge' ? 1.25 : 0.95;
+    cueDuration =
+      cue.kind === 'biome'
+        ? 1.45
+        : cue.kind === 'emerge'
+          ? 1.25
+          : cue.kind === 'tend'
+            ? 1.2
+            : 0.95;
     cueRemaining = cueDuration;
 
     outerRingMat.color.set(meta.colorHex);
-    moteMat.color.set(meta.colorHex);
+    if (cue.kind === 'tend' && cue.action === 'nurture') {
+      moteMat.color.set('#f5de8e');
+    } else if (cue.kind === 'tend' && cue.action === 'soil') {
+      moteMat.color.set('#b8e69a');
+    } else {
+      moteMat.color.set(meta.colorHex);
+    }
     focalGroup.position.copy(cueOrigin);
   };
 
@@ -571,6 +633,7 @@ export function buildWorldLayers(
   let prevVillageBuilds: VillageBuildId[] | null = null;
   const activePodSet = new Set<VillageBuildId>();
   const allPodKeys = Object.keys(fauna.villageBuildPods) as VillageBuildId[];
+  const allBiomeDecorKeys = Object.keys(fauna.biomeVillageDecor) as BiomeId[];
   const podProgress: Record<VillageBuildId, number> = {
     cottages: 0,
     campfire: 0,
@@ -675,6 +738,11 @@ export function buildWorldLayers(
       bellChimeImpulse = Math.max(0, bellChimeImpulse - dt * 0.24);
     }
 
+    if (tendMoisturePulse > 0) tendMoisturePulse = Math.max(0, tendMoisturePulse - dt * 0.72);
+    if (tendShelterPulse > 0) tendShelterPulse = Math.max(0, tendShelterPulse - dt * 0.68);
+    if (tendSoilPulse > 0) tendSoilPulse = Math.max(0, tendSoilPulse - dt * 0.72);
+    if (tendNurturePulse > 0) tendNurturePulse = Math.max(0, tendNurturePulse - dt * 0.76);
+
     // 1. Dirty-checked module visibility toggle (zero allocations when selectedOptions unchanged)
     let optionsChanged = false;
     for (let s = 1; s <= 10; s++) {
@@ -687,7 +755,8 @@ export function buildWorldLayers(
     }
     if (optionsChanged) {
       activeVisualSet.clear();
-      activeVisualSet.add('foundation_basalt');
+      const foundationOpt = getOptionById(prevSelectedBySlot[0]);
+      activeVisualSet.add(foundationOpt ? foundationOpt.visualModuleId : 'foundation_basalt');
       for (let s = 2; s <= 10; s++) {
         const opt = getOptionById(prevSelectedBySlot[s - 1]);
         if (opt) {
@@ -748,6 +817,29 @@ export function buildWorldLayers(
       }
     }
 
+    const moistVal = conditions?.moisture ?? 65;
+    const fertVal = conditions?.fertility ?? 65;
+    const droughtThresh = getBiomeDroughtThreshold(biomeId);
+    const visualDroughtFactor = THREE.MathUtils.clamp(
+      droughtFactor *
+        (biomeId === 'dry_steppe'
+          ? 0.58
+          : biomeId === 'volcanic_ashland'
+            ? 0.72
+            : biomeId === 'coastal_marsh'
+              ? 1.15
+              : 1.0),
+      0,
+      1,
+    );
+    const moistComfort = THREE.MathUtils.clamp((moistVal - droughtThresh) / 48, -0.35, 1);
+    const floraLushY =
+      THREE.MathUtils.clamp(
+        0.96 + moistComfort * 0.055 + ((fertVal - 50) / 100) * 0.05 - visualDroughtFactor * 0.08,
+        0.88,
+        1.07,
+      );
+
     // Smooth per-slot emergence & pulse
     let highestNewSlot: LayerSlot | null = null;
     for (let i = 0; i < 10; i++) {
@@ -774,9 +866,26 @@ export function buildWorldLayers(
             pulseRemaining[i] > 0 && !reducedMotion
               ? Math.sin((1 - pulseRemaining[i] / 1.65) * Math.PI) * 0.05
               : 0;
-          grp.scale.setScalar(Math.max(0.001, baseScale + pulseBump));
+          const nurtureSwell =
+            tendNurturePulse > 0 && !reducedMotion && i + 1 === Math.max(1, Math.min(targetLayer, activeCueSlot))
+              ? Math.sin(tendNurturePulse * Math.PI) * 0.028
+              : 0;
+          const sc = Math.max(0.001, baseScale + pulseBump + nurtureSwell);
+          if (i === 3) {
+            grp.scale.set(sc, sc * floraLushY, sc);
+          } else {
+            grp.scale.setScalar(sc);
+          }
           grp.position.y = (1 - easeOutCubic(p)) * -0.22;
         }
+      }
+    }
+
+    if (slotGroups[8].visible) {
+      const biomeVis = biomeId !== null && layerProgress[2] > 0.28;
+      for (let i = 0; i < allBiomeDecorKeys.length; i++) {
+        const bid = allBiomeDecorKeys[i];
+        fauna.biomeVillageDecor[bid].visible = biomeVis && bid === biomeId;
       }
     }
 
@@ -788,7 +897,7 @@ export function buildWorldLayers(
       }
     }
 
-    // 1b. Update pooled Focal Highlight Ring & Rising Motes
+    // 1b. Update pooled Focal Highlight Rings & Action-Specific Motes
     if (cueRemaining > 0) {
       cueRemaining = Math.max(0, cueRemaining - dt);
       const t = 1 - cueRemaining / Math.max(0.01, cueDuration);
@@ -800,6 +909,108 @@ export function buildWorldLayers(
         outerRingMat.opacity = fadeEnvelope * 0.42;
         innerRingMesh.visible = false;
         focalMotes.visible = false;
+      } else if (activeCueKind === 'tend' && activeCueAction === 'moisture') {
+        // Mist: expanding water ripple rings + falling dewy droplets
+        const ringExpand = 0.38 + easeOutCubic(t) * 0.85;
+        outerRingMesh.scale.setScalar(cueRadius * ringExpand);
+        outerRingMat.opacity = fadeEnvelope * 0.56;
+
+        innerRingMesh.visible = true;
+        const innerT = Math.max(0, (t - 0.16) / 0.84);
+        innerRingMesh.scale.setScalar(cueRadius * (0.28 + easeOutCubic(innerT) * 0.72));
+        innerRingMesh.position.y = 0.02;
+        innerRingMat.opacity = Math.sin(innerT * Math.PI) * 0.44;
+
+        focalMotes.visible = true;
+        moteMat.opacity = fadeEnvelope * 0.82;
+        for (let m = 0; m < MOTE_POOL_COUNT; m++) {
+          const spec = moteSpecs[m];
+          const fallProg = (t * (0.85 + spec.speed * 0.25) + spec.phase * 0.12) % 1;
+          const rad = cueRadius * spec.radialFactor * 0.88;
+          const angle = spec.angle;
+          const dropY = (1 - fallProg) * 1.42 + 0.03;
+          const s = Math.max(0.05, fadeEnvelope * (0.85 + 0.2 * Math.sin(spec.phase)));
+          _vec3A.set(Math.cos(angle) * rad, dropY, Math.sin(angle) * rad);
+          _vec3B.set(s * 0.58, s * 1.85, s * 0.58);
+          _mat4A.compose(_vec3A, _quatA, _vec3B);
+          focalMotes.setMatrixAt(m, _mat4A);
+        }
+        focalMotes.instanceMatrix.needsUpdate = true;
+      } else if (activeCueKind === 'tend' && activeCueAction === 'shelter') {
+        // Shelter: calm settling canopy windbreak halo + golden motes drifting gently inward
+        const settleScale = 1.08 - easeOutCubic(t) * 0.22;
+        outerRingMesh.scale.setScalar(cueRadius * settleScale);
+        outerRingMat.opacity = fadeEnvelope * 0.48;
+
+        innerRingMesh.visible = true;
+        innerRingMesh.scale.setScalar(cueRadius * (0.82 - easeOutCubic(t) * 0.24));
+        innerRingMesh.position.y = 0.48 - easeOutCubic(t) * 0.34;
+        innerRingMat.opacity = fadeEnvelope * 0.36;
+
+        focalMotes.visible = true;
+        moteMat.opacity = fadeEnvelope * 0.74;
+        for (let m = 0; m < MOTE_POOL_COUNT; m++) {
+          const spec = moteSpecs[m];
+          const rad = cueRadius * spec.radialFactor * (1.05 - easeOutCubic(t) * 0.45);
+          const angle = spec.angle + t * 0.65;
+          const hoverY = 0.38 - easeOutCubic(t) * 0.22 + Math.sin(elapsed * 2.2 + spec.phase) * 0.04;
+          const s = Math.max(0.05, fadeEnvelope * 0.92);
+          _vec3A.set(Math.cos(angle) * rad, hoverY, Math.sin(angle) * rad);
+          _vec3B.set(s * 1.15, s * 0.78, s * 1.15);
+          _mat4A.compose(_vec3A, _quatA, _vec3B);
+          focalMotes.setMatrixAt(m, _mat4A);
+        }
+        focalMotes.instanceMatrix.needsUpdate = true;
+      } else if (activeCueKind === 'tend' && activeCueAction === 'soil') {
+        // Soil: gentle earth bloom + rising humus & moss-gold granules
+        const bloom = 0.48 + easeOutCubic(t) * 0.62;
+        outerRingMesh.scale.setScalar(cueRadius * bloom);
+        outerRingMat.opacity = fadeEnvelope * 0.5;
+
+        innerRingMesh.visible = true;
+        innerRingMesh.scale.setScalar(cueRadius * (0.35 + easeOutCubic(t) * 0.5));
+        innerRingMesh.position.y = 0.015;
+        innerRingMat.opacity = fadeEnvelope * 0.34;
+
+        focalMotes.visible = true;
+        moteMat.opacity = fadeEnvelope * 0.85;
+        for (let m = 0; m < MOTE_POOL_COUNT; m++) {
+          const spec = moteSpecs[m];
+          const rad = cueRadius * spec.radialFactor * (0.65 + t * 0.24);
+          const angle = spec.angle + t * 0.18;
+          const sproutArc = Math.sin(t * Math.PI) * (0.32 + spec.speed * 0.28);
+          const s = Math.max(0.06, fadeEnvelope * (0.9 + 0.25 * Math.sin(spec.phase)));
+          _vec3A.set(Math.cos(angle) * rad, Math.max(0.02, sproutArc), Math.sin(angle) * rad);
+          _vec3B.set(s * 1.1, s * 1.1, s * 1.1);
+          _mat4A.compose(_vec3A, _quatA, _vec3B);
+          focalMotes.setMatrixAt(m, _mat4A);
+        }
+        focalMotes.instanceMatrix.needsUpdate = true;
+      } else if (activeCueKind === 'tend' && activeCueAction === 'nurture') {
+        // Nurture: luminous helical ascension centered on developing layer slot
+        const ringExpand = 0.45 + easeOutCubic(t) * 0.68;
+        outerRingMesh.scale.setScalar(cueRadius * ringExpand);
+        outerRingMat.opacity = fadeEnvelope * 0.54;
+
+        innerRingMesh.visible = true;
+        innerRingMesh.scale.setScalar(cueRadius * (0.42 + t * 0.48));
+        innerRingMesh.position.y = 0.04 + t * 0.32;
+        innerRingMat.opacity = fadeEnvelope * 0.42;
+
+        focalMotes.visible = true;
+        moteMat.opacity = fadeEnvelope * 0.88;
+        for (let m = 0; m < MOTE_POOL_COUNT; m++) {
+          const spec = moteSpecs[m];
+          const helixR = cueRadius * (0.38 + spec.radialFactor * 0.48) * (1 - t * 0.32);
+          const angle = spec.angle + t * 2.15;
+          const rise = 0.06 + easeOutCubic(t) * (0.9 + spec.speed * 0.42);
+          const s = Math.max(0.05, fadeEnvelope * (0.95 + 0.3 * Math.sin(elapsed * 5 + spec.phase)));
+          _vec3A.set(Math.cos(angle) * helixR, rise, Math.sin(angle) * helixR);
+          _vec3B.set(s, s, s);
+          _mat4A.compose(_vec3A, _quatA, _vec3B);
+          focalMotes.setMatrixAt(m, _mat4A);
+        }
+        focalMotes.instanceMatrix.needsUpdate = true;
       } else {
         const ringExpand = 0.55 + easeOutCubic(t) * 0.65;
         outerRingMesh.scale.setScalar(cueRadius * ringExpand);
@@ -833,24 +1044,48 @@ export function buildWorldLayers(
       activeCuePriority = 0;
     }
 
-    // 2. Dirty-checked soil, cliff & foliage palette transitions across Layer 2 + 5 Biomes + Drought
+    // 2. Dirty-checked soil, cliff & foliage palette transitions across Layer 1-2 + 5 Biomes + Drought + Tend Pulses
     const greenFactor = THREE.MathUtils.clamp(layerProgress[1], 0, 1);
     const biomeFactor = THREE.MathUtils.clamp(layerProgress[2], 0, 1);
-    const tintKey = `${biomeId ?? 'none'}|${Math.round(greenFactor * 240)}|${Math.round(biomeFactor * 240)}|${Math.round(droughtFactor * 240)}`;
+    const foundationChoice = selectedOptions[1] ?? 'foundation_basalt';
+    const soilChoice = selectedOptions[2] ?? 'soil_loam';
+    const mPulseQ = tendMoisturePulse > 0.005 ? Math.round(tendMoisturePulse * 90) : 0;
+    const sPulseQ = tendShelterPulse > 0.005 ? Math.round(tendShelterPulse * 90) : 0;
+    const fPulseQ = tendSoilPulse > 0.005 ? Math.round(tendSoilPulse * 90) : 0;
+    const tintKey = `${foundationChoice}|${soilChoice}|${biomeId ?? 'none'}|${Math.round(greenFactor * 240)}|${Math.round(biomeFactor * 240)}|${Math.round(visualDroughtFactor * 240)}|${mPulseQ}|${sPulseQ}|${fPulseQ}`;
     if (tintKey !== lastTintKey) {
       lastTintKey = tintKey;
+      const basePal = BIOME_PALETTES.temperate_grove;
+      const targetPal = BIOME_PALETTES[biomeId ?? 'temperate_grove'];
 
-      _colorB.copy(TEMPERATE_SOIL_COLOR);
-      if (biomeId === 'coastal_marsh') _colorB.lerp(MARSH_SOIL_COLOR, biomeFactor);
+      const earlySoilTarget =
+        soilChoice === 'soil_peat'
+          ? SOIL_PEAT_TINT
+          : soilChoice === 'soil_mineral_ash'
+            ? SOIL_MINERAL_ASH_TINT
+            : SOIL_LOAM_TINT;
+      _colorB.copy(earlySoilTarget);
+      if (biomeId === 'temperate_grove') _colorB.lerp(TEMPERATE_SOIL_COLOR, biomeFactor);
+      else if (biomeId === 'coastal_marsh') _colorB.lerp(MARSH_SOIL_COLOR, biomeFactor);
       else if (biomeId === 'volcanic_ashland') _colorB.lerp(ASHLAND_SOIL_COLOR, biomeFactor);
       else if (biomeId === 'dry_steppe') _colorB.lerp(STEPPE_SOIL_COLOR, biomeFactor);
       else if (biomeId === 'fungal_hollow') _colorB.lerp(FUNGAL_SOIL_COLOR, biomeFactor);
       _colorA.copy(BARE_SOIL_COLOR).lerp(_colorB, greenFactor);
-      _colorA.lerp(DROUGHT_SOIL_COLOR, droughtFactor * greenFactor);
+      _colorA.lerp(DROUGHT_SOIL_COLOR, visualDroughtFactor * greenFactor);
+      if (fPulseQ > 0) {
+        _colorA.lerp(TEND_SOIL_WARMTH_TINT, (fPulseQ / 90) * 0.28);
+      }
       mats.soil.color.copy(_colorA);
 
-      _colorA.copy(TEMPERATE_CLIFF_PRIMARY);
-      _colorB.copy(TEMPERATE_CLIFF_SECONDARY);
+      const foundationTint =
+        foundationChoice === 'foundation_limestone'
+          ? FOUNDATION_LIMESTONE_CLIFF
+          : foundationChoice === 'foundation_sandstone'
+            ? FOUNDATION_SANDSTONE_CLIFF
+            : FOUNDATION_BASALT_CLIFF;
+      const foundationBlend = 1 - biomeFactor * 0.72;
+      _colorA.copy(TEMPERATE_CLIFF_PRIMARY).lerp(foundationTint, foundationBlend * 0.52);
+      _colorB.copy(TEMPERATE_CLIFF_SECONDARY).lerp(foundationTint, foundationBlend * 0.42);
       if (biomeId === 'coastal_marsh') {
         _colorA.lerp(MARSH_CLIFF_PRIMARY, biomeFactor);
         _colorB.lerp(MARSH_CLIFF_SECONDARY, biomeFactor);
@@ -901,9 +1136,17 @@ export function buildWorldLayers(
       mats.rockSecondary.color.copy(TEMPERATE_ROCK_SECONDARY).lerp(bRockSecondary, biomeFactor);
       mats.rockPebble.color.copy(TEMPERATE_ROCK_PEBBLE).lerp(bRockPebble, biomeFactor);
 
-      const bWater = biomeId === 'dry_steppe' ? STEPPE_WATER_COLOR : TEMPERATE_WATER_COLOR;
+      const bWater = biomeId === 'dry_steppe' ? STEPPE_WATER_COLOR : targetPal.water;
       tintTmp.copy(TEMPERATE_WATER_COLOR).lerp(bWater, biomeFactor);
-      mats.water.color.copy(tintTmp).lerp(DROUGHT_WATER_COLOR, droughtFactor * 0.65);
+      mats.water.color.copy(tintTmp).lerp(DROUGHT_WATER_COLOR, visualDroughtFactor * 0.65);
+      if (mPulseQ > 0) {
+        mats.water.color.lerp(TEND_MOISTURE_WATER_TINT, (mPulseQ / 90) * 0.35);
+      }
+      mats.waterLagoon.color
+        .copy(basePal.waterLagoon)
+        .lerp(targetPal.waterLagoon, biomeFactor)
+        .lerp(DROUGHT_WATER_COLOR, visualDroughtFactor * 0.42);
+      mats.waterThermal.color.copy(basePal.waterThermal).lerp(targetPal.waterThermal, biomeFactor);
 
       const bFoam =
         biomeId === 'volcanic_ashland'
@@ -924,7 +1167,10 @@ export function buildWorldLayers(
                 ? FUNGAL_GRASS_COLOR
                 : HEALTHY_GRASS_COLOR;
       tintTmp.copy(HEALTHY_GRASS_COLOR).lerp(bGrass, biomeFactor);
-      mats.grass.color.copy(tintTmp).lerp(DROUGHT_GRASS_COLOR, droughtFactor);
+      mats.grass.color.copy(tintTmp).lerp(DROUGHT_GRASS_COLOR, visualDroughtFactor);
+      if (sPulseQ > 0) {
+        mats.grass.color.lerp(STEPPE_SPROUT_COLOR, (sPulseQ / 90) * 0.22);
+      }
 
       const bSprout =
         biomeId === 'coastal_marsh'
@@ -937,7 +1183,10 @@ export function buildWorldLayers(
                 ? FUNGAL_SPROUT_COLOR
                 : HEALTHY_SPROUT_COLOR;
       tintTmp.copy(HEALTHY_SPROUT_COLOR).lerp(bSprout, biomeFactor);
-      mats.sprout.color.copy(tintTmp).lerp(DROUGHT_SPROUT_COLOR, droughtFactor);
+      mats.sprout.color.copy(tintTmp).lerp(DROUGHT_SPROUT_COLOR, visualDroughtFactor);
+      if (fPulseQ > 0) {
+        mats.sprout.color.lerp(TEND_SOIL_WARMTH_TINT, (fPulseQ / 90) * 0.25);
+      }
 
       const bMint =
         biomeId === 'coastal_marsh'
@@ -950,7 +1199,7 @@ export function buildWorldLayers(
                 ? FUNGAL_LEAF_MINT_COLOR
                 : HEALTHY_LEAF_MINT_COLOR;
       tintTmp.copy(HEALTHY_LEAF_MINT_COLOR).lerp(bMint, biomeFactor);
-      mats.leafMint.color.copy(tintTmp).lerp(DROUGHT_LEAF_MINT_COLOR, droughtFactor);
+      mats.leafMint.color.copy(tintTmp).lerp(DROUGHT_LEAF_MINT_COLOR, visualDroughtFactor);
 
       const bSage =
         biomeId === 'coastal_marsh'
@@ -963,7 +1212,10 @@ export function buildWorldLayers(
                 ? FUNGAL_LEAF_SAGE_COLOR
                 : HEALTHY_LEAF_SAGE_COLOR;
       tintTmp.copy(HEALTHY_LEAF_SAGE_COLOR).lerp(bSage, biomeFactor);
-      mats.leafSage.color.copy(tintTmp).lerp(DROUGHT_LEAF_SAGE_COLOR, droughtFactor);
+      mats.leafSage.color.copy(tintTmp).lerp(DROUGHT_LEAF_SAGE_COLOR, visualDroughtFactor);
+      if (sPulseQ > 0) {
+        mats.leafSage.color.lerp(STEPPE_SPROUT_COLOR, (sPulseQ / 90) * 0.24);
+      }
 
       const bBlossom =
         biomeId === 'volcanic_ashland'
@@ -972,26 +1224,129 @@ export function buildWorldLayers(
             ? FUNGAL_LEAF_BLOSSOM_COLOR
             : HEALTHY_LEAF_BLOSSOM_COLOR;
       tintTmp.copy(HEALTHY_LEAF_BLOSSOM_COLOR).lerp(bBlossom, biomeFactor);
-      mats.leafBlossom.color.copy(tintTmp).lerp(DROUGHT_LEAF_BLOSSOM_COLOR, droughtFactor);
+      mats.leafBlossom.color.copy(tintTmp).lerp(DROUGHT_LEAF_BLOSSOM_COLOR, visualDroughtFactor);
+
+      // Biome differentiation for Slots 4–9 flora, bark, fauna & village architecture
+      for (let f = 0; f < mats.flowerColors.length && f < targetPal.flowers.length; f++) {
+        mats.flowerColors[f].color
+          .copy(basePal.flowers[f])
+          .lerp(targetPal.flowers[f], biomeFactor)
+          .lerp(DROUGHT_LEAF_BLOSSOM_COLOR, visualDroughtFactor * 0.38);
+      }
+      mats.heatherBloom.color
+        .copy(basePal.heatherBloom)
+        .lerp(targetPal.heatherBloom, biomeFactor)
+        .lerp(DROUGHT_LEAF_BLOSSOM_COLOR, visualDroughtFactor * 0.28);
+      mats.steppeGold.color
+        .copy(basePal.steppeGold)
+        .lerp(targetPal.steppeGold, biomeFactor)
+        .lerp(DROUGHT_SPROUT_COLOR, visualDroughtFactor * 0.25);
+      mats.reedBrown.color.copy(basePal.reedBrown).lerp(targetPal.reedBrown, biomeFactor);
+      mats.trunk.color.copy(basePal.trunk).lerp(targetPal.trunk, biomeFactor);
+      mats.palmTrunk.color.copy(basePal.palmTrunk).lerp(targetPal.palmTrunk, biomeFactor);
+
+      for (let b = 0; b < mats.birdBodies.length && b < targetPal.birds.length; b++) {
+        mats.birdBodies[b].color.copy(basePal.birds[b]).lerp(targetPal.birds[b], biomeFactor);
+      }
+      for (let b = 0; b < mats.butterflyColors.length && b < targetPal.butterflies.length; b++) {
+        mats.butterflyColors[b].color
+          .copy(basePal.butterflies[b])
+          .lerp(targetPal.butterflies[b], biomeFactor);
+      }
+      for (let d = 0; d < mats.dragonflyColors.length && d < targetPal.dragonflies.length; d++) {
+        mats.dragonflyColors[d].color
+          .copy(basePal.dragonflies[d])
+          .lerp(targetPal.dragonflies[d], biomeFactor);
+      }
+      mats.deerBody.color.copy(basePal.deerBody).lerp(targetPal.deerBody, biomeFactor);
+      mats.foxCoat.color.copy(basePal.foxCoat).lerp(targetPal.foxCoat, biomeFactor);
+
+      const villageStoneTint =
+        foundationChoice === 'foundation_limestone'
+          ? VILLAGE_STONE_LIMESTONE
+          : foundationChoice === 'foundation_sandstone'
+            ? VILLAGE_STONE_SANDSTONE
+            : VILLAGE_STONE_BASALT;
+      mats.pathStone.color
+        .copy(basePal.pathStone)
+        .lerp(targetPal.pathStone, biomeFactor)
+        .lerp(villageStoneTint, 0.34);
+      mats.slateStone.color
+        .copy(VILLAGE_SLATE_BASE)
+        .lerp(bRockPrimary, biomeFactor * 0.42)
+        .lerp(villageStoneTint, 0.36);
+
+      mats.cottageWallCream.color
+        .copy(basePal.cottageWallCream)
+        .lerp(targetPal.cottageWallCream, biomeFactor)
+        .lerp(villageStoneTint, 0.14);
+      mats.cottageWallBlush.color
+        .copy(basePal.cottageWallBlush)
+        .lerp(targetPal.cottageWallBlush, biomeFactor)
+        .lerp(villageStoneTint, 0.12);
+      mats.roofTerracotta.color
+        .copy(basePal.roofTerracotta)
+        .lerp(targetPal.roofTerracotta, biomeFactor)
+        .lerp(villageStoneTint, foundationChoice === 'foundation_sandstone' ? 0.16 : 0.06);
+      mats.roofLavender.color
+        .copy(basePal.roofLavender)
+        .lerp(targetPal.roofLavender, biomeFactor)
+        .lerp(villageStoneTint, foundationChoice === 'foundation_basalt' ? 0.14 : 0.06);
+
+      mats.roofThatch.color.copy(basePal.roofThatch).lerp(targetPal.roofThatch, biomeFactor);
+      if (soilChoice === 'soil_peat') {
+        mats.roofThatch.color.lerp(VILLAGE_THATCH_PEAT, 0.24);
+      } else if (soilChoice === 'soil_mineral_ash') {
+        mats.roofThatch.color.lerp(VILLAGE_THATCH_ASH, 0.22);
+      }
+
+      mats.tentPeach.color.copy(basePal.tentPeach).lerp(targetPal.tentPeach, biomeFactor);
+      mats.tentCream.color
+        .copy(VILLAGE_TENT_CREAM_BASE)
+        .lerp(mats.cottageWallCream.color, 0.32);
+
+      mats.wood.color.copy(basePal.wood).lerp(targetPal.wood, biomeFactor);
+      if (soilChoice === 'soil_peat') {
+        mats.wood.color.lerp(VILLAGE_WOOD_PEAT, 0.25);
+      } else if (soilChoice === 'soil_mineral_ash') {
+        mats.wood.color.lerp(VILLAGE_WOOD_ASH, 0.2);
+      }
+      mats.timberDark.color
+        .copy(VILLAGE_TIMBER_DARK_BASE)
+        .lerp(mats.wood.color, 0.34);
+
+      const earlyPlowed =
+        soilChoice === 'soil_peat'
+          ? VILLAGE_PLOWED_PEAT
+          : soilChoice === 'soil_mineral_ash'
+            ? VILLAGE_PLOWED_ASH
+            : VILLAGE_PLOWED_LOAM;
+      _colorB.copy(earlyPlowed);
+      if (biomeId && WM_SOIL_BY_BIOME[biomeId]) {
+        _colorB.lerp(WM_SOIL_BY_BIOME[biomeId], biomeFactor * 0.45);
+      }
+      mats.plowedSoil.color
+        .copy(_colorB)
+        .lerp(DROUGHT_SOIL_COLOR, visualDroughtFactor * 0.35);
 
       if (fauna.windmillBiomeRefs) {
         const wb = fauna.windmillBiomeRefs;
         const bId = biomeId ?? 'temperate_grove';
 
         tintTmp.copy(WM_SOIL_BY_BIOME.temperate_grove).lerp(WM_SOIL_BY_BIOME[bId], biomeFactor);
-        wb.soilMat.color.copy(tintTmp).lerp(DROUGHT_SOIL_COLOR, droughtFactor * 0.45);
+        wb.soilMat.color.copy(tintTmp).lerp(DROUGHT_SOIL_COLOR, visualDroughtFactor * 0.45);
 
         tintTmp.copy(WM_CROP_A_BY_BIOME.temperate_grove).lerp(WM_CROP_A_BY_BIOME[bId], biomeFactor);
-        wb.cropPrimaryMat.color.copy(tintTmp).lerp(DROUGHT_SPROUT_COLOR, droughtFactor * 0.42);
+        wb.cropPrimaryMat.color.copy(tintTmp).lerp(DROUGHT_SPROUT_COLOR, visualDroughtFactor * 0.42);
 
         tintTmp.copy(WM_CROP_B_BY_BIOME.temperate_grove).lerp(WM_CROP_B_BY_BIOME[bId], biomeFactor);
-        wb.cropSecondaryMat.color.copy(tintTmp).lerp(DROUGHT_LEAF_SAGE_COLOR, droughtFactor * 0.42);
+        wb.cropSecondaryMat.color.copy(tintTmp).lerp(DROUGHT_LEAF_SAGE_COLOR, visualDroughtFactor * 0.42);
 
         tintTmp.copy(WM_BED_BY_BIOME.temperate_grove).lerp(WM_BED_BY_BIOME[bId], biomeFactor);
         wb.creekBedMat.color.copy(tintTmp);
 
         tintTmp.copy(WM_WATER_BY_BIOME.temperate_grove).lerp(WM_WATER_BY_BIOME[bId], biomeFactor);
-        wb.creekWaterMat.color.copy(tintTmp).lerp(DROUGHT_WATER_COLOR, droughtFactor * 0.35);
+        wb.creekWaterMat.color.copy(tintTmp).lerp(DROUGHT_WATER_COLOR, visualDroughtFactor * 0.35);
       }
 
       if (fauna.excavationAnim) {
@@ -1002,14 +1357,14 @@ export function buildWorldLayers(
         else if (biomeId === 'fungal_hollow') _colorB.lerp(FUNGAL_SOIL_COLOR, biomeFactor);
         fauna.excavationAnim.moundMat.color
           .copy(_colorB)
-          .lerp(DROUGHT_SOIL_COLOR, droughtFactor * 0.55);
+          .lerp(DROUGHT_SOIL_COLOR, visualDroughtFactor * 0.55);
       }
 
       if (fauna.moonPoolAnim) {
         tintTmp.copy(HEALTHY_GRASS_COLOR).lerp(bGrass, biomeFactor);
         fauna.moonPoolAnim.bankTrimMat.color
           .copy(tintTmp)
-          .lerp(DROUGHT_GRASS_COLOR, droughtFactor * 0.5);
+          .lerp(DROUGHT_GRASS_COLOR, visualDroughtFactor * 0.5);
       }
     }
 
@@ -1235,18 +1590,25 @@ export function buildWorldLayers(
 
     // 5. Small Life animations (Slot 5)
     if (slotGroups[4].visible) {
+      const moistCalm = 0.88 + THREE.MathUtils.clamp(moistVal / 100, 0, 1) * 0.24;
       for (let i = 0; i < eco.smallCreatures.length; i++) {
         const sc = eco.smallCreatures[i];
         const mod = allModules[sc.moduleKey];
         if (!mod || !mod.visible) continue;
-        const t = elapsed * sc.speed * creatureAmp + sc.phase;
+        const speedBias =
+          sc.kind === 'frog' || sc.kind === 'crab'
+            ? moistCalm * (1 + rainFactor * 0.16)
+            : sc.kind === 'fish' || sc.kind === 'strider'
+              ? 1 - visualDroughtFactor * 0.22
+              : 1 - rainFactor * 0.2;
+        const t = elapsed * sc.speed * speedBias * creatureAmp + sc.phase;
         if (sc.kind === 'fish') {
           const r = sc.orbitRadius * pondScale;
           const fx = sc.centerX + Math.cos(t) * r;
           const fz = sc.centerZ + Math.sin(t) * r;
           sc.group.position.set(fx, sc.baseY - droughtFactor * 0.02, fz);
           sc.group.rotation.y = Math.atan2(-Math.sin(t), Math.cos(t));
-          if (sc.limbA) sc.limbA.rotation.y = Math.sin(elapsed * 9 * creatureAmp + sc.phase) * 0.42;
+          if (sc.limbA) sc.limbA.rotation.y = Math.sin(elapsed * 9 * speedBias * creatureAmp + sc.phase) * 0.42;
         } else if (sc.kind === 'strider') {
           const r = sc.orbitRadius * pondScale;
           const sx = sc.centerX + Math.sin(t) * r;
@@ -1257,7 +1619,8 @@ export function buildWorldLayers(
         } else if (sc.kind === 'frog') {
           const hx = sc.centerX + Math.cos(t * 0.65) * sc.orbitRadius;
           const hz = sc.centerZ + Math.sin(t * 0.65) * sc.orbitRadius;
-          const hop = Math.pow(Math.max(0, Math.sin(elapsed * 2.4 * creatureAmp + sc.phase)), 4) * 0.075;
+          const hopAmp = 0.072 * (1 + rainFactor * 0.22);
+          const hop = Math.pow(Math.max(0, Math.sin(elapsed * 2.4 * speedBias * creatureAmp + sc.phase)), 4) * hopAmp;
           sc.group.position.set(hx, groundHeightAt(hx, hz) + sc.yOffset + hop, hz);
           sc.group.rotation.y = Math.atan2(-Math.sin(t * 0.65), Math.cos(t * 0.65));
         } else if (sc.kind === 'crab') {
@@ -1270,14 +1633,15 @@ export function buildWorldLayers(
           const nz = sc.centerZ + Math.sin(t) * sc.orbitRadius * 0.8;
           sc.group.position.set(nx, groundHeightAt(nx, nz) + sc.yOffset, nz);
           sc.group.rotation.y = Math.atan2(-Math.sin(t), Math.cos(t) * 0.8);
-          if (sc.limbA) sc.limbA.rotation.y = Math.sin(elapsed * 7 * creatureAmp + sc.phase) * 0.35;
+          if (sc.limbA) sc.limbA.rotation.y = Math.sin(elapsed * 7 * speedBias * creatureAmp + sc.phase) * 0.35;
         }
       }
     }
 
     // 6. Pollinators (Slot 6)
     if (slotGroups[5].visible) {
-      mats.fireflyGlow.emissiveIntensity = THREE.MathUtils.lerp(0.6, 2.35, nightAmount);
+      const fungalGlowBoost = biomeId === 'fungal_hollow' ? 0.38 * (0.4 + nightAmount * 0.6) : 0;
+      mats.fireflyGlow.emissiveIntensity = THREE.MathUtils.lerp(0.6, 2.35, nightAmount) + fungalGlowBoost;
       for (let i = 0; i < eco.wingedPollinators.length; i++) {
         const p = eco.wingedPollinators[i];
         const mod = allModules[p.moduleKey];
@@ -1293,9 +1657,10 @@ export function buildWorldLayers(
         if (!p.group.visible) continue;
         const windBoost = 1 + breezeFactor * 0.32;
         const t = elapsed * p.speed * windBoost * creatureAmp + p.phase;
-        const radContract = 1 - droughtFactor * 0.25;
-        const targetCx = THREE.MathUtils.lerp(p.centerX, POND_CENTER_X, droughtFactor * 0.35);
-        const targetCz = THREE.MathUtils.lerp(p.centerZ, POND_CENTER_Z, droughtFactor * 0.35);
+        const isDryResilient = p.moduleKey === 'poll_mason_bees' || p.moduleKey === 'poll_wind_midges';
+        const radContract = 1 - visualDroughtFactor * (isDryResilient ? 0.12 : 0.25);
+        const targetCx = THREE.MathUtils.lerp(p.centerX, POND_CENTER_X, visualDroughtFactor * 0.32);
+        const targetCz = THREE.MathUtils.lerp(p.centerZ, POND_CENTER_Z, visualDroughtFactor * 0.32);
         const nx = targetCx + Math.sin(t) * p.radiusX * radContract;
         const nz = targetCz + Math.sin(t * 2) * p.radiusZ * 0.6 * radContract;
         const ny = p.baseY + Math.sin(t * 2.4) * 0.14;
@@ -1323,18 +1688,23 @@ export function buildWorldLayers(
         const tr = fauna.trees[i];
         const mod = allModules[tr.moduleKey];
         if (!mod || !mod.visible) continue;
+        const isHardyTree =
+          tr.moduleKey === 'tree_charred_pines' || tr.moduleKey === 'tree_palm_gulls';
+        const treeDroop = visualDroughtFactor * (isHardyTree ? 0.45 : 1.0);
+        const swayAmp = tr.moduleKey === 'tree_willow_herons' ? 1.18 : isHardyTree ? 0.82 : 1.0;
         const windSway =
           Math.sin(elapsed * (1.85 + totalWind * 2.4) * animAmp + tr.phase) *
           (0.014 + totalWind * 0.062) *
+          swayAmp *
           animAmp;
-        tr.group.rotation.z = windSway + droughtFactor * 0.05 + breezeFactor * 0.03;
-        tr.group.rotation.x = droughtFactor * 0.04;
-        tr.crown.position.y = tr.baseCrownY - droughtFactor * 0.04;
-        tr.crown.rotation.x = droughtFactor * 0.22;
+        tr.group.rotation.z = windSway + treeDroop * 0.045 + breezeFactor * 0.028 * swayAmp;
+        tr.group.rotation.x = treeDroop * 0.036;
+        tr.crown.position.y = tr.baseCrownY - treeDroop * 0.038;
+        tr.crown.rotation.x = treeDroop * 0.2;
         tr.crown.scale.set(
-          1 - droughtFactor * 0.08,
-          1 - droughtFactor * 0.12,
-          1 - droughtFactor * 0.08,
+          1 - treeDroop * 0.075,
+          1 - treeDroop * 0.11,
+          1 - treeDroop * 0.075,
         );
       }
 
@@ -1529,17 +1899,32 @@ export function buildWorldLayers(
 
     if (slotGroups[9].visible) {
       if (allModules['legacy_windmill_festival']?.visible) {
+        const flowSpeed = (0.95 + rainFactor * 1.2 + breezeFactor * 1.5) * (1 - droughtFactor * 0.45);
         for (let i = 0; i < fauna.windmillRotors.length; i++) {
           fauna.windmillRotors[i].rotation.z -=
             dt * (0.95 + rainFactor * 1.2 + breezeFactor * 1.5) * animAmp;
         }
         if (fauna.windmillBiomeRefs?.waterwheelPivot) {
           fauna.windmillBiomeRefs.waterwheelPivot.rotation.z -=
-            dt * (1.25 + rainFactor * 0.65) * animAmp;
+            dt * flowSpeed * 1.15 * animAmp;
         }
         if (fauna.windmillBiomeRefs) {
-          fauna.windmillBiomeRefs.creekWaterMat.opacity =
+          const wb = fauna.windmillBiomeRefs;
+          wb.creekWaterMat.opacity =
             0.78 - droughtFactor * 0.14 + Math.sin(elapsed * 1.8 * animAmp) * 0.025;
+          if (wb.wheelRipple && wb.inletRipple && wb.rippleMat) {
+            const rippleVis = droughtFactor < 0.78;
+            wb.wheelRipple.visible = rippleVis;
+            wb.inletRipple.visible = rippleVis;
+            if (rippleVis) {
+              const pA = ((elapsed * 0.68 * animAmp) % 1 + 1) % 1;
+              const pB = ((elapsed * 0.54 * animAmp + 0.45) % 1 + 1) % 1;
+              wb.wheelRipple.scale.setScalar(0.75 + pA * 0.65);
+              wb.inletRipple.scale.setScalar(0.75 + pB * 0.75);
+              wb.rippleMat.opacity =
+                (0.28 + rainFactor * 0.14) * (1 - droughtFactor) * Math.sin(pA * Math.PI);
+            }
+          }
         }
       }
 
@@ -1608,16 +1993,17 @@ export function buildWorldLayers(
       if (fauna.templeAura && allModules['legacy_temple']?.visible) {
         const ta = fauna.templeAura;
         const pulse = 0.5 + 0.5 * Math.sin(elapsed * 2.0 * animAmp);
-        const duskNightBoost = 1 + nightAmount * 0.65;
+        const duskMix = THREE.MathUtils.smoothstep(nightAmount, 0.06, 0.78);
+        const duskNightBoost = 1 + duskMix * 0.85;
         ta.haloRing.scale.setScalar(0.96 + pulse * 0.12);
         ta.haloRing.rotation.z = elapsed * 0.22 * animAmp;
-        ta.haloMat.opacity = (0.28 + pulse * 0.22) * duskNightBoost;
+        ta.haloMat.opacity = (0.26 + pulse * 0.2) * duskNightBoost;
         ta.auraMat.opacity = (0.075 + pulse * 0.075) * duskNightBoost;
         ta.auraDome.rotation.y = elapsed * 0.16 * animAmp;
         ta.altarOrb.rotation.y = elapsed * 1.05 * animAmp;
         ta.altarOrb.position.y = 0.62 + Math.sin(elapsed * 2.2 * animAmp) * 0.045;
         ta.glowSprite.position.y = ta.altarOrb.position.y + 0.08;
-        ta.glowSprite.scale.setScalar(1.38 + pulse * 0.22 + nightAmount * 0.24);
+        ta.glowSprite.scale.setScalar(1.38 + pulse * 0.22 + duskMix * 0.28);
         ta.glowMat.opacity = (0.22 + pulse * 0.18) * duskNightBoost;
 
         const motesLimit = Math.max(4, Math.round(ta.moteSpecs.length * particleDensity));
@@ -1779,6 +2165,7 @@ export function buildWorldLayers(
       const slotIdx = isCommons ? 8 : (MODULE_SLOTS[item.moduleKey] ?? 9) - 1;
       const mod = isCommons ? fauna.villageCommonsGroup : allModules[item.moduleKey];
       if (!slotGroups[slotIdx].visible || !mod || !mod.visible) continue;
+      if (item.podId && !fauna.villageBuildPods[item.podId].visible) continue;
 
       const v = item.actor;
       if (v.mode === 'walk') {
@@ -1797,6 +2184,14 @@ export function buildWorldLayers(
         v.legR.rotation.x = -stride * 0.55;
         v.armL.rotation.x = -stride * 0.45;
         v.armR.rotation.x = stride * 0.45;
+      } else if (v.mode === 'work') {
+        const workWave = Math.sin(elapsed * v.speed * creatureAmp + v.phase);
+        v.group.position.set(v.centerX, groundHeightAt(v.centerX, v.centerZ), v.centerZ);
+        v.group.rotation.y = v.baseRotY + workWave * 0.22;
+        v.legL.rotation.x = 0;
+        v.legR.rotation.x = 0;
+        v.armL.rotation.x = -0.35 + workWave * 0.22;
+        v.armR.rotation.x = -0.62 - workWave * 0.42;
       } else {
         const sway = Math.sin(elapsed * v.speed * creatureAmp + v.phase);
         const hop = Math.max(0, Math.sin(elapsed * v.speed * 1.5 * creatureAmp + v.phase)) * 0.06;

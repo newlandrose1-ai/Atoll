@@ -194,6 +194,74 @@ export function buildEcologyModules(
   }
 
   // ============================================================================
+  // SLOT 1B: foundation_limestone
+  // ============================================================================
+  {
+    const raw = new THREE.Group();
+    const slabGeo = new THREE.CylinderGeometry(0.32, 0.38, 0.14, 7);
+    const pebbleGeo = new THREE.DodecahedronGeometry(0.15, 0);
+    const placements = [
+      { x: -1.9, z: -3.5, s: 1.18 },
+      { x: 2.9, z: -2.88, s: 1.04 },
+      { x: -4.1, z: 2.08, s: 1.1 },
+      { x: 1.35, z: 3.18, s: 0.96 },
+      { x: -0.25, z: -4.2, s: 1.2 },
+      { x: -5.1, z: -2.5, s: 1.28 },
+      { x: 4.8, z: -2.3, s: 1.16 },
+      { x: 4.2, z: 3.9, s: 1.08 },
+      { x: -3.8, z: 4.1, s: 1.22 },
+      { x: 1.48, z: -5.08, s: 1.12 },
+      { x: 5.5, z: 0.65, s: 1.06 },
+      { x: -5.4, z: 0.95, s: 1.02 },
+    ];
+    placements.forEach((p, i) => {
+      const m = new THREE.Mesh(i % 2 === 0 ? slabGeo : pebbleGeo, i % 2 === 0 ? mats.rockPebble : mats.sandLight);
+      const bounds = getFootprintGroundBounds(p.x, p.z, 0.24 * p.s, 0.24 * p.s);
+      m.position.set(p.x, bounds.minY + (i % 2 === 0 ? 0.065 : 0.055), p.z);
+      m.scale.set(p.s, p.s * 0.68, p.s * 0.92);
+      m.rotation.y = rng() * Math.PI * 2;
+      m.castShadow = true;
+      m.receiveShadow = true;
+      raw.add(m);
+    });
+    modules['foundation_limestone'] = mergeGroupByMaterial(raw, trackGeo);
+  }
+
+  // ============================================================================
+  // SLOT 1C: foundation_sandstone
+  // ============================================================================
+  {
+    const raw = new THREE.Group();
+    const blockGeo = new THREE.CylinderGeometry(0.28, 0.34, 0.22, 5);
+    const capGeo = new THREE.BoxGeometry(0.38, 0.12, 0.32);
+    const placements = [
+      { x: -1.85, z: -3.55, s: 1.15 },
+      { x: 2.85, z: -2.95, s: 0.98 },
+      { x: -4.15, z: 2.05, s: 1.12 },
+      { x: 1.25, z: 3.15, s: 0.92 },
+      { x: -0.25, z: -4.25, s: 1.24 },
+      { x: -5.15, z: -2.55, s: 1.32 },
+      { x: 4.85, z: -2.35, s: 1.18 },
+      { x: 4.25, z: 3.95, s: 1.08 },
+      { x: -3.85, z: 4.15, s: 1.22 },
+      { x: 1.45, z: -5.15, s: 1.16 },
+      { x: 5.55, z: 0.65, s: 1.1 },
+      { x: -5.45, z: 0.95, s: 1.05 },
+    ];
+    placements.forEach((p, i) => {
+      const m = new THREE.Mesh(i % 2 === 0 ? blockGeo : capGeo, i % 2 === 0 ? mats.sandstoneOchre : mats.rockSecondary);
+      const bounds = getFootprintGroundBounds(p.x, p.z, 0.24 * p.s, 0.24 * p.s);
+      m.position.set(p.x, bounds.minY + (i % 2 === 0 ? 0.085 : 0.05), p.z);
+      m.scale.set(p.s, p.s * 0.85, p.s);
+      m.rotation.y = rng() * Math.PI * 2;
+      m.castShadow = true;
+      m.receiveShadow = true;
+      raw.add(m);
+    });
+    modules['foundation_sandstone'] = mergeGroupByMaterial(raw, trackGeo);
+  }
+
+  // ============================================================================
   // SLOT 2: soil_loam
   // ============================================================================
   {
@@ -259,6 +327,119 @@ export function buildEcologyModules(
       sproutsAdded++;
     }
     modules['soil_loam'] = mergeGroupByMaterial(raw, trackGeo, {
+      castShadow: false,
+      receiveShadow: true,
+    });
+  }
+
+  // ============================================================================
+  // SLOT 2B: soil_peat
+  // ============================================================================
+  {
+    const raw = new THREE.Group();
+    const sedgeGeo = new THREE.ConeGeometry(0.045, 0.32, 5);
+    sedgeGeo.translate(0, 0.13, 0);
+    const cushionGeo = new THREE.SphereGeometry(0.14, 6, 4);
+
+    let cushions = 0;
+    let attempts = 0;
+    while (cushions < 46 && attempts < 560) {
+      attempts++;
+      const angle = rng() * Math.PI * 2;
+      const rad = Math.sqrt(rng()) * (islandRadiusAt(angle) - 0.68);
+      const x = Math.cos(angle) * rad;
+      const z = Math.sin(angle) * rad;
+      if (!isClearMeadow(x, z)) continue;
+
+      const mound = new THREE.Mesh(cushionGeo, cushions % 2 === 0 ? mats.leafMint : mats.mossIvy);
+      mound.position.set(x, groundHeightAt(x, z) - 0.025, z);
+      mound.scale.set(1.1 + rng() * 0.5, 0.32 + rng() * 0.16, 1.0 + rng() * 0.45);
+      mound.rotation.y = rng() * Math.PI * 2;
+      raw.add(mound);
+      cushions++;
+    }
+
+    let sedges = 0;
+    attempts = 0;
+    while (sedges < 52 && attempts < 560) {
+      attempts++;
+      const angle = rng() * Math.PI * 2;
+      const rad = Math.sqrt(rng()) * (islandRadiusAt(angle) - 0.68);
+      const x = Math.cos(angle) * rad;
+      const z = Math.sin(angle) * rad;
+      if (!isClearMeadow(x, z)) continue;
+
+      const tuft = new THREE.Group();
+      tuft.position.set(x, groundHeightAt(x, z) - 0.018, z);
+      const count = 3 + (sedges % 2);
+      for (let b = 0; b < count; b++) {
+        const blade = new THREE.Mesh(sedgeGeo, b % 2 === 0 ? mats.sprout : mats.grass);
+        blade.rotation.y = (b / count) * Math.PI * 2 + rng() * 0.35;
+        blade.rotation.z = 0.09 + rng() * 0.18;
+        blade.scale.setScalar(0.85 + rng() * 0.5);
+        tuft.add(blade);
+      }
+      raw.add(tuft);
+      sedges++;
+    }
+
+    modules['soil_peat'] = mergeGroupByMaterial(raw, trackGeo, {
+      castShadow: false,
+      receiveShadow: true,
+    });
+  }
+
+  // ============================================================================
+  // SLOT 2C: soil_mineral_ash
+  // ============================================================================
+  {
+    const raw = new THREE.Group();
+    const spikeGeo = new THREE.ConeGeometry(0.048, 0.24, 4);
+    spikeGeo.translate(0, 0.1, 0);
+    const gritGeo = new THREE.DodecahedronGeometry(0.085, 0);
+
+    let clumps = 0;
+    let attempts = 0;
+    while (clumps < 48 && attempts < 560) {
+      attempts++;
+      const angle = rng() * Math.PI * 2;
+      const rad = Math.sqrt(rng()) * (islandRadiusAt(angle) - 0.68);
+      const x = Math.cos(angle) * rad;
+      const z = Math.sin(angle) * rad;
+      if (!isClearMeadow(x, z)) continue;
+
+      const stone = new THREE.Mesh(gritGeo, clumps % 2 === 0 ? mats.rockPebble : mats.steppeGold);
+      stone.position.set(x, groundHeightAt(x, z) - 0.015, z);
+      stone.scale.set(1.15, 0.38, 0.95);
+      stone.rotation.y = rng() * Math.PI * 2;
+      raw.add(stone);
+      clumps++;
+    }
+
+    let shoots = 0;
+    attempts = 0;
+    while (shoots < 54 && attempts < 560) {
+      attempts++;
+      const angle = rng() * Math.PI * 2;
+      const rad = Math.sqrt(rng()) * (islandRadiusAt(angle) - 0.68);
+      const x = Math.cos(angle) * rad;
+      const z = Math.sin(angle) * rad;
+      if (!isClearMeadow(x, z)) continue;
+
+      const tuft = new THREE.Group();
+      tuft.position.set(x, groundHeightAt(x, z) - 0.016, z);
+      for (let b = 0; b < 3; b++) {
+        const sp = new THREE.Mesh(spikeGeo, b === 0 ? mats.steppeGold : mats.sprout);
+        sp.rotation.y = (b / 3) * Math.PI * 2 + rng() * 0.4;
+        sp.rotation.z = 0.14 + rng() * 0.22;
+        sp.scale.setScalar(0.78 + rng() * 0.45);
+        tuft.add(sp);
+      }
+      raw.add(tuft);
+      shoots++;
+    }
+
+    modules['soil_mineral_ash'] = mergeGroupByMaterial(raw, trackGeo, {
       castShadow: false,
       receiveShadow: true,
     });
@@ -909,6 +1090,15 @@ export function buildEcologyModules(
         bl.rotation.z = 0.28 + rng() * 0.2;
         clump.add(bl);
       }
+      if (i % 5 === 0) {
+        const pad = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.085, 0.014, 7), mats.leafMint);
+        pad.position.set(0.11, 0.024, 0.08);
+        clump.add(pad);
+        const lotus = new THREE.Mesh(new THREE.SphereGeometry(0.036, 5, 4), mats.flowerColors[0]);
+        lotus.position.set(0.11, 0.052, 0.08);
+        lotus.scale.set(1.0, 0.8, 1.0);
+        clump.add(lotus);
+      }
       raw.add(clump);
     }
     modules['plant_water_reeds'] = mergeGroupByMaterial(raw, trackGeo, {
@@ -948,6 +1138,11 @@ export function buildEcologyModules(
         frond.rotation.z = 0.88;
         frond.scale.set(0.75, 1, 0.35);
         fern.add(frond);
+      }
+      if (added % 2 === 0) {
+        const bud = new THREE.Mesh(new THREE.SphereGeometry(0.03, 5, 4), mats.sporeGlow);
+        bud.position.set(0, 0.14, 0);
+        fern.add(bud);
       }
       raw.add(fern);
       added++;

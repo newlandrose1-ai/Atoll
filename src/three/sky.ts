@@ -177,22 +177,32 @@ const SPORE_NADIR = new THREE.Color('#4a466b');
 const MARSH_ZENITH_TINT = new THREE.Color('#69b3d6');
 const MARSH_HORIZON_TINT = new THREE.Color('#cbeff2');
 const MARSH_NADIR_TINT = new THREE.Color('#addbe0');
+const MARSH_KEY_TINT = new THREE.Color('#eefaf9');
+const MARSH_HEMI_GROUND = new THREE.Color('#95beba');
 
 const ASHLAND_ZENITH_TINT = new THREE.Color('#666275');
 const ASHLAND_HORIZON_TINT = new THREE.Color('#dfc0b8');
 const ASHLAND_NADIR_TINT = new THREE.Color('#8a7a7c');
+const ASHLAND_KEY_TINT = new THREE.Color('#ffdfc7');
+const ASHLAND_HEMI_GROUND = new THREE.Color('#8a7a78');
 
 const STEPPE_ZENITH_TINT = new THREE.Color('#6da8db');
 const STEPPE_HORIZON_TINT = new THREE.Color('#f0dec0');
 const STEPPE_NADIR_TINT = new THREE.Color('#d4be98');
+const STEPPE_KEY_TINT = new THREE.Color('#fff0c9');
+const STEPPE_HEMI_GROUND = new THREE.Color('#c4ab82');
 
 const FUNGAL_ZENITH_TINT = new THREE.Color('#5a5e9c');
 const FUNGAL_HORIZON_TINT = new THREE.Color('#d2cbed');
 const FUNGAL_NADIR_TINT = new THREE.Color('#8782ab');
+const FUNGAL_KEY_TINT = new THREE.Color('#e8e2ff');
+const FUNGAL_HEMI_GROUND = new THREE.Color('#839e98');
 
 const ASH_MOTE_COLOR = new THREE.Color('#ffb482');
 const SPORE_MOTE_COLOR = new THREE.Color('#bcefd8');
 const DUST_MOTE_COLOR = new THREE.Color('#f2dec0');
+const POLLEN_MOTE_COLOR = new THREE.Color('#fcf0ba');
+const SPRAY_MOTE_COLOR = new THREE.Color('#d8f6fa');
 const BREEZE_STREAK_COLOR = new THREE.Color('#f2f8ff');
 const MIST_WISP_COLOR = new THREE.Color('#e6f0f7');
 
@@ -656,7 +666,7 @@ export function createSkySystem(scene: THREE.Scene, _isSoftwareGl: boolean): Sky
 
   scene.add(group);
 
-  let cachedMoteMode: 'none' | 'ash' | 'spore' | 'dust' = 'none';
+  let cachedMoteMode: 'none' | 'ash' | 'spore' | 'dust' | 'pollen' | 'spray' = 'none';
   let cachedWindMode: 'none' | 'breeze' | 'mist' = 'none';
   let cachedAuroraBiome: BiomeId | null | undefined = undefined;
   const rainTiltQuat = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 0, -0.12));
@@ -701,13 +711,14 @@ export function createSkySystem(scene: THREE.Scene, _isSoftwareGl: boolean): Sky
     const t = THREE.MathUtils.smoothstep(hoursFloat, s0.hour, s1.hour);
     const dullMix = 1 - THREE.MathUtils.clamp(greenFactor, 0, 1);
     const dayTint = 1 - nightAmount;
+    const biomeTint = 0.28 + 0.72 * dayTint;
 
-    // Zenith (subtle biome sky identity in daylight, shifting deep indigo on Starry Night FX, soft twilight pastel in Cosmic)
+    // Zenith (subtle biome sky identity in daylight, tapering softly into dusk & night)
     _colorA.copy(s0.zenith).lerp(s1.zenith, t);
-    if (biomeId === 'coastal_marsh') _colorA.lerp(MARSH_ZENITH_TINT, 0.24 * dayTint);
-    else if (biomeId === 'volcanic_ashland') _colorA.lerp(ASHLAND_ZENITH_TINT, 0.34 * dayTint);
-    else if (biomeId === 'dry_steppe') _colorA.lerp(STEPPE_ZENITH_TINT, 0.22 * dayTint);
-    else if (biomeId === 'fungal_hollow') _colorA.lerp(FUNGAL_ZENITH_TINT, 0.32 * dayTint);
+    if (biomeId === 'coastal_marsh') _colorA.lerp(MARSH_ZENITH_TINT, 0.24 * biomeTint);
+    else if (biomeId === 'volcanic_ashland') _colorA.lerp(ASHLAND_ZENITH_TINT, 0.34 * biomeTint);
+    else if (biomeId === 'dry_steppe') _colorA.lerp(STEPPE_ZENITH_TINT, 0.22 * biomeTint);
+    else if (biomeId === 'fungal_hollow') _colorA.lerp(FUNGAL_ZENITH_TINT, 0.32 * biomeTint);
     _colorB.copy(DULL_ZENITH_DAY).lerp(DULL_ZENITH_NIGHT, nightAmount);
     _colorC.copy(_colorA).lerp(_colorB, dullMix * 0.85);
     _colorC.lerp(DROUGHT_ZENITH, droughtFactor * (1 - nightAmount * 0.55));
@@ -724,13 +735,13 @@ export function createSkySystem(scene: THREE.Scene, _isSoftwareGl: boolean): Sky
     // Horizon (stronger biome atmospheric signature)
     _colorA.copy(s0.horizon).lerp(s1.horizon, t);
     if (biomeId === 'coastal_marsh') {
-      _colorA.lerp(MARSH_HORIZON_TINT, 0.34 * dayTint);
+      _colorA.lerp(MARSH_HORIZON_TINT, 0.34 * biomeTint);
     } else if (biomeId === 'volcanic_ashland') {
-      _colorA.lerp(ASHLAND_HORIZON_TINT, 0.36 * dayTint);
+      _colorA.lerp(ASHLAND_HORIZON_TINT, 0.36 * biomeTint);
     } else if (biomeId === 'dry_steppe') {
-      _colorA.lerp(STEPPE_HORIZON_TINT, 0.36 * dayTint);
+      _colorA.lerp(STEPPE_HORIZON_TINT, 0.36 * biomeTint);
     } else if (biomeId === 'fungal_hollow') {
-      _colorA.lerp(FUNGAL_HORIZON_TINT, 0.38 * dayTint);
+      _colorA.lerp(FUNGAL_HORIZON_TINT, 0.38 * biomeTint);
     }
     _colorB.copy(DULL_HORIZON_DAY).lerp(DULL_HORIZON_NIGHT, nightAmount);
     _colorC.copy(_colorA).lerp(_colorB, dullMix * 0.85);
@@ -747,10 +758,10 @@ export function createSkySystem(scene: THREE.Scene, _isSoftwareGl: boolean): Sky
 
     // Nadir
     _colorA.copy(s0.nadir).lerp(s1.nadir, t);
-    if (biomeId === 'coastal_marsh') _colorA.lerp(MARSH_NADIR_TINT, 0.28 * dayTint);
-    else if (biomeId === 'volcanic_ashland') _colorA.lerp(ASHLAND_NADIR_TINT, 0.32 * dayTint);
-    else if (biomeId === 'dry_steppe') _colorA.lerp(STEPPE_NADIR_TINT, 0.3 * dayTint);
-    else if (biomeId === 'fungal_hollow') _colorA.lerp(FUNGAL_NADIR_TINT, 0.32 * dayTint);
+    if (biomeId === 'coastal_marsh') _colorA.lerp(MARSH_NADIR_TINT, 0.28 * biomeTint);
+    else if (biomeId === 'volcanic_ashland') _colorA.lerp(ASHLAND_NADIR_TINT, 0.32 * biomeTint);
+    else if (biomeId === 'dry_steppe') _colorA.lerp(STEPPE_NADIR_TINT, 0.3 * biomeTint);
+    else if (biomeId === 'fungal_hollow') _colorA.lerp(FUNGAL_NADIR_TINT, 0.32 * biomeTint);
     _colorB.copy(DULL_NADIR_DAY).lerp(DULL_NADIR_NIGHT, nightAmount);
     _colorC.copy(_colorA).lerp(_colorB, dullMix * 0.85);
     _colorC.lerp(DROUGHT_NADIR, droughtFactor * (1 - nightAmount * 0.55));
@@ -764,6 +775,17 @@ export function createSkySystem(scene: THREE.Scene, _isSoftwareGl: boolean): Sky
     }
     skyUniforms.uNadir.value.copy(_colorC);
 
+    const biomeFogMult =
+      biomeId === 'fungal_hollow'
+        ? 1.22
+        : biomeId === 'coastal_marsh'
+          ? 1.18
+          : biomeId === 'volcanic_ashland'
+            ? 1.12
+            : biomeId === 'dry_steppe'
+              ? 0.84
+              : 1.0;
+
     fog.color.copy(skyUniforms.uHorizon.value);
     fog.density =
       (0.0085 +
@@ -773,10 +795,15 @@ export function createSkySystem(scene: THREE.Scene, _isSoftwareGl: boolean): Sky
         droughtFactor * 0.005 +
         ashFactor * 0.0065 +
         sporeFactor * 0.0055) *
+      biomeFogMult *
       (1 - starryMix * 0.35) *
       (1 - cosmicMix * 0.88);
 
     keyLight.color.copy(s0.keyColor).lerp(s1.keyColor, t);
+    if (biomeId === 'coastal_marsh') keyLight.color.lerp(MARSH_KEY_TINT, 0.24 * dayTint);
+    else if (biomeId === 'volcanic_ashland') keyLight.color.lerp(ASHLAND_KEY_TINT, 0.3 * dayTint);
+    else if (biomeId === 'dry_steppe') keyLight.color.lerp(STEPPE_KEY_TINT, 0.34 * dayTint);
+    else if (biomeId === 'fungal_hollow') keyLight.color.lerp(FUNGAL_KEY_TINT, 0.28 * biomeTint);
     keyLight.color.lerp(DROUGHT_KEY_COLOR, droughtFactor * 0.65);
     keyLight.color.lerp(RAIN_KEY_COLOR, rainFactor * 0.7);
     keyLight.color.lerp(SKY_STOPS[0].keyColor, starryMix * 0.72);
@@ -790,12 +817,23 @@ export function createSkySystem(scene: THREE.Scene, _isSoftwareGl: boolean): Sky
 
     hemiLight.color
       .copy(s0.hemiSky)
-      .lerp(s1.hemiSky, t)
+      .lerp(s1.hemiSky, t);
+    if (biomeId === 'coastal_marsh') hemiLight.color.lerp(MARSH_HORIZON_TINT, 0.22 * biomeTint);
+    else if (biomeId === 'volcanic_ashland') hemiLight.color.lerp(ASHLAND_HORIZON_TINT, 0.24 * biomeTint);
+    else if (biomeId === 'dry_steppe') hemiLight.color.lerp(STEPPE_HORIZON_TINT, 0.22 * biomeTint);
+    else if (biomeId === 'fungal_hollow') hemiLight.color.lerp(FUNGAL_HORIZON_TINT, 0.28 * biomeTint);
+    hemiLight.color
       .lerp(RAIN_HORIZON, rainFactor * 0.5)
       .lerp(SKY_STOPS[0].hemiSky, starryMix * 0.75);
+
     hemiLight.groundColor
       .copy(s0.hemiGround)
-      .lerp(s1.hemiGround, t)
+      .lerp(s1.hemiGround, t);
+    if (biomeId === 'coastal_marsh') hemiLight.groundColor.lerp(MARSH_HEMI_GROUND, 0.38 * biomeTint);
+    else if (biomeId === 'volcanic_ashland') hemiLight.groundColor.lerp(ASHLAND_HEMI_GROUND, 0.42 * biomeTint);
+    else if (biomeId === 'dry_steppe') hemiLight.groundColor.lerp(STEPPE_HEMI_GROUND, 0.42 * biomeTint);
+    else if (biomeId === 'fungal_hollow') hemiLight.groundColor.lerp(FUNGAL_HEMI_GROUND, 0.4 * biomeTint);
+    hemiLight.groundColor
       .lerp(DROUGHT_NADIR, droughtFactor * 0.45)
       .lerp(SKY_STOPS[0].hemiGround, starryMix * 0.65);
     hemiLight.intensity =
@@ -970,34 +1008,76 @@ export function createSkySystem(scene: THREE.Scene, _isSoftwareGl: boolean): Sky
     }
 
     const dustStrength = droughtFactor * 0.55;
-    const moteStrength = Math.max(ashFactor, sporeFactor, dustStrength);
+    const ambientBiomeMote =
+      (1 - rainFactor * 0.85) *
+      THREE.MathUtils.clamp((greenFactor - 0.15) / 0.5, 0, 1) *
+      (biomeId === 'temperate_grove'
+        ? 0.22 * (1 - nightAmount * 0.6)
+        : biomeId === 'coastal_marsh'
+          ? 0.2 * (0.4 + breezeFactor * 0.6)
+          : biomeId === 'dry_steppe'
+            ? 0.22 * (1 - nightAmount * 0.5)
+            : biomeId === 'fungal_hollow'
+              ? 0.26 * (0.45 + nightAmount * 0.55)
+              : biomeId === 'volcanic_ashland'
+                ? 0.22
+                : 0);
+    const moteStrength = Math.max(ashFactor, sporeFactor, dustStrength, ambientBiomeMote);
     moteMesh.visible = moteStrength > 0.03 && localWeatherScale > 0.04;
     if (moteMesh.visible) {
-      const nextMode: 'ash' | 'spore' | 'dust' =
-        ashFactor >= sporeFactor && ashFactor >= dustStrength
-          ? 'ash'
-          : sporeFactor >= dustStrength
-            ? 'spore'
-            : 'dust';
+      let nextMode: 'ash' | 'spore' | 'dust' | 'pollen' | 'spray';
+      if (ashFactor >= sporeFactor && ashFactor >= dustStrength && ashFactor > ambientBiomeMote) {
+        nextMode = 'ash';
+      } else if (sporeFactor >= dustStrength && sporeFactor > ambientBiomeMote) {
+        nextMode = 'spore';
+      } else if (dustStrength > ambientBiomeMote) {
+        nextMode = 'dust';
+      } else if (biomeId === 'volcanic_ashland') {
+        nextMode = 'ash';
+      } else if (biomeId === 'fungal_hollow') {
+        nextMode = 'spore';
+      } else if (biomeId === 'coastal_marsh') {
+        nextMode = 'spray';
+      } else if (biomeId === 'dry_steppe') {
+        nextMode = 'dust';
+      } else {
+        nextMode = 'pollen';
+      }
       if (cachedMoteMode !== nextMode) {
         cachedMoteMode = nextMode;
         moteMat.color.copy(
-          nextMode === 'ash' ? ASH_MOTE_COLOR : nextMode === 'spore' ? SPORE_MOTE_COLOR : DUST_MOTE_COLOR,
+          nextMode === 'ash'
+            ? ASH_MOTE_COLOR
+            : nextMode === 'spore'
+              ? SPORE_MOTE_COLOR
+              : nextMode === 'pollen'
+                ? POLLEN_MOTE_COLOR
+                : nextMode === 'spray'
+                  ? SPRAY_MOTE_COLOR
+                  : DUST_MOTE_COLOR,
         );
       }
-      moteMat.opacity = moteStrength * (nextMode === 'dust' ? 0.52 : 0.74) * localWeatherScale;
+      const isAmbientOnly = Math.max(ashFactor, sporeFactor, dustStrength) <= ambientBiomeMote;
+      const baseOpacity = isAmbientOnly
+        ? 0.9
+        : nextMode === 'dust'
+          ? 0.52
+          : 0.74;
+      moteMat.opacity = Math.min(0.76, moteStrength * baseOpacity) * localWeatherScale;
+      const activeMotes = isAmbientOnly ? Math.round(moteCount * 0.42) : moteCount;
+      moteMesh.count = activeMotes;
       _quatA.identity();
-      for (let i = 0; i < moteCount; i++) {
+      for (let i = 0; i < activeMotes; i++) {
         const m = motes[i];
-        m.y += m.speed * (nextMode === 'spore' ? 0.58 : 1.0) * dt * animAmp;
+        m.y += m.speed * (nextMode === 'spore' || nextMode === 'pollen' ? 0.52 : 1.0) * dt * animAmp;
         if (m.y > 5.5) m.y = 0.2;
         const driftX =
           m.x +
           Math.sin(elapsed * 0.8 + m.phase) * 0.35 +
-          (nextMode === 'ash' ? elapsed * 0.28 : 0);
+          (nextMode === 'ash' || nextMode === 'spray' ? elapsed * 0.24 : 0);
         const wrappedX = ((driftX + 8.5) % 17 + 17) % 17 - 8.5;
         const mz = m.z + Math.cos(elapsed * 0.7 + m.phase) * 0.25;
-        const s = 0.65 + 0.45 * Math.sin(elapsed * 2.1 + m.phase);
+        const s = (isAmbientOnly ? 0.48 : 0.65) + 0.38 * Math.sin(elapsed * 2.1 + m.phase);
         _vec3A.set(wrappedX, m.y, mz);
         _vec3B.set(s, s, s);
         _mat4A.compose(_vec3A, _quatA, _vec3B);

@@ -1,6 +1,7 @@
 import { ArrowLeft, Check, Sparkles, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { BIOME_DEFS, STACK_DEFS } from '../game/layerCatalog';
+import { BIOME_DEFS, getOptionsForSlot, STACK_DEFS } from '../game/layerCatalog';
+import { MAX_SAVED_ISLANDS } from '../game/terrariumEngine';
 import { ArchipelagoPerkDef, BiomeId, StackId } from '../types/world';
 import { useModalFocusTrap } from './useModalFocusTrap';
 
@@ -9,8 +10,15 @@ interface NewIslandModalProps {
   returnToIslands?: boolean;
   isDarkSky: boolean;
   currentStackId: StackId;
+  islandCount?: number;
+  existingNames?: readonly string[];
   unlockedPerks: ArchipelagoPerkDef[];
-  onCreate: (params: { stackId: StackId; preferredBiome: BiomeId | null; name?: string }) => void;
+  onCreate: (params: {
+    stackId: StackId;
+    preferredBiome: BiomeId | null;
+    foundationId: string;
+    name?: string;
+  }) => void;
   onClose: () => void;
 }
 
@@ -27,20 +35,30 @@ export function NewIslandModal({
   returnToIslands = false,
   isDarkSky,
   currentStackId,
+  islandCount = 1,
+  existingNames = [],
   unlockedPerks,
   onCreate,
   onClose,
 }: NewIslandModalProps) {
+  const atCapacity = islandCount >= MAX_SAVED_ISLANDS;
+  const foundations = getOptionsForSlot(1);
   const altStack: StackId = currentStackId === 'stillwater' ? 'wildfire' : 'stillwater';
   const [stackId, setStackId] = useState<StackId>(altStack);
+  const [foundationId, setFoundationId] = useState<string>(foundations[0]?.id ?? 'foundation_basalt');
   const [preferredBiome, setPreferredBiome] = useState<BiomeId | null>(null);
   const [name, setName] = useState('');
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const nameInputRef = useRef<HTMLInputElement | null>(null);
+  const normalizedExisting = new Set(existingNames.map((n) => n.trim().toLowerCase()));
+  const trimmedName = name.trim();
+  const hasDuplicateName =
+    trimmedName.length > 0 && normalizedExisting.has(trimmedName.toLowerCase());
 
   useEffect(() => {
     if (open) {
       setStackId(currentStackId === 'stillwater' ? 'wildfire' : 'stillwater');
+      setFoundationId('foundation_basalt');
       setPreferredBiome(null);
       setName('');
     }
@@ -97,8 +115,8 @@ export function NewIslandModal({
             <h2 id="new-island-title" className="font-display text-xl font-semibold tracking-tight leading-snug">
               Start New Island
             </h2>
-            <p className="mt-1 text-xs opacity-80 leading-snug">
-              Every island starts fresh at Layer 1 with one of three random Starting Relics.
+            <p className="mt-1 text-xs opacity-80 leading-snug tabular-nums">
+              World {Math.min(MAX_SAVED_ISLANDS, islandCount + 1)} of {MAX_SAVED_ISLANDS} · Starts at Layer 1 with a random Starting Relic and shares Archipelago Perks.
             </p>
           </div>
           <button
@@ -124,7 +142,7 @@ export function NewIslandModal({
             >
               <div className="text-xs font-semibold flex items-center gap-1.5">
                 <Sparkles className="h-3.5 w-3.5 text-emerald-500 shrink-0" aria-hidden="true" />
-                <span>Active Archipelago Perks ({unlockedPerks.length})</span>
+                <span>Shared Archipelago Perks ({unlockedPerks.length})</span>
               </div>
               <p className="mt-1 text-xs opacity-85 leading-snug">
                 {unlockedPerks.map((p) => p.title).join(' · ')}
@@ -143,13 +161,18 @@ export function NewIslandModal({
               value={name}
               maxLength={28}
               onChange={(e) => setName(e.target.value)}
-              placeholder="Leave blank for a generated name"
+              placeholder="Leave blank for a unique island name"
               className={`w-full min-h-[44px] rounded-xl border px-3 text-sm ${
                 isDarkSky
                   ? 'bg-slate-800 border-white/12 text-white placeholder:text-slate-400 focus:border-emerald-400'
                   : 'bg-slate-50 border-slate-200 text-slate-900 placeholder:text-slate-500 focus:border-emerald-600'
               }`}
             />
+            {hasDuplicateName && (
+              <p className="mt-1 text-[11px] opacity-75">
+                Another saved island already uses this name.
+              </p>
+            )}
           </div>
 
           <div>
@@ -178,6 +201,44 @@ export function NewIslandModal({
                       <span className="text-xs opacity-75">{def.subtitle}</span>
                     </div>
                     <p className="mt-1 text-xs opacity-85 leading-snug">{def.description}</p>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div>
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+              <span className="text-xs font-semibold">Starting Bedrock (Layer 1)</span>
+            </div>
+            <div className="grid grid-cols-1 gap-2">
+              {foundations.map((fOpt) => {
+                const active = foundationId === fOpt.id;
+                return (
+                  <button
+                    key={fOpt.id}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => setFoundationId(fOpt.id)}
+                    className={`min-h-[54px] w-full rounded-2xl border p-3 text-left transition-transform duration-150 active:scale-[0.98] motion-reduce:active:scale-100 ${cardBtn(
+                      active,
+                    )}`}
+                  >
+                    <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
+                      <span className="font-display text-sm font-semibold flex items-center gap-1.5">
+                        {active && <Check className="h-3.5 w-3.5 shrink-0 text-emerald-500" aria-hidden="true" />}
+                        {fOpt.title}
+                      </span>
+                      {fOpt.identityTag && (
+                        <span className="text-xs opacity-75">{fOpt.identityTag}</span>
+                      )}
+                    </div>
+                    <p className="mt-0.5 text-xs opacity-85 leading-snug">{fOpt.subtitle}</p>
+                    {fOpt.leansToward && (
+                      <p className="mt-1 text-[11px] opacity-70 leading-snug">
+                        Leans toward: {fOpt.leansToward}
+                      </p>
+                    )}
                   </button>
                 );
               })}
@@ -250,16 +311,18 @@ export function NewIslandModal({
           </button>
           <button
             type="button"
+            disabled={atCapacity}
             onClick={() => {
-              onCreate({ stackId, preferredBiome, name: name.trim() || undefined });
+              if (atCapacity) return;
+              onCreate({ stackId, preferredBiome, foundationId, name: trimmedName || undefined });
             }}
-            className={`min-h-[44px] px-5 rounded-xl font-display text-sm font-semibold transition-transform active:scale-95 motion-reduce:active:scale-100 ${
+            className={`min-h-[44px] px-5 rounded-xl font-display text-sm font-semibold transition-transform active:scale-95 motion-reduce:active:scale-100 disabled:opacity-50 disabled:pointer-events-none ${
               isDarkSky
                 ? 'bg-emerald-500 text-slate-950 hover:bg-emerald-400'
                 : 'bg-slate-900 text-white hover:bg-slate-800'
             }`}
           >
-            Start Island
+            {atCapacity ? 'Archive Full (6/6)' : 'Start Island'}
           </button>
         </div>
       </div>

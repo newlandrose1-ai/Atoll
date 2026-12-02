@@ -333,22 +333,117 @@ export function getDefaultVillageBuilds(
   return [...picked];
 }
 
+export function getPresetBuildNames(settlementOptionId: string): string[] {
+  const ids = DEFAULT_SETTLEMENT_BUILDS[settlementOptionId] ?? [];
+  return ids.map(
+    (id) => VILLAGE_BUILD_CATALOG.find((item) => item.id === id)?.name ?? id,
+  );
+}
+
+export interface SettlementIdentitySummary {
+  matchedPresetId: string | null;
+  matchedPresetTitle: string | null;
+  motifPresetId: string | null;
+  motifTitle: string;
+  isCustomBlend: boolean;
+  activeBuildNames: string[];
+  materialCraftNote: string;
+  cohesionNote: string;
+}
+
+export function describeSettlementIdentity(island: {
+  biomeId: BiomeId | null;
+  selectedOptions: Partial<Record<LayerSlot, string>>;
+  villageBuilds: readonly VillageBuildId[];
+}): SettlementIdentitySummary {
+  const activeBuilds = island.villageBuilds ?? [];
+  let matchedPresetId: string | null = null;
+  let matchedPresetTitle: string | null = null;
+
+  for (const [presetId, presetBuilds] of Object.entries(DEFAULT_SETTLEMENT_BUILDS)) {
+    if (
+      activeBuilds.length === presetBuilds.length &&
+      presetBuilds.every((id) => activeBuilds.includes(id))
+    ) {
+      matchedPresetId = presetId;
+      matchedPresetTitle = getOptionById(presetId)?.title ?? null;
+      break;
+    }
+  }
+
+  const motifPresetId = island.selectedOptions[9] ?? matchedPresetId;
+  const motifOpt = getOptionById(motifPresetId ?? undefined);
+  const motifTitle = motifOpt?.identityTag ?? motifOpt?.title ?? 'Commons Hamlet';
+  const isCustomBlend = matchedPresetId === null && activeBuilds.length > 0;
+
+  const activeBuildNames = activeBuilds.map(
+    (id) => VILLAGE_BUILD_CATALOG.find((item) => item.id === id)?.name ?? id,
+  );
+
+  const foundationId = island.selectedOptions[1] ?? 'foundation_basalt';
+  const soilId = island.selectedOptions[2] ?? 'soil_loam';
+  const stonePhrase =
+    foundationId === 'foundation_limestone'
+      ? 'Pale limestone flagstones'
+      : foundationId === 'foundation_sandstone'
+        ? 'Warm ochre sandstone plinths'
+        : 'Dark basalt stonework';
+  const timberPhrase =
+    soilId === 'soil_peat'
+      ? 'peat-weathered timber & sedge thatch'
+      : soilId === 'soil_mineral_ash'
+        ? 'mineral-warmed cedar & ash-toned beds'
+        : 'loam-warmed timber & honey thatch';
+  const biomeName = island.biomeId ? BIOME_DEFS[island.biomeId].name : 'early terrain';
+  const materialCraftNote = `${stonePhrase} paired with ${timberPhrase} across the ${biomeName}.`;
+
+  let cohesionNote =
+    'Stepping-stone spurs and crossroads lanterns link each active plot around the central commons hearthstone.';
+  if (activeBuilds.includes('cottages') && activeBuilds.includes('herb_gardens')) {
+    cohesionNote =
+      'Window flower-boxes, rain barrels, and terraced herb beds share the quiet western garden lanes.';
+  } else if (activeBuilds.includes('anvil') && activeBuilds.includes('stable')) {
+    cohesionNote =
+      'The stone forge and fenced paddock anchor a shared craft yard along the eastern lane.';
+  } else if (activeBuilds.includes('reed_docks') && activeBuilds.includes('campfire')) {
+    cohesionNote =
+      'Shoreline pier pilings and stilt steps lead straight back to the warm commons hearth circle.';
+  } else if (activeBuilds.includes('market_stall') && activeBuilds.includes('hunting_tents')) {
+    cohesionNote =
+      'Expedition trails curve past the draw-well straight into the striped village market square.';
+  } else if (activeBuilds.includes('cottages') && activeBuilds.includes('market_stall')) {
+    cohesionNote =
+      'Porch cottages overlook the central crossroads lantern, stone draw-well, and provision stall.';
+  }
+
+  return {
+    matchedPresetId,
+    matchedPresetTitle,
+    motifPresetId,
+    motifTitle,
+    isCustomBlend,
+    activeBuildNames,
+    materialCraftNote,
+    cohesionNote,
+  };
+}
+
 export const LAYER_THRESHOLDS: readonly number[] = [0, 3, 8, 15, 24, 35, 48, 64, 84, 108];
 
 export const LAYER_SLOTS: readonly LayerSlotMeta[] = [
   {
     slot: 1,
     name: 'Foundation',
-    purpose: 'Anchor the island with exposed stone strata',
-    enablesSummary: 'Provides mineral bedrock for soil formation',
-    visualSign: 'Grey stone cairns and bedrock facets appear',
+    purpose: 'Choose the mineral bedrock that shapes cliffs, drainage, and early character',
+    enablesSummary: 'Sets cliff tone and anchors Living Soil at Layer 2',
+    visualSign: 'Basalt pillars, limestone shelves, or ochre sandstone strata emerge',
   },
   {
     slot: 2,
     name: 'Living Soil',
-    purpose: 'Soften bare stone into living moss and humus',
-    enablesSummary: 'Enables Layer 3 biome formation',
-    visualSign: 'Topsoil greens and first grass shoots emerge',
+    purpose: 'Choose the first living mantle softening bare stone into roots and humus',
+    enablesSummary: 'Enriches topsoil and guides the Layer 3 biome fork',
+    visualSign: 'Moss loam, tidal peat, or mineral ash-mold blankets the island',
   },
   {
     slot: 3,
@@ -445,6 +540,9 @@ export const BIOME_DEFS: Record<BiomeId, BiomeDef> = {
     description:
       'Soft clover basin fed by a clear spring and cascade; favors wildflowers, songbirds, deer, garden halls, and timber windmills.',
     pressuresLabel: 'Morning mist & gentle spring rain',
+    comfortBandLabel: 'Water 46–74% · Shelter 50–76% · Balanced Loam',
+    floraSignature: 'Clover wildflowers, songbird oaks & meadow deer',
+    droughtThreshold: 24,
     skyTint: '#8ac9ea',
     accentHex: '#63b384',
     isProvisional: true,
@@ -454,8 +552,11 @@ export const BIOME_DEFS: Record<BiomeId, BiomeDef> = {
     name: 'Coastal Marsh',
     subtitle: 'Tidal Flats & Reeds',
     description:
-      'Pale shell-sand apron and brackish reed pools; favors marsh reeds, crabs, herons, terrapins, stilt docks, and harbor beacons.',
+      'Pale shell-sand apron and brackish reed pools; favors marsh reeds, crabs, herons, terrapins, stilt docks, and tide pools.',
     pressuresLabel: 'Tidal surges & salt spray breezes',
+    comfortBandLabel: 'Water 64–88% · Shelter 42–68% · Tidal Brine',
+    floraSignature: 'Water reeds, tidal crabs, wading herons & terrapins',
+    droughtThreshold: 32,
     skyTint: '#78d2dc',
     accentHex: '#4ea7b8',
     isProvisional: true,
@@ -467,6 +568,9 @@ export const BIOME_DEFS: Record<BiomeId, BiomeDef> = {
     description:
       'Charcoal ash ridges and a steaming mineral basin; favors cinder scrub, ash beetles, resilient pines, ibex, basalt bastions, and beacons.',
     pressuresLabel: 'Ashfall drifts & warm ember gusts',
+    comfortBandLabel: 'Water 24–54% · Shelter 28–56% · Mineral Warmth',
+    floraSignature: 'Cinder scrub, ash beetles, charred pines & stone ibex',
+    droughtThreshold: 20,
     skyTint: '#c9a69d',
     accentHex: '#c27c63',
     isProvisional: true,
@@ -476,8 +580,11 @@ export const BIOME_DEFS: Record<BiomeId, BiomeDef> = {
     name: 'Dry Steppe',
     subtitle: 'Sandstone Mesas & Oasis',
     description:
-      'Sunlit ochre terraces around a sunken spring; favors feathergrass, burrowing skinks, hawks, palisade camps, and stone observatories.',
-    pressuresLabel: 'Sun-baked dry gales & dust haze',
+      'Sunlit ochre terraces around a sunken spring; favors feathergrass, burrowing skinks, palms, palisade camps, and stone observatories.',
+    pressuresLabel: 'Sun-baked dry gales & crisp dust haze',
+    comfortBandLabel: 'Water 20–48% · Shelter 36–62% · Sunlit Mesas',
+    floraSignature: 'Feathergrass, terrace skinks, shore palms & foxes',
+    droughtThreshold: 17,
     skyTint: '#e2c99d',
     accentHex: '#c99c58',
     isProvisional: true,
@@ -487,41 +594,116 @@ export const BIOME_DEFS: Record<BiomeId, BiomeDef> = {
     name: 'Fungal Hollow',
     subtitle: 'Spore Grotto & Toadstools',
     description:
-      'Cool moss-lavender hollow crowned with giant pastel fungi; favors shade ferns, newts, glow-moths, owls, garden cloisters, and shrines.',
+      'Cool moss-lavender hollow crowned with giant pastel fungi; favors glow ferns, moss newts, lantern boughs, and quiet cloisters.',
     pressuresLabel: 'Twilight spore blooms & damp fog',
+    comfortBandLabel: 'Water 58–86% · Shelter 64–90% · Twilight Shade',
+    floraSignature: 'Glow ferns, moss newts, lantern boughs & spore caps',
+    droughtThreshold: 28,
     skyTint: '#a69cd6',
     accentHex: '#8d7cc4',
     isProvisional: true,
   },
 };
 
+export function getBiomeDroughtThreshold(biomeId: BiomeId | null | undefined): number {
+  return biomeId ? BIOME_DEFS[biomeId].droughtThreshold : 24;
+}
+
 export const LAYER_CATALOG: readonly LayerOptionDef[] = [
-  // SLOT 1: FOUNDATION (Shared)
+  // SLOT 1: FOUNDATION (3 distinct bedrock choices)
   {
     id: 'foundation_basalt',
     slot: 1,
     stack: 'shared',
     allowedBiomes: 'all',
+    conditionPreference: { idealMoisture: 50, idealShelter: 52, idealFertility: 64 },
     title: 'Basalt Core',
-    subtitle: 'Weathered volcanic stone adrift in quiet air',
-    ecologyNote: 'Shared stone foundation before soil settles.',
-    enablesNote: 'Anchors Living Soil at Layer 2.',
+    identityTag: 'Volcanic Bedrock',
+    subtitle: 'Dark hexagonal volcanic columns rich in trace earth minerals',
+    ecologyNote: 'Dense dark stone holds gentle warmth and mineral fertility.',
+    enablesNote: 'Tints cliffs slate-charcoal and supports lush or ashland roots.',
+    leansToward: 'Mineral richness · Volcanic Ashland or Temperate Grove',
     visualModuleId: 'foundation_basalt',
     techEra: 'natural',
   },
+  {
+    id: 'foundation_limestone',
+    slot: 1,
+    stack: 'shared',
+    allowedBiomes: 'all',
+    conditionPreference: { idealMoisture: 72, idealShelter: 58, idealFertility: 54 },
+    title: 'Tidal Limestone Shelf',
+    identityTag: 'Porous Reef Stone',
+    subtitle: 'Pale weathered coral-limestone ledges veined with cool water pockets',
+    ecologyNote: 'Porous reef strata cradle dampness and soften shoreline ledges.',
+    enablesNote: 'Tints cliffs pale silver-cream and nourishes damp spring basins.',
+    leansToward: 'Cool moisture retention · Coastal Marsh or Fungal Hollow',
+    visualModuleId: 'foundation_limestone',
+    techEra: 'natural',
+  },
+  {
+    id: 'foundation_sandstone',
+    slot: 1,
+    stack: 'shared',
+    allowedBiomes: 'all',
+    conditionPreference: { idealMoisture: 36, idealShelter: 56, idealFertility: 46 },
+    title: 'Ochre Sandstone Table',
+    identityTag: 'Sunlit Strata',
+    subtitle: 'Warm layered sandstone slabs stepped gently against brisk winds',
+    ecologyNote: 'Drains rain cleanly while sheltering deep pioneer taproots.',
+    enablesNote: 'Tints cliffs warm sandstone and frames breezy terraced meadows.',
+    leansToward: 'Swift drainage & warmth · Dry Steppe or Temperate Grove',
+    visualModuleId: 'foundation_sandstone',
+    techEra: 'natural',
+  },
 
-  // SLOT 2: LIVING SOIL (Shared)
+  // SLOT 2: LIVING SOIL (3 distinct soil mantle choices)
   {
     id: 'soil_loam',
     slot: 2,
     stack: 'shared',
     allowedBiomes: 'all',
-    requiresAny: ['foundation_basalt'],
+    requiresAny: ['foundation_basalt', 'foundation_limestone', 'foundation_sandstone'],
+    conditionPreference: { idealMoisture: 58, idealShelter: 64, idealFertility: 62 },
     title: 'Living Moss & Loam',
-    subtitle: 'Damp humus, moss cushions, and tender green shoots',
-    ecologyNote: 'Shared living mantle across all islands.',
-    enablesNote: 'Supports the Layer 3 biome fork.',
+    identityTag: 'Verdant Humus',
+    subtitle: 'Soft forest humus, moss cushions, and tender green shoots',
+    ecologyNote: 'Balanced woodland loam cushions moisture and welcomes delicate roots.',
+    enablesNote: 'Sets lush meadow turf and leans gently toward groves or hollows.',
+    leansToward: 'Balanced moisture & shelter · Groves, Blooms & Songbirds',
     visualModuleId: 'soil_loam',
+    techEra: 'natural',
+  },
+  {
+    id: 'soil_peat',
+    slot: 2,
+    stack: 'shared',
+    allowedBiomes: 'all',
+    requiresAny: ['foundation_basalt', 'foundation_limestone', 'foundation_sandstone'],
+    conditionPreference: { idealMoisture: 76, idealShelter: 54, idealFertility: 54 },
+    title: 'Tidal Silt & Peat',
+    identityTag: 'Dewy Marsh Sponge',
+    subtitle: 'Shell-flecked silt, cool peat cushions, and supple sedge sprouts',
+    ecologyNote: 'Spongy shoreline peat holds standing dew and buffers dry spells.',
+    enablesNote: 'Cools topsoil and favors marshes, reed banks, and tidepool life.',
+    leansToward: 'High dampness · Coastal Marsh, Reeds & Wading Herons',
+    visualModuleId: 'soil_peat',
+    techEra: 'natural',
+  },
+  {
+    id: 'soil_mineral_ash',
+    slot: 2,
+    stack: 'shared',
+    allowedBiomes: 'all',
+    requiresAny: ['foundation_basalt', 'foundation_limestone', 'foundation_sandstone'],
+    conditionPreference: { idealMoisture: 38, idealShelter: 44, idealFertility: 64 },
+    title: 'Warm Mineral Ash-Mold',
+    identityTag: 'Sun-Warmed Loam',
+    subtitle: 'Gritty mineral ash bound by golden lichen crusts and dryland shoots',
+    ecologyNote: 'Porous mineral grit channels trace nutrients straight to hardy pioneers.',
+    enablesNote: 'Warms ground tone and favors ash ridges, steppe tufts, and pines.',
+    leansToward: 'Mineral vigor & airflow · Volcanic Ashland or Dry Steppe',
+    visualModuleId: 'soil_mineral_ash',
     techEra: 'natural',
   },
 
@@ -532,12 +714,14 @@ export const LAYER_CATALOG: readonly LayerOptionDef[] = [
     stack: 'shared',
     allowedBiomes: ['temperate_grove'],
     biomeForkId: 'temperate_grove',
-    requiresAny: ['soil_loam'],
+    requiresAny: ['soil_loam', 'soil_peat', 'soil_mineral_ash'],
     conditionPreference: { idealMoisture: 60, idealShelter: 64, idealFertility: 62 },
     title: 'Temperate Grove Basin',
+    identityTag: 'Spring & Meadow',
     subtitle: 'Freshwater spring pond, mossy stream, and soft waterfall',
-    ecologyNote: 'Warm damp shelter forms a lush inland grove.',
-    enablesNote: 'Unlocks meadow blooms, koi, songbirds, and garden halls.',
+    ecologyNote: 'Warm damp shelter forms a balanced inland grove.',
+    enablesNote: 'Unlocks meadow blooms, koi, songbirds, deer, and garden halls.',
+    leansToward: 'Even moisture & calm cover · Wildflowers & Blossom Canopies',
     visualModuleId: 'biome_temperate_grove',
     techEra: 'natural',
     isProvisional: true,
@@ -548,12 +732,14 @@ export const LAYER_CATALOG: readonly LayerOptionDef[] = [
     stack: 'shared',
     allowedBiomes: ['coastal_marsh'],
     biomeForkId: 'coastal_marsh',
-    requiresAny: ['soil_loam'],
+    requiresAny: ['soil_loam', 'soil_peat', 'soil_mineral_ash'],
     conditionPreference: { idealMoisture: 80, idealShelter: 50, idealFertility: 50 },
     title: 'Coastal Marsh Flats',
+    identityTag: 'Tidal Lagoon',
     subtitle: 'Shell-sand apron, turquoise tidal lagoon, and driftwood',
-    ecologyNote: 'High moisture floods the basin into tidal flats.',
-    enablesNote: 'Unlocks reeds, crabs, herons, marsh docks, and beacons.',
+    ecologyNote: 'High moisture floods the basin into sheltered tidal flats.',
+    enablesNote: 'Unlocks marsh reeds, crabs, herons, terrapins, and stilt docks.',
+    leansToward: 'High moisture · Tidal Flora, Sea Life & Reed Piers',
     visualModuleId: 'biome_coastal_marsh',
     techEra: 'natural',
     isProvisional: true,
@@ -564,12 +750,14 @@ export const LAYER_CATALOG: readonly LayerOptionDef[] = [
     stack: 'shared',
     allowedBiomes: ['volcanic_ashland'],
     biomeForkId: 'volcanic_ashland',
-    requiresAny: ['soil_loam'],
+    requiresAny: ['soil_loam', 'soil_peat', 'soil_mineral_ash'],
     conditionPreference: { idealMoisture: 36, idealShelter: 34, idealFertility: 65 },
     title: 'Volcanic Ashland Ridge',
-    subtitle: 'Smoldering cinder vent, obsidian crags, and warm spring',
-    ecologyNote: 'Mineral-rich stone and low shelter awaken an ashland ridge.',
-    enablesNote: 'Unlocks fireweed, ash beetles, falcons, stone bastions, and beacons.',
+    identityTag: 'Mineral Caldera',
+    subtitle: 'Smoldering cinder vent, obsidian crags, and warm mineral spring',
+    ecologyNote: 'Mineral-rich stone and open breezes awaken an ashland ridge.',
+    enablesNote: 'Unlocks fireweed, ash beetles, resilient pines, ibex, and stone crofts.',
+    leansToward: 'High mineral fertility · Pioneer Scrub & Ridge Wildlife',
     visualModuleId: 'biome_volcanic_ashland',
     techEra: 'natural',
     isProvisional: true,
@@ -580,12 +768,14 @@ export const LAYER_CATALOG: readonly LayerOptionDef[] = [
     stack: 'shared',
     allowedBiomes: ['dry_steppe'],
     biomeForkId: 'dry_steppe',
-    requiresAny: ['soil_loam'],
+    requiresAny: ['soil_loam', 'soil_peat', 'soil_mineral_ash'],
     conditionPreference: { idealMoisture: 28, idealShelter: 44, idealFertility: 38 },
     title: 'Dry Steppe Mesas',
-    subtitle: 'Stepped ochre sandstone ledges around a sunken oasis',
+    identityTag: 'Sunlit Terraces',
+    subtitle: 'Stepped ochre sandstone ledges around a sunken spring oasis',
     ecologyNote: 'Sun-baked dry air shapes wind-carved steppe terraces.',
-    enablesNote: 'Unlocks feathergrass, skinks, acacias, palisades, and observatories.',
+    enablesNote: 'Unlocks feathergrass, skinks, wind-bent palms, foxes, and camps.',
+    leansToward: 'Low moisture & open air · Steppe Tussocks & Mesa Trails',
     visualModuleId: 'biome_dry_steppe',
     techEra: 'natural',
     isProvisional: true,
@@ -596,12 +786,14 @@ export const LAYER_CATALOG: readonly LayerOptionDef[] = [
     stack: 'shared',
     allowedBiomes: ['fungal_hollow'],
     biomeForkId: 'fungal_hollow',
-    requiresAny: ['soil_loam'],
+    requiresAny: ['soil_loam', 'soil_peat', 'soil_mineral_ash'],
     conditionPreference: { idealMoisture: 70, idealShelter: 78, idealFertility: 72 },
     title: 'Fungal Hollow Grotto',
-    subtitle: 'Giant pastel toadstools, sunken tarn, and drifting spores',
-    ecologyNote: 'High shelter and damp fertile soil foster a fungal canopy.',
-    enablesNote: 'Unlocks shade ferns, newts, glow-moths, owls, and cloisters.',
+    identityTag: 'Spore Sanctuary',
+    subtitle: 'Giant pastel toadstools, sunken tarn, and drifting twilight spores',
+    ecologyNote: 'Deep shelter and damp fertile soil foster a glowing fungal canopy.',
+    enablesNote: 'Unlocks shade ferns, newts, glow-moths, owls, and quiet cloisters.',
+    leansToward: 'Deep shelter & damp shade · Twilight Moths & Owls',
     visualModuleId: 'biome_fungal_hollow',
     techEra: 'natural',
     isProvisional: true,
@@ -616,9 +808,11 @@ export const LAYER_CATALOG: readonly LayerOptionDef[] = [
     requiresAny: ['biome_temperate_grove', 'biome_coastal_marsh', 'biome_dry_steppe'],
     conditionPreference: { idealMoisture: 58, idealShelter: 60 },
     title: 'Pastel Wildflowers',
+    identityTag: 'Nectar Meadow',
     subtitle: 'Clover blooms, buttercups, and dense meadow turf',
     ecologyNote: 'Thick nectar mats stabilize topsoil against washouts.',
-    enablesNote: 'Draws butterflies and pond koi.',
+    enablesNote: 'Draws pastel butterflies and pond koi.',
+    leansToward: 'Flowering pollinators & sunlit meadow songbirds',
     visualModuleId: 'plant_wildflowers',
     techEra: 'natural',
   },
@@ -630,9 +824,11 @@ export const LAYER_CATALOG: readonly LayerOptionDef[] = [
     requiresAny: ['biome_coastal_marsh', 'biome_temperate_grove', 'biome_fungal_hollow'],
     conditionPreference: { idealMoisture: 76, idealFertility: 55 },
     title: 'Marsh Reeds & Lotus',
+    identityTag: 'Shoreline Nursery',
     subtitle: 'Swaying cattails and broadleaf shore plants',
     ecologyNote: 'Submerged root tangles shelter tidal nurseries.',
-    enablesNote: 'Supports crabs, frogs, and marsh dragonflies.',
+    enablesNote: 'Supports tidepool crabs, snails, and marsh dragonflies.',
+    leansToward: 'Water-edge fauna, wading herons & reed docks',
     visualModuleId: 'plant_water_reeds',
     techEra: 'natural',
   },
@@ -644,9 +840,11 @@ export const LAYER_CATALOG: readonly LayerOptionDef[] = [
     requiresAny: ['biome_fungal_hollow', 'biome_temperate_grove', 'biome_volcanic_ashland'],
     conditionPreference: { idealShelter: 72, idealMoisture: 66 },
     title: 'Shade Ferns & Moss Cushions',
-    subtitle: 'Layered bracken fronds under sheltered canopies',
+    identityTag: 'Dusk Understory',
+    subtitle: 'Layered bracken fronds beneath sheltered canopies',
     ecologyNote: 'Retains cool moisture beneath toadstools and crags.',
     enablesNote: 'Sustains luminous newts and twilight moths.',
+    leansToward: 'Cool sheltered amphibians, moths & night-roosting owls',
     visualModuleId: 'plant_glow_ferns',
     techEra: 'natural',
   },
@@ -658,9 +856,11 @@ export const LAYER_CATALOG: readonly LayerOptionDef[] = [
     requiresAny: ['biome_volcanic_ashland', 'biome_dry_steppe', 'biome_temperate_grove'],
     conditionPreference: { idealFertility: 60, idealShelter: 38 },
     title: 'Fireweed & Cinder Scrub',
+    identityTag: 'Mineral Pioneer',
     subtitle: 'Hardy violet spires sprouting first after disturbance',
     ecologyNote: 'Deep pioneer roots bind loose volcanic ash and scorched earth.',
     enablesNote: 'Feeds ash beetles and resilient orchard bees.',
+    leansToward: 'Hardy ridge insects, fire pines & mountain ibex',
     visualModuleId: 'plant_cinder_scrub',
     techEra: 'natural',
   },
@@ -672,9 +872,11 @@ export const LAYER_CATALOG: readonly LayerOptionDef[] = [
     requiresAny: ['biome_dry_steppe', 'biome_coastal_marsh', 'biome_temperate_grove'],
     conditionPreference: { idealMoisture: 36, idealShelter: 48 },
     title: 'Feathergrass & Salt Sage',
+    identityTag: 'Wind-Swept Tussocks',
     subtitle: 'Windswept golden tussocks built for dry gusts',
     ecologyNote: 'Tough blades trap drifting dust and morning dew.',
-    enablesNote: 'Shelters rock skinks and steppe hoverflies.',
+    enablesNote: 'Shelters terrace skinks and steppe hoverflies.',
+    leansToward: 'Burrowing skinks, coastal palms & wide-ranging foxes',
     visualModuleId: 'plant_steppe_grass',
     techEra: 'natural',
   },
@@ -686,9 +888,11 @@ export const LAYER_CATALOG: readonly LayerOptionDef[] = [
     requiresAny: ['biome_fungal_hollow', 'biome_volcanic_ashland'],
     conditionPreference: { idealMoisture: 62, idealFertility: 66 },
     title: 'Shelf Fungi & Puffballs',
+    identityTag: 'Mineral Decomposer',
     subtitle: 'Clustered spore-caps breaking down charred wood',
     ecologyNote: 'Rapid decomposers recycle mineral ash into rich soil.',
-    enablesNote: 'Feeds cave salamanders and lantern midges.',
+    enablesNote: 'Feeds cinder beetles and lantern midges.',
+    leansToward: 'Glow-rich soil, nocturnal insects & ridge roosts',
     visualModuleId: 'plant_spore_caps',
     techEra: 'natural',
   },
@@ -702,9 +906,11 @@ export const LAYER_CATALOG: readonly LayerOptionDef[] = [
     requiresAny: ['plant_wildflowers', 'plant_water_reeds', 'plant_glow_ferns'],
     conditionPreference: { idealMoisture: 64, idealShelter: 60 },
     title: 'Spring Koi & Pond Snails',
+    identityTag: 'Freshwater Shallows',
     subtitle: 'Pastel fish circling beneath calm lilypads',
     ecologyNote: 'Clean shaded spring water sustains gentle freshwater fish.',
     enablesNote: 'Attracts herons and meadow songbirds.',
+    leansToward: 'Calm water reflections, butterflies & songbirds',
     visualModuleId: 'small_pond_koi',
     techEra: 'natural',
   },
@@ -716,9 +922,11 @@ export const LAYER_CATALOG: readonly LayerOptionDef[] = [
     requiresAny: ['plant_water_reeds', 'plant_wildflowers'],
     conditionPreference: { idealMoisture: 74, idealShelter: 52 },
     title: 'Tidepool Crabs & Sea Stars',
+    identityTag: 'Tidal Bank Life',
     subtitle: 'Coral crabs scuttling beside shallow starfish',
     ecologyNote: 'Reed banks enrich tidal flats for bottom dwellers.',
-    enablesNote: 'Supports wading birds and marsh terrapins.',
+    enablesNote: 'Supports wading herons and marsh terrapins.',
+    leansToward: 'Dragonflies, wetland pines & basking terrapins',
     visualModuleId: 'small_marsh_crabs',
     techEra: 'natural',
   },
@@ -730,9 +938,11 @@ export const LAYER_CATALOG: readonly LayerOptionDef[] = [
     requiresAny: ['plant_glow_ferns', 'plant_water_reeds', 'plant_wildflowers'],
     conditionPreference: { idealShelter: 68, idealMoisture: 66 },
     title: 'Brook Newts & Moss Beetles',
+    identityTag: 'Damp Stone Dwellers',
     subtitle: 'Amber-bellied newts slipping between cool stones',
     ecologyNote: 'Moist fern shelter protects delicate amphibians.',
     enablesNote: 'Pairs with glow-moths and forest owls.',
+    leansToward: 'Twilight pollinators, moss cypress & watchful owls',
     visualModuleId: 'small_moss_newts',
     techEra: 'natural',
   },
@@ -744,9 +954,11 @@ export const LAYER_CATALOG: readonly LayerOptionDef[] = [
     requiresAny: ['plant_cinder_scrub', 'plant_spore_caps', 'plant_steppe_grass'],
     conditionPreference: { idealFertility: 58, idealMoisture: 40 },
     title: 'Cinder Beetles & Warm Skinks',
+    identityTag: 'Sun-Warmed Stones',
     subtitle: 'Quick sun-basking lizards and dark mineral beetles',
     ecologyNote: 'Pioneer scrub harbors hardy insects among warm stones.',
-    enablesNote: 'Feeds ash falcons and mountain ibex territory.',
+    enablesNote: 'Feeds hardy bees, ash falcons, and ibex.',
+    leansToward: 'Mason bees, fire-resilient pines & highland ibex',
     visualModuleId: 'small_ash_beetles',
     techEra: 'natural',
   },
@@ -758,9 +970,11 @@ export const LAYER_CATALOG: readonly LayerOptionDef[] = [
     requiresAny: ['plant_steppe_grass', 'plant_cinder_scrub'],
     conditionPreference: { idealMoisture: 42, idealShelter: 46 },
     title: 'Terrace Skinks & Shore Crabs',
+    identityTag: 'Breezy Burrows',
     subtitle: 'Agile burrowers darting across sunlit sandstone',
     ecologyNote: 'Tussock roots form cool burrows under dry winds.',
-    enablesNote: 'Attracts hovering wasps and steppe hawks.',
+    enablesNote: 'Attracts hovering midges and steppe hawks.',
+    leansToward: 'Hoverflies, wind-bent palms & roaming woodland foxes',
     visualModuleId: 'small_steppe_skinks',
     techEra: 'natural',
   },
@@ -774,9 +988,11 @@ export const LAYER_CATALOG: readonly LayerOptionDef[] = [
     requiresAny: ['small_pond_koi', 'small_moss_newts', 'small_marsh_crabs'],
     conditionPreference: { idealShelter: 62, idealMoisture: 56 },
     title: 'Pastel Butterflies',
+    identityTag: 'Sunlit Pollinators',
     subtitle: 'Bright wings drifting between meadow petals',
     ecologyNote: 'Calm air lets broad-winged butterflies thrive.',
-    enablesNote: 'Pollinates blossom trees at Layer 7.',
+    enablesNote: 'Pollinates blossom trees and draws songbirds.',
+    leansToward: 'Blossom Grove & Songbirds at Layer 7',
     visualModuleId: 'poll_butterflies',
     techEra: 'natural',
   },
@@ -788,9 +1004,11 @@ export const LAYER_CATALOG: readonly LayerOptionDef[] = [
     requiresAny: ['small_marsh_crabs', 'small_pond_koi'],
     conditionPreference: { idealMoisture: 74, idealShelter: 55 },
     title: 'Marsh Dragonflies',
+    identityTag: 'Pond Skimmers',
     subtitle: 'Teal skimmers patrolling over reeds and pools',
     ecologyNote: 'Still water reeds anchor dragonfly nymphs.',
     enablesNote: 'Supports wading herons and marsh life.',
+    leansToward: 'Wetland Pines & White Herons at Layer 7',
     visualModuleId: 'poll_dragonflies',
     techEra: 'natural',
   },
@@ -802,9 +1020,11 @@ export const LAYER_CATALOG: readonly LayerOptionDef[] = [
     requiresAny: ['small_moss_newts', 'small_pond_koi', 'small_marsh_crabs'],
     conditionPreference: { idealShelter: 70, idealMoisture: 64 },
     title: 'Dusk Moths & Fireflies',
+    identityTag: 'Twilight Glow',
     subtitle: 'Warm glowing pollinators rising at twilight',
     ecologyNote: 'Sheltered hollows glow softly after sunset.',
-    enablesNote: 'Pollinates spore canopies and attracts night owls.',
+    enablesNote: 'Pollinates moss cypress and draws night owls.',
+    leansToward: 'Moss Cypress & Barn Owls at Layer 7',
     visualModuleId: 'poll_glow_moths',
     techEra: 'natural',
   },
@@ -816,9 +1036,11 @@ export const LAYER_CATALOG: readonly LayerOptionDef[] = [
     requiresAny: ['small_ash_beetles', 'small_steppe_skinks'],
     conditionPreference: { idealFertility: 56, idealShelter: 46 },
     title: 'Hardy Mason Bees',
+    identityTag: 'Stone-Nesting Bees',
     subtitle: 'Sturdy bees nesting inside stone cracks and scrub',
     ecologyNote: 'Wind-tolerant bees pollinate fireweed even in gusts.',
-    enablesNote: 'Supports hardy pines and orchard birds.',
+    enablesNote: 'Supports resilient pines and orchard falcons.',
+    leansToward: 'Fire-Resilient Pines & Falcons at Layer 7',
     visualModuleId: 'poll_mason_bees',
     techEra: 'natural',
   },
@@ -830,9 +1052,11 @@ export const LAYER_CATALOG: readonly LayerOptionDef[] = [
     requiresAny: ['small_steppe_skinks', 'small_ash_beetles'],
     conditionPreference: { idealMoisture: 52, idealShelter: 42 },
     title: 'Hoverflies & Lantern Midges',
+    identityTag: 'Gale Flyers',
     subtitle: 'Swift flyers darting through gusts and spore haze',
     ecologyNote: 'Rapid lifecycles rebound quickly after disturbance.',
     enablesNote: 'Sustains gulls, hawks, and cliff roosts.',
+    leansToward: 'Wind-Bent Palms & Sea Gulls at Layer 7',
     visualModuleId: 'poll_wind_midges',
     techEra: 'natural',
   },
@@ -846,9 +1070,11 @@ export const LAYER_CATALOG: readonly LayerOptionDef[] = [
     requiresAny: ['poll_butterflies', 'poll_glow_moths'],
     conditionPreference: { idealShelter: 64, idealFertility: 60 },
     title: 'Blossom Grove & Songbirds',
+    identityTag: 'Flowering Canopy',
     subtitle: 'Round pastel trees, pines, and circling songbirds',
     ecologyNote: 'Symbiotic pollination grows lush broadleaf canopies.',
-    enablesNote: 'Offers shade and forage for grazing deer.',
+    enablesNote: 'Offers shade and forage for grazing meadow deer.',
+    leansToward: 'Grazing Meadow Stag at Layer 8',
     visualModuleId: 'tree_grove_songbirds',
     techEra: 'natural',
   },
@@ -860,9 +1086,11 @@ export const LAYER_CATALOG: readonly LayerOptionDef[] = [
     requiresAny: ['poll_dragonflies', 'poll_butterflies'],
     conditionPreference: { idealMoisture: 74, idealShelter: 58 },
     title: 'Wetland Pines & White Herons',
+    identityTag: 'Waterside Roosts',
     subtitle: 'Tall waterside evergreens and poised wading herons',
     ecologyNote: 'Abundant pond life supports tall marsh birds.',
-    enablesNote: 'Stabilizes banks for basking terrapins.',
+    enablesNote: 'Stabilizes banks for basking marsh terrapins.',
+    leansToward: 'Basking Marsh Terrapins at Layer 8',
     visualModuleId: 'tree_willow_herons',
     techEra: 'natural',
   },
@@ -874,9 +1102,11 @@ export const LAYER_CATALOG: readonly LayerOptionDef[] = [
     requiresAny: ['poll_glow_moths', 'poll_dragonflies'],
     conditionPreference: { idealShelter: 72, idealMoisture: 65 },
     title: 'Moss Cypress & Barn Owls',
+    identityTag: 'Quiet Spire Roost',
     subtitle: 'Quiet spire canopies with watchful twilight owls',
     ecologyNote: 'Deep hollow shelter nurtures nocturnal roosts.',
-    enablesNote: 'Frames woodland paths for forest elk.',
+    enablesNote: 'Frames woodland paths for grazing deer or terrapins.',
+    leansToward: 'Meadow Stag or Marsh Terrapins at Layer 8',
     visualModuleId: 'tree_lantern_boughs',
     techEra: 'natural',
   },
@@ -888,9 +1118,11 @@ export const LAYER_CATALOG: readonly LayerOptionDef[] = [
     requiresAny: ['poll_mason_bees', 'poll_wind_midges'],
     conditionPreference: { idealFertility: 56, idealShelter: 44 },
     title: 'Fire-Resilient Pines & Falcons',
+    identityTag: 'Ridge Conifers',
     subtitle: 'Thick-barked conifers and sharp-eyed ridge birds',
     ecologyNote: 'Heat-hardy cones open swiftly after ember winds.',
-    enablesNote: 'Anchors upper ledges for ibex and salvage camps.',
+    enablesNote: 'Anchors upper ledges for ibex and woodland foxes.',
+    leansToward: 'Highland Stone Ibex & Red Foxes at Layer 8',
     visualModuleId: 'tree_charred_pines',
     techEra: 'natural',
   },
@@ -902,9 +1134,11 @@ export const LAYER_CATALOG: readonly LayerOptionDef[] = [
     requiresAny: ['poll_wind_midges', 'poll_mason_bees'],
     conditionPreference: { idealMoisture: 50, idealShelter: 42 },
     title: 'Wind-Bent Palms & Sea Gulls',
+    identityTag: 'Shoreline Palms',
     subtitle: 'Flexible leaning trunks and wheeling white gulls',
     ecologyNote: 'Bending trunks survive gales and tidal surges.',
-    enablesNote: 'Marks shore coves for turtles and hardy wharves.',
+    enablesNote: 'Marks shore coves for foxes and ridge ibex.',
+    leansToward: 'Woodland Red Fox & Stone Ibex at Layer 8',
     visualModuleId: 'tree_palm_gulls',
     techEra: 'natural',
   },
@@ -918,9 +1152,11 @@ export const LAYER_CATALOG: readonly LayerOptionDef[] = [
     requiresAny: ['tree_grove_songbirds', 'tree_lantern_boughs'],
     conditionPreference: { idealShelter: 64, idealFertility: 60 },
     title: 'Grazing Meadow Stag',
+    identityTag: 'Calm Grazer',
     subtitle: 'A gentle antlered deer browsing beneath the trees',
     ecologyNote: 'Balanced grove forage welcomes larger peaceful grazers.',
-    enablesNote: 'Signals rich timber and pasture for garden halls.',
+    enablesNote: 'Signals rich timber and pasture for village settlements.',
+    leansToward: 'Craft Halls, Herb Gardens & Village Settlements',
     visualModuleId: 'creature_meadow_deer',
     techEra: 'natural',
   },
@@ -932,9 +1168,11 @@ export const LAYER_CATALOG: readonly LayerOptionDef[] = [
     requiresAny: ['tree_willow_herons', 'tree_grove_songbirds', 'tree_lantern_boughs'],
     conditionPreference: { idealMoisture: 72, idealShelter: 58 },
     title: 'Basking Marsh Terrapins',
+    identityTag: 'Sunlit Banks',
     subtitle: 'Green-shelled turtles resting along warm banks',
     ecologyNote: 'Quiet sheltered shallows invite long-lived reptiles.',
     enablesNote: 'Coexists peacefully with stilted reed docks.',
+    leansToward: 'Reed Docks, Hearths & Lakeside Settlements',
     visualModuleId: 'creature_marsh_turtles',
     techEra: 'natural',
   },
@@ -946,9 +1184,11 @@ export const LAYER_CATALOG: readonly LayerOptionDef[] = [
     requiresAny: ['tree_charred_pines', 'tree_palm_gulls'],
     conditionPreference: { idealShelter: 44, idealFertility: 54 },
     title: 'Highland Stone Ibex',
+    identityTag: 'Cliff Climber',
     subtitle: 'Curved-horn mountain goat perched on rocky ledges',
     ecologyNote: 'Sure-footed grazers thrive across steep exposed stone.',
-    enablesNote: 'Guides mountain trails for stone bastions.',
+    enablesNote: 'Guides mountain trails for stone crofts and camps.',
+    leansToward: 'Stone Crofts, Markets & Ridge Settlements',
     visualModuleId: 'creature_steppe_ibex',
     techEra: 'natural',
   },
@@ -960,9 +1200,11 @@ export const LAYER_CATALOG: readonly LayerOptionDef[] = [
     requiresAny: ['tree_charred_pines', 'tree_palm_gulls'],
     conditionPreference: { idealMoisture: 52, idealShelter: 48 },
     title: 'Woodland Red Fox',
+    identityTag: 'Agile Forager',
     subtitle: 'A quick rust-coated fox roaming clearings and dunes',
     ecologyNote: 'Adaptable foragers flourish in shifting succession.',
-    enablesNote: 'Accompanies frontier camps and palisades.',
+    enablesNote: 'Accompanies frontier camps, tents, and forges.',
+    leansToward: 'Hunting Camps, Stables & Smithy Hamlets',
     visualModuleId: 'creature_woodland_fox',
     techEra: 'natural',
   },
@@ -976,9 +1218,11 @@ export const LAYER_CATALOG: readonly LayerOptionDef[] = [
     requiresAny: ['creature_meadow_deer', 'creature_marsh_turtles'],
     conditionPreference: { idealFertility: 66, idealShelter: 62 },
     title: 'Craft Hall & Herb Gardens',
+    identityTag: 'Garden Hamlet',
     subtitle: 'Timber cottages, draw-well market, herb terraces, and settlers',
     ecologyNote: 'Rich soil and calm groves foster terraced gardens and guilds.',
-    enablesNote: 'Opens the 3-plot village build set and Layer 10 unique monument.',
+    enablesNote: 'Opens the village plots (3 base, 4 with Moss Library) and Layer 10 landmarks.',
+    leansToward: 'Windmills, Moss Libraries & Quiet Contemplation',
     visualModuleId: 'settle_garden_hall',
     techEra: 'medieval',
   },
@@ -990,9 +1234,11 @@ export const LAYER_CATALOG: readonly LayerOptionDef[] = [
     requiresAny: ['creature_marsh_turtles', 'creature_meadow_deer'],
     conditionPreference: { idealMoisture: 72, idealShelter: 56 },
     title: 'Reed Docks & Hearths',
+    identityTag: 'Waterside Pier',
     subtitle: 'Wooden piling pier, moored oar boat, campfires, and cottages',
     ecologyNote: 'Calm pools allow timber pilings, boatcraft, and warm lakeside fires.',
-    enablesNote: 'Opens the 3-plot village build set and Layer 10 unique monument.',
+    enablesNote: 'Opens the village plots (3 base, 4 with Moss Library) and Layer 10 landmarks.',
+    leansToward: 'Tide Gates, Waterside Hearths & Bell Towers',
     visualModuleId: 'settle_marsh_docks',
     techEra: 'medieval',
   },
@@ -1009,9 +1255,11 @@ export const LAYER_CATALOG: readonly LayerOptionDef[] = [
     ],
     conditionPreference: { idealShelter: 52, idealMoisture: 48 },
     title: "Hunters' Tents & Stables",
+    identityTag: 'Field Encampment',
     subtitle: 'Hunting tents, crackling campfires, and a fenced timber stable',
-    ecologyNote: 'Open clearings welcome canvas hunting camps and sturdy mounts.',
-    enablesNote: 'Opens the 3-plot village build set and Layer 10 unique monument.',
+    ecologyNote: 'Open clearings welcome canvas camps and sturdy mounts.',
+    enablesNote: 'Opens the village plots (3 base, 4 with Moss Library) and Layer 10 landmarks.',
+    leansToward: 'Observatories, Excavations & Frontier Paths',
     visualModuleId: 'settle_hunter_outpost',
     techEra: 'medieval',
   },
@@ -1028,9 +1276,11 @@ export const LAYER_CATALOG: readonly LayerOptionDef[] = [
     ],
     conditionPreference: { idealFertility: 60, idealShelter: 54 },
     title: 'Anvil Forge & Stables',
+    identityTag: 'Artisan Hearth',
     subtitle: 'Coal-hearth anvil smithy, paddock stable, and timber cottages',
     ecologyNote: 'Forged ironwork and draft stables anchor industrious hamlets.',
-    enablesNote: 'Opens the 3-plot village build set and Layer 10 unique monument.',
+    enablesNote: 'Opens the village plots (3 base, 4 with Moss Library) and Layer 10 landmarks.',
+    leansToward: 'Carillon Bell Towers, Windmills & Craftwork',
     visualModuleId: 'settle_smithy_hamlet',
     techEra: 'medieval',
   },
@@ -1042,9 +1292,11 @@ export const LAYER_CATALOG: readonly LayerOptionDef[] = [
     requiresAny: ['creature_woodland_fox', 'creature_steppe_ibex'],
     conditionPreference: { idealShelter: 46, idealMoisture: 48 },
     title: 'Hunting Camp & Anvil Yard',
+    identityTag: 'Pioneer Camp',
     subtitle: 'Hunting tents, commons campfires, smithy anvil, and folk',
     ecologyNote: 'Gusts and shifting wilds inspire agile tents, fires, and forgecraft.',
-    enablesNote: 'Opens the 3-plot village build set and Layer 10 unique monument.',
+    enablesNote: 'Opens the village plots (3 base, 4 with Moss Library) and Layer 10 landmarks.',
+    leansToward: 'Monolith Excavations & Ridge Observatories',
     visualModuleId: 'settle_palisade_camp',
     techEra: 'medieval',
   },
@@ -1056,14 +1308,16 @@ export const LAYER_CATALOG: readonly LayerOptionDef[] = [
     requiresAny: ['creature_steppe_ibex', 'creature_woodland_fox'],
     conditionPreference: { idealFertility: 55, idealShelter: 42 },
     title: 'Stone Croft & Market',
+    identityTag: 'Terrace Market',
     subtitle: 'Warm cottages, striped market & well, and commons campfires',
-    ecologyNote: 'Exposed basalt and clearings foster sturdy trading crofts.',
-    enablesNote: 'Opens the 3-plot village build set and Layer 10 unique monument.',
+    ecologyNote: 'Exposed stone and clearings foster sturdy trading crofts.',
+    enablesNote: 'Opens the village plots (3 base, 4 with Moss Library) and Layer 10 landmarks.',
+    leansToward: 'Sanctuary Temples, Bell Towers & Starlit Terraces',
     visualModuleId: 'settle_stone_bastion',
     techEra: 'medieval',
   },
 
-  // SLOT 10: LATE-GAME UNIQUE BUILDINGS (1 of 3 per island)
+  // SLOT 10: LATE-GAME UNIQUE BUILDINGS (1 of 6 per island)
   {
     id: 'legacy_windmill_festival',
     slot: 10,
@@ -1079,12 +1333,14 @@ export const LAYER_CATALOG: readonly LayerOptionDef[] = [
     ],
     conditionPreference: { idealShelter: 60, idealMoisture: 56 },
     title: 'Windmill · Farmland & Creek',
+    identityTag: 'Pastoral Harvest',
     subtitle:
       'Timber windmill with turning sails, biome-tuned farmlands, and a clear creek that gently steadies soil & water',
     ecologyNote:
-      'Unique Building (1/1): Sculpted timber sails turn in the breeze beside terraced biome crops and a meandering stream.',
+      'Unique Landmark (1/1): Sculpted timber sails turn in the breeze beside terraced biome crops and a meandering stream.',
     enablesNote:
       'Adds permanent biome-blended farmlands, arched creek bridge, and light passive moisture/fertility stabilization.',
+    leansToward: 'Quiet agricultural rhythm & passive soil-water balance',
     visualModuleId: 'legacy_windmill_festival',
     techEra: 'medieval',
   },
@@ -1103,12 +1359,14 @@ export const LAYER_CATALOG: readonly LayerOptionDef[] = [
     ],
     conditionPreference: { idealShelter: 48, idealFertility: 56 },
     title: 'Observatory · Starry Sky & Orbits',
+    identityTag: 'Celestial Watch',
     subtitle:
       'Stone & timber viewing dome raising orbital sub-island capacity to 4 and awakening night starlight particles',
     ecologyNote:
-      'Unique Building (1/1): Cantilevered timber gallery, brass armillary, and night-lit celestial accents.',
+      'Unique Landmark (1/1): Cantilevered timber gallery, brass armillary, and night-lit celestial accents.',
     enablesNote:
       'Raises orbital sub-island limit to 4 and strengthens Starry Night sky & soft celestial particles at night.',
+    leansToward: 'Stargazing nights & expanded orbital sub-islands',
     visualModuleId: 'legacy_stone_observatory',
     techEra: 'medieval',
   },
@@ -1127,12 +1385,14 @@ export const LAYER_CATALOG: readonly LayerOptionDef[] = [
     ],
     conditionPreference: { idealShelter: 66, idealMoisture: 60 },
     title: 'Sanctuary Temple · Aura & Elder',
+    identityTag: 'Contemplative Cloister',
     subtitle:
       'Serene arched pastel cloister radiating a gentle luminous aura with a robed elder walking its courtyard',
     ecologyNote:
-      'Unique Building (1/1): Graceful stone arches frame a glowing lotus sanctuary overlooking the quiet atoll.',
+      'Unique Landmark (1/1): Graceful stone arches frame a glowing lotus sanctuary overlooking the quiet atoll.',
     enablesNote:
       'Emits a persistent soft aura (deepening at dusk and night) and welcomes the unique elder villager with cane and beard.',
+    leansToward: 'Luminous dusk stillness & elder stewardship',
     visualModuleId: 'legacy_temple',
     techEra: 'medieval',
   },
@@ -1151,12 +1411,14 @@ export const LAYER_CATALOG: readonly LayerOptionDef[] = [
     ],
     conditionPreference: { idealShelter: 54, idealFertility: 58 },
     title: 'Excavation · Monolith & Relics',
+    identityTag: 'Ancient Strata',
     subtitle:
       'Partially buried ancient monolith rising from calm dig mounds, slowly uncovering half-buried island treasures',
     ecologyNote:
-      'Unique Building (1/1): Quiet monolithic stela anchored by survey twine and weathered earth mounds.',
+      'Unique Landmark (1/1): Quiet monolithic stela anchored by survey twine and weathered earth mounds.',
     enablesNote:
       'Periodically uncovers small half-buried ancient objects across the island with peaceful Chronicle notes.',
+    leansToward: 'Slow geological discovery & buried island relics',
     visualModuleId: 'legacy_excavation',
     techEra: 'medieval',
   },
@@ -1175,12 +1437,14 @@ export const LAYER_CATALOG: readonly LayerOptionDef[] = [
     ],
     conditionPreference: { idealShelter: 62, idealMoisture: 55 },
     title: 'Bell Tower · Carillon & Calm',
+    identityTag: 'Unhurried Cadence',
     subtitle:
       'Tall stone & timber spire housing soft-glowing carillon bells that sway in the breeze and chime quietly each hour',
     ecologyNote:
-      'Unique Building (1/1): Slender skyline belfry with warm dusk lantern light and five gentle bronze bells.',
+      'Unique Landmark (1/1): Slender skyline belfry with warm dusk lantern light and five gentle bronze bells.',
     enablesNote:
       'Rings muted ambient chimes on the hour and lengthens tend recharge intervals by 25% for unhurried pacing.',
+    leansToward: 'Hourly soft chimes & calm unhurried tending rhythm',
     visualModuleId: 'legacy_bell_tower',
     techEra: 'medieval',
   },
@@ -1199,16 +1463,48 @@ export const LAYER_CATALOG: readonly LayerOptionDef[] = [
     ],
     conditionPreference: { idealMoisture: 72, idealShelter: 56 },
     title: 'Tide Gate · Moon Tidal Pool',
+    identityTag: 'Lunar Rhythm',
     subtitle:
       'Circular stone moon basin rising and ebbing with real-time lunar tides and glowing with night bioluminescence',
     ecologyNote:
-      'Unique Building (1/1): Wide stepped stone basin framed by a crescent arch tuned to your device moon phase.',
+      'Unique Landmark (1/1): Wide stepped stone basin framed by a crescent arch tuned to your device moon phase.',
     enablesNote:
       'Adds a gentle real-time moisture buffer (strongest in coastal marshes) and bioluminescent night glow.',
+    leansToward: 'Real-time moon tides & soft night bioluminescence',
     visualModuleId: 'legacy_tide_gate',
     techEra: 'medieval',
   },
 ];
+
+export function formatConditionPreferenceNote(opt: LayerOptionDef): string | null {
+  const pref = opt.conditionPreference;
+  if (!pref) return null;
+  const parts: string[] = [];
+  if (pref.idealMoisture !== undefined) parts.push(`Mist ~${pref.idealMoisture}%`);
+  if (pref.idealShelter !== undefined) parts.push(`Shelter ~${pref.idealShelter}%`);
+  if (pref.idealFertility !== undefined) parts.push(`Fertility ~${pref.idealFertility}%`);
+  return parts.length > 0 ? parts.join(' · ') : null;
+}
+
+export function getIslandIdentityPath(
+  selectedOptions: Partial<Record<LayerSlot, string>>,
+  unlockedLayer: LayerSlot,
+  slots: readonly LayerSlot[] = [1, 2, 3, 4, 8, 9, 10],
+): Array<{ slot: LayerSlot; slotName: string; title: string }> {
+  const path: Array<{ slot: LayerSlot; slotName: string; title: string }> = [];
+  for (let i = 0; i < slots.length; i++) {
+    const slot = slots[i];
+    if (slot > unlockedLayer) continue;
+    const opt = getOptionById(selectedOptions[slot]);
+    if (!opt) continue;
+    path.push({
+      slot,
+      slotName: LAYER_SLOTS[slot - 1].name,
+      title: opt.biomeForkId ? BIOME_DEFS[opt.biomeForkId].name : opt.title,
+    });
+  }
+  return path;
+}
 
 export function getOptionById(optionId: string | undefined | null): LayerOptionDef | null {
   if (!optionId) return null;

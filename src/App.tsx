@@ -47,6 +47,7 @@ import {
   createInitialAppState,
   debugAdvanceHours,
   deleteIslandInApp,
+  describeIslandCardSummary,
   getActiveIsland,
   getEffectiveBiome,
   getIslandHealthSummary,
@@ -54,13 +55,15 @@ import {
   getNextChargeWaitSeconds,
   getUnlockedPerks,
   getVitalityFactor,
+  MAX_SAVED_ISLANDS,
+  renameIslandInApp,
   selectUniqueMonument,
   setBranchChoice,
   setPreferredBiome,
   setStartingRelicPosition,
   startNewIslandInApp,
   switchActiveIsland,
-  tendIsland,
+  tendIslandWithReport,
   toggleStarryNightFx,
   toggleSubIsland,
   toggleVillageBuild,
@@ -148,11 +151,6 @@ export default function App() {
   const openEcology = useCallback((tab: EcologyTab = 'layers') => {
     setEcologyTab(tab);
     setActiveOverlay('ecology');
-  }, []);
-
-  const openNewIsland = useCallback((origin: 'hud' | 'islands' = 'hud') => {
-    setNewIslandOrigin(origin);
-    setActiveOverlay('new_island');
   }, []);
 
   const closeNewIsland = useCallback(() => {
@@ -268,6 +266,95 @@ export default function App() {
     [emitFeedback],
   );
 
+  const openNewIsland = useCallback(
+    (origin: 'hud' | 'islands' = 'hud') => {
+      if (appStateRef.current.islands.length >= MAX_SAVED_ISLANDS) {
+        setEcologyTab('islands');
+        setActiveOverlay('ecology');
+        playUiSteerSound();
+        emitFeedback({
+          kind: 'steer',
+          icon: 'steer',
+          title: `Archipelago Full (${MAX_SAVED_ISLANDS}/${MAX_SAVED_ISLANDS})`,
+          detail: 'Remove an island in Islands to start a fresh one',
+        });
+        return;
+      }
+      setNewIslandOrigin(origin);
+      setActiveOverlay('new_island');
+    },
+    [emitFeedback],
+  );
+
+  const handleSwitchIsland = useCallback(
+    (islandId: string) => {
+      const now = Date.now();
+      const prev = appStateRef.current;
+      const next = switchActiveIsland(prev, islandId, now);
+      if (next !== prev) {
+        saveTerrariumState(next);
+        setAppState(next);
+      }
+      const arrived = getActiveIsland(next);
+      const summary = describeIslandCardSummary(
+        arrived,
+        now,
+        next.archipelagoMilestones,
+      );
+      setPreviewLayer(null);
+      setPreviewStack(null);
+      setPreviewBiome(null);
+      setOverrideWeather(null);
+      setFocusSubIslandId(null);
+      setRelicMenuOpen(false);
+      playUiSteerSound();
+      emitFeedback(
+        {
+          kind: 'biome',
+          icon: 'biome',
+          title: `Visiting · ${arrived.islandName}`,
+          detail: `Layer ${arrived.unlockedLayer}/10 · ${summary.biomeLabel} · ${summary.charges}/${summary.maxCharges} tends`,
+        },
+        { kind: 'biome', slot: arrived.unlockedLayer, biomeId: summary.effectiveBiome },
+      );
+    },
+    [emitFeedback],
+  );
+
+  const handleStepIsland = useCallback(
+    (dir: -1 | 1) => {
+      const prev = appStateRef.current;
+      if (prev.islands.length <= 1) return;
+      const idx = prev.islands.findIndex((i) => i.islandId === prev.activeIslandId);
+      const cur = idx >= 0 ? idx : 0;
+      const nextIdx = (cur + dir + prev.islands.length) % prev.islands.length;
+      const target = prev.islands[nextIdx];
+      if (target && target.islandId !== prev.activeIslandId) {
+        handleSwitchIsland(target.islandId);
+      }
+    },
+    [handleSwitchIsland],
+  );
+
+  const handleRenameIsland = useCallback(
+    (islandId: string, nextName: string) => {
+      const prev = appStateRef.current;
+      const next = renameIslandInApp(prev, islandId, nextName);
+      if (next !== prev) {
+        saveTerrariumState(next);
+        setAppState(next);
+        playUiSteerSound();
+        emitFeedback({
+          kind: 'steer',
+          icon: 'steer',
+          title: 'Island Renamed',
+          detail: nextName.trim().slice(0, 28),
+        });
+      }
+    },
+    [emitFeedback],
+  );
+
   useEffect(() => {
     return () => {
       if (cueTimerRef.current !== null) {
@@ -289,7 +376,12 @@ export default function App() {
   }, []);
 
   const announceMilestoneOrAdvance = useCallback(
-    (prevIsle: TerrariumIslandState, nextIsle: TerrariumIslandState): boolean => {
+    (
+      prevIsle: TerrariumIslandState,
+      nextIsle: TerrariumIslandState,
+      prevMilestones?: readonly string[],
+      nextMilestones?: readonly string[],
+    ): boolean => {
       if (nextIsle.unlockedLayer > prevIsle.unlockedLayer) {
         const slot = nextIsle.unlockedLayer;
         const opt = getOptionById(nextIsle.selectedOptions[slot]);
@@ -343,13 +435,29 @@ export default function App() {
         const newId = nextIsle.discoveredMilestones.find((id) => !prevSet.has(id));
         const def = MILESTONE_CATALOG.find((m) => m.id === newId);
         if (def) {
+          const prevPerks = prevMilestones ? getUnlockedPerks(prevMilestones) : [];
+          const nextPerks = nextMilestones ? getUnlockedPerks(nextMilestones) : [];
+          const unlockedNewPerk =
+            nextPerks.length > prevPerks.length
+              ? nextPerks[nextPerks.length - 1]
+              : null;
+          const isFirstAcrossArchipelago =
+            prevMilestones !== undefined &&
+            nextMilestones !== undefined &&
+            !prevMilestones.includes(def.id) &&
+            nextMilestones.includes(def.id);
+
           playMilestoneChime();
           emitFeedback(
             {
               kind: 'milestone',
               icon: 'milestone',
               title: `Discovery · ${def.title}`,
-              detail: def.subtitle,
+              detail: unlockedNewPerk
+                ? `Archipelago Perk Awakened: ${unlockedNewPerk.title} (${nextMilestones!.length}/${MILESTONE_CATALOG.length})`
+                : isFirstAcrossArchipelago
+                  ? `${def.subtitle} · Shared Ledger ${nextMilestones!.length}/${MILESTONE_CATALOG.length}`
+                  : def.subtitle,
             },
             { kind: 'milestone', biomeId: def.biomeId },
           );
@@ -421,7 +529,12 @@ export default function App() {
         const nextIsle = getActiveIsland(next);
         saveTerrariumState(next);
         setAppState(next);
-        announceMilestoneOrAdvance(prevIsle, nextIsle);
+        announceMilestoneOrAdvance(
+          prevIsle,
+          nextIsle,
+          prev.archipelagoMilestones,
+          next.archipelagoMilestones,
+        );
       }
     };
 
@@ -472,92 +585,50 @@ export default function App() {
       setNowMs(now);
       const prev = appStateRef.current;
       const prevIsle = getActiveIsland(prev);
-      const next = updateActiveIsland(prev, (isle) =>
-        tendIsland(isle, action, now, prev.archipelagoMilestones, overrideHoursRef.current),
+      const report = tendIslandWithReport(
+        prevIsle,
+        action,
+        now,
+        prev.archipelagoMilestones,
+        overrideHoursRef.current,
       );
+      const next = updateActiveIsland(prev, () => report.island);
       const nextIsle = getActiveIsland(next);
 
       saveTerrariumState(next);
       setAppState(next);
       setPreviewLayer(null);
 
-      if (nextIsle.totalTends === prevIsle.totalTends) {
-        const waitSec = getNextChargeWaitSeconds(nextIsle, now, next.archipelagoMilestones);
+      if (!report.spentCharge) {
         playRechargeTapSound();
         emitFeedback({
           kind: 'tend',
           icon: 'steer',
-          title: 'Tending Recharging',
-          detail: `Next tend charge ready in ${waitSec}s`,
+          title: report.cueTitle,
+          detail: report.cueDetail,
         });
         return;
       }
 
-      if (!announceMilestoneOrAdvance(prevIsle, nextIsle)) {
+      if (!announceMilestoneOrAdvance(
+        prevIsle,
+        nextIsle,
+        prev.archipelagoMilestones,
+        next.archipelagoMilestones,
+      )) {
         playTendSound(action);
-        const gate = getLayerGateStatus(nextIsle, now);
         const developingSlot = (
           nextIsle.unlockedLayer < MAX_LAYER ? nextIsle.unlockedLayer + 1 : MAX_LAYER
         ) as LayerSlot;
-        const nextSlotName = LAYER_SLOTS[developingSlot - 1].name;
-
-        if (gate.blockedByThreshold && action === 'nurture') {
-          emitFeedback(
-            {
-              kind: 'tend',
-              icon: 'nurture',
-              title: `Layer ${developingSlot} Gate Needed`,
-              detail: gate.summaryText,
-            },
-            { kind: 'tend', action: 'nurture', slot: developingSlot },
-          );
-          return;
-        }
-
-        if (action === 'moisture') {
-          emitFeedback(
-            {
-              kind: 'tend',
-              icon: 'moisture',
-              title: 'Mist Settled',
-              detail: `Moisture ${Math.round(nextIsle.conditions.moisture)}%`,
-            },
-            { kind: 'tend', action: 'moisture', slot: developingSlot },
-          );
-        } else if (action === 'shelter') {
-          emitFeedback(
-            {
-              kind: 'tend',
-              icon: 'shelter',
-              title: 'Shelter Steadied',
-              detail: `Cover ${Math.round(nextIsle.conditions.shelter)}%`,
-            },
-            { kind: 'tend', action: 'shelter', slot: developingSlot },
-          );
-        } else if (action === 'soil') {
-          emitFeedback(
-            {
-              kind: 'tend',
-              icon: 'soil',
-              title: 'Soil Enriched',
-              detail: `Fertility ${Math.round(nextIsle.conditions.fertility)}%`,
-            },
-            { kind: 'tend', action: 'soil', slot: developingSlot },
-          );
-        } else {
-          emitFeedback(
-            {
-              kind: 'tend',
-              icon: 'nurture',
-              title: `Nurtured ${nextSlotName}`,
-              detail:
-                nextIsle.unlockedLayer < MAX_LAYER
-                  ? `Layer ${developingSlot}/10 developing`
-                  : 'Island thriving',
-            },
-            { kind: 'tend', action: 'nurture', slot: developingSlot },
-          );
-        }
+        emitFeedback(
+          {
+            kind: 'tend',
+            icon: action,
+            title: report.cueTitle,
+            detail: report.cueDetail,
+          },
+          { kind: 'tend', action, slot: developingSlot },
+        );
       }
     },
     [announceMilestoneOrAdvance, emitFeedback],
@@ -617,6 +688,10 @@ export default function App() {
           handleTend('nurture');
         } else if (k === 'g') {
           openEcology('layers');
+        } else if (k === '[') {
+          handleStepIsland(-1);
+        } else if (k === ']') {
+          handleStepIsland(1);
         }
       }
     };
@@ -627,6 +702,7 @@ export default function App() {
     cameraBand,
     closeNewIsland,
     exitedAtMs,
+    handleStepIsland,
     handleTend,
     handleToggleSoundMuted,
     openEcology,
@@ -638,6 +714,7 @@ export default function App() {
   const handleChooseBranch = useCallback(
     (slot: LayerSlot, optionId: string) => {
       const prev = appStateRef.current;
+      const prevIsle = getActiveIsland(prev);
       const next = updateActiveIsland(prev, (isle) => setBranchChoice(isle, slot, optionId));
       if (next !== prev) {
         saveTerrariumState(next);
@@ -647,12 +724,21 @@ export default function App() {
       if (opt) {
         playUiSteerSound();
         const label = opt.biomeForkId ? BIOME_DEFS[opt.biomeForkId].name : opt.title;
+        const reshapedNow = slot <= prevIsle.unlockedLayer;
         emitFeedback(
           {
             kind: 'steer',
             icon: 'steer',
-            title: slot === 3 ? `Biome Steered · ${label}` : `Steered Layer ${slot}`,
-            detail: slot === 3 ? 'Sets Layer 3 fork' : label,
+            title:
+              slot === 3
+                ? `Biome Steered · ${label}`
+                : reshapedNow
+                  ? `Shaped Layer ${slot} · ${label}`
+                  : `Steered Layer ${slot} · ${label}`,
+            detail:
+              slot === 3
+                ? opt.leansToward ?? 'Sets Layer 3 biome fork'
+                : opt.leansToward ?? opt.subtitle,
           },
           { kind: 'steer', slot, biomeId: opt.biomeForkId ?? null },
         );
@@ -738,6 +824,9 @@ export default function App() {
       }
       const opt = getOptionById(optionId);
       const nextIsle = getActiveIsland(next);
+      setFocusSubIslandId((cur) =>
+        cur && !nextIsle.grownSubIslands.includes(cur) ? null : cur,
+      );
       if (opt) {
         if (nextIsle.unlockedLayer >= 10) {
           playEmergeChime(10, false);
@@ -869,7 +958,12 @@ export default function App() {
   );
 
   const handleCreateIsland = useCallback(
-    (params: { stackId: StackId; preferredBiome: BiomeId | null; name?: string }) => {
+    (params: {
+      stackId: StackId;
+      preferredBiome: BiomeId | null;
+      foundationId?: string;
+      name?: string;
+    }) => {
       const now = Date.now();
       setAppState((prev) => {
         const next = startNewIslandInApp(prev, params, now);
@@ -883,37 +977,23 @@ export default function App() {
       setFocusSubIslandId(null);
       setRelicMenuOpen(false);
       playEmergeChime(1, false);
+      const foundationTitle = getOptionById(params.foundationId)?.title;
       emitFeedback(
         {
           kind: 'steer',
           icon: 'steer',
           title: 'New Island Started',
           detail: params.preferredBiome
-            ? BIOME_DEFS[params.preferredBiome].name
-            : 'Natural biome emergence',
+            ? `${BIOME_DEFS[params.preferredBiome].name}${foundationTitle ? ` · ${foundationTitle}` : ''}`
+            : foundationTitle
+              ? `${foundationTitle} · Natural emergence`
+              : 'Natural biome emergence',
         },
         { kind: 'emerge', slot: 1 },
       );
     },
     [emitFeedback],
   );
-
-  const handleSwitchIsland = useCallback((islandId: string) => {
-    const now = Date.now();
-    setAppState((prev) => {
-      const next = switchActiveIsland(prev, islandId, now);
-      saveTerrariumState(next);
-      return next;
-    });
-    setPreviewLayer(null);
-    setPreviewStack(null);
-    setPreviewBiome(null);
-    setOverrideWeather(null);
-    setFocusSubIslandId(null);
-    setRelicMenuOpen(false);
-    setHudCue(null);
-    playUiSteerSound();
-  }, []);
 
   const handleDeleteIsland = useCallback(
     (islandId: string) => {
@@ -994,7 +1074,12 @@ export default function App() {
       saveTerrariumState(next);
       setAppState(next);
       setPreviewLayer(null);
-      if (!announceMilestoneOrAdvance(prevIsle, nextIsle)) {
+      if (!announceMilestoneOrAdvance(
+        prevIsle,
+        nextIsle,
+        prev.archipelagoMilestones,
+        next.archipelagoMilestones,
+      )) {
         const gate = getLayerGateStatus(nextIsle, now);
         if (gate.blockedByThreshold) {
           emitFeedback({
@@ -1330,6 +1415,10 @@ export default function App() {
           />
           <AtollHud
             island={activeIsland}
+            islandIndex={Math.max(
+              1,
+              appState.islands.findIndex((i) => i.islandId === activeIsland.islandId) + 1,
+            )}
             islandCount={appState.islands.length}
             archipelagoMilestones={appState.archipelagoMilestones}
             gateStatus={gateStatus}
@@ -1367,6 +1456,7 @@ export default function App() {
             onToggleStarryNightFx={handleToggleStarryNightFx}
             onOpenEcology={openEcology}
             onOpenNewIsland={() => openNewIsland('hud')}
+            onStepIsland={handleStepIsland}
             onSimulateHours={handleSimulateHours}
             onResetAll={handleResetAll}
             debugOpen={debugOpen}
@@ -1400,6 +1490,7 @@ export default function App() {
             overrideHours={overrideHours}
             focusSubIslandId={effectiveFocusSubIslandId}
             onSwitchIsland={handleSwitchIsland}
+            onRenameIsland={handleRenameIsland}
             onDeleteIsland={handleDeleteIsland}
             onSetPreferredBiome={handleSetPreferredBiome}
             onChooseBranch={handleChooseBranch}
@@ -1419,6 +1510,8 @@ export default function App() {
             returnToIslands={newIslandOrigin === 'islands'}
             isDarkSky={isDarkSky}
             currentStackId={activeIsland.stackId}
+            islandCount={appState.islands.length}
+            existingNames={appState.islands.map((i) => i.islandName)}
             unlockedPerks={unlockedPerks}
             onCreate={(params) => {
               handleCreateIsland(params);

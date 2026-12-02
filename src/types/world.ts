@@ -134,6 +134,9 @@ export interface GateRequirementItem {
   id: string;
   label: string;
   met: boolean;
+  stat?: 'moisture' | 'shelter' | 'fertility' | 'health' | 'calm' | 'discovery';
+  currentValue?: string;
+  tendHint?: TendAction;
 }
 
 export interface LayerGateStatus {
@@ -194,6 +197,9 @@ export interface BiomeDef {
   subtitle: string;
   description: string;
   pressuresLabel: string;
+  comfortBandLabel: string;
+  floraSignature: string;
+  droughtThreshold: number;
   skyTint: string;
   accentHex: string;
   isProvisional: boolean;
@@ -208,9 +214,11 @@ export interface LayerOptionDef {
   requiresAny?: string[];
   conditionPreference?: ConditionPreference;
   title: string;
+  identityTag?: string;
   subtitle: string;
   ecologyNote: string;
   enablesNote: string;
+  leansToward?: string;
   visualModuleId: string;
   techEra: 'natural' | 'medieval';
   isProvisional?: boolean;
@@ -230,6 +238,8 @@ export interface IslandHealthSummary {
   detail: string;
   phase: StabilityPhase;
   score: number; // 0 - 100
+  alignmentPct?: number;
+  comfortSummary?: string;
 }
 
 export interface ExcavationTreasureDef {

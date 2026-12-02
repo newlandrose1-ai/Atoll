@@ -1,3 +1,4 @@
+import { getBiomeDroughtThreshold } from './layerCatalog';
 import {
   BiomeId,
   ConditionSnapshot,
@@ -135,18 +136,19 @@ export function evaluateWeatherCycle(
     return target;
   }
 
-  // Severe drought overrides natural rain until player/drift restores moisture
-  if (conditions.moisture < 24) {
-    const drySeverity = clamp01((26 - conditions.moisture) / 14);
+  // Biome-adapted drought threshold overrides natural rain when ground moisture falls critically low
+  const droughtThreshold = getBiomeDroughtThreshold(biomeId);
+  if (conditions.moisture < droughtThreshold) {
+    const drySeverity = clamp01((droughtThreshold + 3 - conditions.moisture) / 14);
     target.weather = 'drought';
     target.phase = 'sunny';
     target.label = 'Dry Sun';
     target.sunFactor = 0.65;
     target.mistFactor = 0;
     target.rainFactor = 0;
-    target.breezeFactor = 0.15;
-    target.droughtFactor = clamp01(0.65 + drySeverity * 0.35);
-    target.ashFactor = 0;
+    target.breezeFactor = biomeId === 'dry_steppe' ? 0.22 : 0.15;
+    target.droughtFactor = clamp01(0.62 + drySeverity * 0.38);
+    target.ashFactor = biomeId === 'volcanic_ashland' ? 0.28 : 0;
     target.sporeFactor = 0;
     return target;
   }
@@ -171,69 +173,83 @@ export function evaluateWeatherCycle(
           ? 'misty'
           : 'sunny';
     target.label = formatWeatherCycleLabel(recWeather, target.phase);
-    target.sunFactor = recWeather === 'drought' ? 0.4 : 0;
+    target.sunFactor = recWeather === 'drought' ? 0.42 : 0;
     target.mistFactor = recWeather === 'mist' ? 0.92 : recWeather === 'rain' ? 0.35 : 0;
     target.rainFactor = recWeather === 'rain' ? 0.72 : 0;
-    target.breezeFactor = recWeather === 'ash_wind' ? 0.3 : 0;
-    target.droughtFactor = recWeather === 'drought' ? 0.88 : 0;
+    target.breezeFactor = recWeather === 'ash_wind' ? 0.34 : recWeather === 'drought' ? 0.26 : 0;
+    target.droughtFactor = recWeather === 'drought' ? 0.84 : 0;
     target.ashFactor = recWeather === 'ash_wind' ? 0.95 : 0;
     target.sporeFactor = recWeather === 'spores' ? 0.95 : 0;
     return target;
   }
 
   // Smooth real-time Sunny -> Misty -> Light Rain -> Sunny envelopes
-  // Sunny:   [0.00..0.44] (smooth fade out 0.36..0.50, smooth return 0.88..1.00)
-  // Misty:   rises 0.36..0.50, full 0.50..0.64, lingers gently during drizzle, clears 0.88..0.98
-  // Rain:    condenses 0.64..0.75, light rain plateau 0.75..0.87, clears 0.87..0.96
   const rawSun = cyclicWindow(u, -0.12, 0.02, 0.36, 0.5);
   const rawMistPeak = cyclicWindow(u, 0.36, 0.5, 0.65, 0.78);
   const rawMistTail = cyclicWindow(u, 0.64, 0.72, 0.87, 0.98) * 0.36;
   const rawRain = cyclicWindow(u, 0.64, 0.75, 0.87, 0.96);
 
-  // Biome-subtle modulation (all biomes still experience Sunny, Misty, and Light Rain smoothly)
+  // Biome-distinct climate modulation while keeping all three phases smoothly present
   const rainCap =
     biomeId === 'coastal_marsh'
-      ? 0.72
-      : biomeId === 'dry_steppe'
-        ? 0.48
-        : biomeId === 'volcanic_ashland'
-          ? 0.52
-          : 0.64;
+      ? 0.74
+      : biomeId === 'fungal_hollow'
+        ? 0.66
+        : biomeId === 'dry_steppe'
+          ? 0.44
+          : biomeId === 'volcanic_ashland'
+            ? 0.5
+            : 0.64;
   const mistCap =
     biomeId === 'coastal_marsh'
       ? 1.0
-      : biomeId === 'dry_steppe'
-        ? 0.78
-        : 0.92;
+      : biomeId === 'fungal_hollow'
+        ? 0.98
+        : biomeId === 'volcanic_ashland'
+          ? 0.84
+          : biomeId === 'dry_steppe'
+            ? 0.74
+            : 0.94;
 
   const sunFactor = clamp01(rawSun);
   const mistFactor = clamp01(Math.max(rawMistPeak, rawMistTail) * mistCap);
   const rainFactor = clamp01(rawRain * rainCap);
 
-  // Subtle biome secondary atmospheres harmonized with the cycle
+  // Biome secondary atmospheres respond dynamically to shelter and moisture conditions
   const breezeFactor =
     biomeId === 'coastal_marsh'
-      ? clamp01(0.24 + sunFactor * 0.25)
+      ? clamp01(0.26 + sunFactor * 0.26 + (conditions.shelter < 46 ? 0.14 : 0))
       : biomeId === 'dry_steppe'
-        ? clamp01(sunFactor * 0.32 + (conditions.shelter < 50 ? 0.2 : 0))
-        : conditions.shelter < 50
-          ? clamp01(sunFactor * 0.35)
-          : 0;
+        ? clamp01(sunFactor * 0.34 + (conditions.shelter < 54 ? 0.22 : 0.06))
+        : biomeId === 'volcanic_ashland'
+          ? clamp01(sunFactor * 0.22 + (conditions.shelter < 46 ? 0.22 : 0.04))
+          : conditions.shelter < 50
+            ? clamp01(sunFactor * 0.35)
+            : 0;
 
   const ashFactor =
     biomeId === 'volcanic_ashland'
-      ? clamp01((1 - rainFactor * 0.9) * (conditions.shelter < 48 ? 0.42 : 0.16) * (0.5 + sunFactor * 0.5))
+      ? clamp01(
+          (1 - rainFactor * 0.9) *
+            (conditions.shelter < 48 ? 0.48 : 0.18) *
+            (0.45 + sunFactor * 0.45 + (conditions.moisture < 36 ? 0.25 : 0)),
+        )
       : 0;
 
   const sporeFactor =
     biomeId === 'fungal_hollow'
-      ? clamp01(mistFactor * 0.75 + (conditions.moisture > 58 ? 0.2 : 0))
+      ? clamp01(
+          mistFactor * 0.78 +
+            (conditions.moisture >= 58 && conditions.shelter >= 58 ? 0.22 : 0.06),
+        )
       : 0;
 
   const droughtFactor =
-    biomeId === 'dry_steppe' && conditions.moisture < 32
-      ? clamp01(sunFactor * ((32 - conditions.moisture) / 10) * 0.55)
-      : 0;
+    biomeId === 'dry_steppe' && conditions.moisture < 24
+      ? clamp01(sunFactor * ((24 - conditions.moisture) / 7) * 0.5)
+      : biomeId === 'coastal_marsh' && conditions.moisture < 40
+        ? clamp01(sunFactor * ((40 - conditions.moisture) / 8) * 0.42)
+        : 0;
 
   // Determine dominant cycle phase & compatible WeatherState
   let phase: WeatherCyclePhase = 'sunny';

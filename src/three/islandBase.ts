@@ -6,7 +6,9 @@ import {
   CLOUD_DAY_COLOR,
   CLOUD_DROUGHT_COLOR,
   CLOUD_FUNGAL_COLOR,
+  CLOUD_MARSH_COLOR,
   CLOUD_RAIN_COLOR,
+  CLOUD_STEPPE_COLOR,
 } from './materials';
 import { CameraLodState } from './cameraFoundation';
 import {
@@ -521,7 +523,9 @@ export function createIslandBase(
 
     _colorA.copy(CLOUD_DAY_COLOR);
     if (biomeId === 'volcanic_ashland') _colorA.lerp(CLOUD_ASHLAND_COLOR, 0.55);
-    else if (biomeId === 'fungal_hollow') _colorA.lerp(CLOUD_FUNGAL_COLOR, 0.5);
+    else if (biomeId === 'fungal_hollow') _colorA.lerp(CLOUD_FUNGAL_COLOR, 0.52);
+    else if (biomeId === 'coastal_marsh') _colorA.lerp(CLOUD_MARSH_COLOR, 0.52);
+    else if (biomeId === 'dry_steppe') _colorA.lerp(CLOUD_STEPPE_COLOR, 0.55);
 
     const cloudCosmicAlpha =
       1 - THREE.MathUtils.smoothstep(lodState?.cosmicFade ?? 0, 0.08, 0.48);

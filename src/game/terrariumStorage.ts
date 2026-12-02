@@ -4,6 +4,7 @@ import {
   getMaxSubIslands,
   getOptionById,
   MILESTONE_CATALOG,
+  MOSS_LIBRARY_BONUS_SLOTS,
   STARTING_RELIC_CATALOG,
   SUB_ISLAND_CATALOG,
   SUB_ISLAND_UNLOCK_MS,
@@ -227,8 +228,12 @@ function sanitizeVillageBuilds(
   seed: number,
 ): VillageBuildId[] {
   if (Array.isArray(rawBuilds)) {
+    const hasMossLibrary = rawBuilds.includes('moss_library');
+    const maxAllowed = hasMossLibrary
+      ? VILLAGE_BUILD_LIMIT + MOSS_LIBRARY_BONUS_SLOTS
+      : VILLAGE_BUILD_LIMIT;
     const out: VillageBuildId[] = [];
-    for (let i = 0; i < rawBuilds.length && out.length < VILLAGE_BUILD_LIMIT; i++) {
+    for (let i = 0; i < rawBuilds.length && out.length < maxAllowed; i++) {
       const id = rawBuilds[i];
       if (
         typeof id === 'string' &&

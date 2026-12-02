@@ -342,9 +342,9 @@ export function resolveRelicPosition(
         z,
         -0.38,
         -0.18,
-        1.32,
-        0.72,
-        0.32 + RELIC_CLEARANCE_RADIUS,
+        0.86,
+        0.54,
+        0.34 + RELIC_CLEARANCE_RADIUS,
       );
     }
   }

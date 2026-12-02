@@ -105,6 +105,29 @@ export const STEPPE_SOIL_COLOR = new THREE.Color('#d1b88a');
 export const FUNGAL_SOIL_COLOR = new THREE.Color('#7d9e94');
 export const DROUGHT_SOIL_COLOR = new THREE.Color('#c4aa7e');
 
+export const FOUNDATION_BASALT_CLIFF = new THREE.Color('#6b707d');
+export const FOUNDATION_LIMESTONE_CLIFF = new THREE.Color('#c2c7cc');
+export const FOUNDATION_SANDSTONE_CLIFF = new THREE.Color('#c99a74');
+export const SOIL_LOAM_TINT = new THREE.Color('#8dcf9c');
+export const SOIL_PEAT_TINT = new THREE.Color('#89b8a1');
+export const SOIL_MINERAL_ASH_TINT = new THREE.Color('#9e8978');
+export const TEND_MOISTURE_WATER_TINT = new THREE.Color('#9ceef7');
+export const TEND_SOIL_WARMTH_TINT = new THREE.Color('#8fd98a');
+
+export const VILLAGE_STONE_BASALT = new THREE.Color('#6a6f7d');
+export const VILLAGE_STONE_LIMESTONE = new THREE.Color('#dde2e6');
+export const VILLAGE_STONE_SANDSTONE = new THREE.Color('#d4a67c');
+export const VILLAGE_SLATE_BASE = new THREE.Color('#7c8696');
+export const VILLAGE_TIMBER_DARK_BASE = new THREE.Color('#63493b');
+export const VILLAGE_TENT_CREAM_BASE = new THREE.Color('#f5ebd9');
+export const VILLAGE_PLOWED_LOAM = new THREE.Color('#6f5642');
+export const VILLAGE_PLOWED_PEAT = new THREE.Color('#5c6359');
+export const VILLAGE_PLOWED_ASH = new THREE.Color('#7a6254');
+export const VILLAGE_THATCH_PEAT = new THREE.Color('#c2c2a3');
+export const VILLAGE_THATCH_ASH = new THREE.Color('#cbb183');
+export const VILLAGE_WOOD_PEAT = new THREE.Color('#7c766c');
+export const VILLAGE_WOOD_ASH = new THREE.Color('#8c6750');
+
 export const TEMPERATE_CLIFF_PRIMARY = new THREE.Color('#848a96');
 export const MARSH_CLIFF_PRIMARY = new THREE.Color('#9ea9b0');
 export const ASHLAND_CLIFF_PRIMARY = new THREE.Color('#534f59');
@@ -181,6 +204,209 @@ export const CLOUD_RAIN_COLOR = new THREE.Color('#6f7e94');
 export const CLOUD_DROUGHT_COLOR = new THREE.Color('#dfd3be');
 export const CLOUD_ASHLAND_COLOR = new THREE.Color('#dcd1d4');
 export const CLOUD_FUNGAL_COLOR = new THREE.Color('#ebe4fa');
+export const CLOUD_MARSH_COLOR = new THREE.Color('#ebf8fa');
+export const CLOUD_STEPPE_COLOR = new THREE.Color('#fcf4e4');
+
+export interface BiomeVisualPalette {
+  water: THREE.Color;
+  waterLagoon: THREE.Color;
+  waterThermal: THREE.Color;
+  flowers: [THREE.Color, THREE.Color, THREE.Color, THREE.Color];
+  heatherBloom: THREE.Color;
+  steppeGold: THREE.Color;
+  reedBrown: THREE.Color;
+  trunk: THREE.Color;
+  palmTrunk: THREE.Color;
+  birds: [THREE.Color, THREE.Color, THREE.Color];
+  butterflies: [THREE.Color, THREE.Color, THREE.Color, THREE.Color];
+  dragonflies: [THREE.Color, THREE.Color];
+  deerBody: THREE.Color;
+  foxCoat: THREE.Color;
+  pathStone: THREE.Color;
+  cottageWallCream: THREE.Color;
+  cottageWallBlush: THREE.Color;
+  roofTerracotta: THREE.Color;
+  roofLavender: THREE.Color;
+  roofThatch: THREE.Color;
+  tentPeach: THREE.Color;
+  wood: THREE.Color;
+}
+
+export const BIOME_PALETTES: Record<
+  'temperate_grove' | 'coastal_marsh' | 'volcanic_ashland' | 'dry_steppe' | 'fungal_hollow',
+  BiomeVisualPalette
+> = {
+  temperate_grove: {
+    water: new THREE.Color('#7cd4dc'),
+    waterLagoon: new THREE.Color('#6ce2df'),
+    waterThermal: new THREE.Color('#88d9c8'),
+    flowers: [
+      new THREE.Color('#f7a8b8'),
+      new THREE.Color('#fae08c'),
+      new THREE.Color('#c4b4f0'),
+      new THREE.Color('#f5b092'),
+    ],
+    heatherBloom: new THREE.Color('#b697d8'),
+    steppeGold: new THREE.Color('#dec17a'),
+    reedBrown: new THREE.Color('#8f694f'),
+    trunk: new THREE.Color('#9c7b67'),
+    palmTrunk: new THREE.Color('#b38f72'),
+    birds: [new THREE.Color('#8ecae6'), new THREE.Color('#f4a6b8'), new THREE.Color('#f6d776')],
+    butterflies: [
+      new THREE.Color('#f8b4d0'),
+      new THREE.Color('#fde28a'),
+      new THREE.Color('#a4e3df'),
+      new THREE.Color('#cbbbf6'),
+    ],
+    dragonflies: [new THREE.Color('#7ed9e0'), new THREE.Color('#9be6b8')],
+    deerBody: new THREE.Color('#d9ab86'),
+    foxCoat: new THREE.Color('#e08b63'),
+    pathStone: new THREE.Color('#d8cfc4'),
+    cottageWallCream: new THREE.Color('#f7efe2'),
+    cottageWallBlush: new THREE.Color('#f4ded8'),
+    roofTerracotta: new THREE.Color('#df9682'),
+    roofLavender: new THREE.Color('#9ea0c7'),
+    roofThatch: new THREE.Color('#d9c28e'),
+    tentPeach: new THREE.Color('#f0a894'),
+    wood: new THREE.Color('#856351'),
+  },
+  coastal_marsh: {
+    water: new THREE.Color('#72dad9'),
+    waterLagoon: new THREE.Color('#64ded9'),
+    waterThermal: new THREE.Color('#7ad6ce'),
+    flowers: [
+      new THREE.Color('#f7c6cf'),
+      new THREE.Color('#f2e6a7'),
+      new THREE.Color('#9ee0db'),
+      new THREE.Color('#c9d9f5'),
+    ],
+    heatherBloom: new THREE.Color('#9bc2e0'),
+    steppeGold: new THREE.Color('#d4cf92'),
+    reedBrown: new THREE.Color('#9c7b5c'),
+    trunk: new THREE.Color('#968b7c'),
+    palmTrunk: new THREE.Color('#b8ab96'),
+    birds: [new THREE.Color('#a4dce8'), new THREE.Color('#f2d4c2'), new THREE.Color('#c8e6d8')],
+    butterflies: [
+      new THREE.Color('#a4e8e3'),
+      new THREE.Color('#f7e8b2'),
+      new THREE.Color('#c2d6f5'),
+      new THREE.Color('#f4c4d4'),
+    ],
+    dragonflies: [new THREE.Color('#6ee0e6'), new THREE.Color('#8ee6c5')],
+    deerBody: new THREE.Color('#cdb092'),
+    foxCoat: new THREE.Color('#db9672'),
+    pathStone: new THREE.Color('#cfd8db'),
+    cottageWallCream: new THREE.Color('#f2f6f5'),
+    cottageWallBlush: new THREE.Color('#e3eff0'),
+    roofTerracotta: new THREE.Color('#88b4bd'),
+    roofLavender: new THREE.Color('#8fa3bf'),
+    roofThatch: new THREE.Color('#d8cfa4'),
+    tentPeach: new THREE.Color('#9ed4d4'),
+    wood: new THREE.Color('#8c8273'),
+  },
+  volcanic_ashland: {
+    water: new THREE.Color('#6ec9c2'),
+    waterLagoon: new THREE.Color('#68d1c8'),
+    waterThermal: new THREE.Color('#7de0ce'),
+    flowers: [
+      new THREE.Color('#f09d8b'),
+      new THREE.Color('#f5c07d'),
+      new THREE.Color('#c794bf'),
+      new THREE.Color('#e88b96'),
+    ],
+    heatherBloom: new THREE.Color('#c78ca6'),
+    steppeGold: new THREE.Color('#d1aa73'),
+    reedBrown: new THREE.Color('#755952'),
+    trunk: new THREE.Color('#736360'),
+    palmTrunk: new THREE.Color('#8f7b74'),
+    birds: [new THREE.Color('#d99b8c'), new THREE.Color('#c2a8bd'), new THREE.Color('#ebd08d')],
+    butterflies: [
+      new THREE.Color('#f2a58c'),
+      new THREE.Color('#f7cc83'),
+      new THREE.Color('#d99cc7'),
+      new THREE.Color('#b3c7cc'),
+    ],
+    dragonflies: [new THREE.Color('#e8a382'), new THREE.Color('#82cfc9')],
+    deerBody: new THREE.Color('#b39588'),
+    foxCoat: new THREE.Color('#d9795b'),
+    pathStone: new THREE.Color('#8c868f'),
+    cottageWallCream: new THREE.Color('#ebe2dc'),
+    cottageWallBlush: new THREE.Color('#e6cfca'),
+    roofTerracotta: new THREE.Color('#bf7467'),
+    roofLavender: new THREE.Color('#7f7a8c'),
+    roofThatch: new THREE.Color('#b8a484'),
+    tentPeach: new THREE.Color('#de8e7a'),
+    wood: new THREE.Color('#6e5c59'),
+  },
+  dry_steppe: {
+    water: new THREE.Color('#76d8d4'),
+    waterLagoon: new THREE.Color('#70dfd4'),
+    waterThermal: new THREE.Color('#84d6c4'),
+    flowers: [
+      new THREE.Color('#f5bd76'),
+      new THREE.Color('#fae289'),
+      new THREE.Color('#e89984'),
+      new THREE.Color('#d4b887'),
+    ],
+    heatherBloom: new THREE.Color('#cf9f7a'),
+    steppeGold: new THREE.Color('#e8c776'),
+    reedBrown: new THREE.Color('#9c7954'),
+    trunk: new THREE.Color('#ab8765'),
+    palmTrunk: new THREE.Color('#bf9b74'),
+    birds: [new THREE.Color('#f2c879'), new THREE.Color('#e3a188'), new THREE.Color('#a4cbd4')],
+    butterflies: [
+      new THREE.Color('#fae08c'),
+      new THREE.Color('#f5b487'),
+      new THREE.Color('#e89b92'),
+      new THREE.Color('#bce0d9'),
+    ],
+    dragonflies: [new THREE.Color('#e6c475'), new THREE.Color('#84d4cc')],
+    deerBody: new THREE.Color('#deb383'),
+    foxCoat: new THREE.Color('#e39762'),
+    pathStone: new THREE.Color('#dec59e'),
+    cottageWallCream: new THREE.Color('#faf0dc'),
+    cottageWallBlush: new THREE.Color('#f5dec6'),
+    roofTerracotta: new THREE.Color('#d98b68'),
+    roofLavender: new THREE.Color('#b39d86'),
+    roofThatch: new THREE.Color('#e3c786'),
+    tentPeach: new THREE.Color('#ebb184'),
+    wood: new THREE.Color('#997352'),
+  },
+  fungal_hollow: {
+    water: new THREE.Color('#78c9e0'),
+    waterLagoon: new THREE.Color('#7ad9de'),
+    waterThermal: new THREE.Color('#86e0ce'),
+    flowers: [
+      new THREE.Color('#c8b0f0'),
+      new THREE.Color('#9ee8cc'),
+      new THREE.Color('#f0add0'),
+      new THREE.Color('#a4c4f5'),
+    ],
+    heatherBloom: new THREE.Color('#ae95e3'),
+    steppeGold: new THREE.Color('#b8cf9c'),
+    reedBrown: new THREE.Color('#7b6c7a'),
+    trunk: new THREE.Color('#8d838c'),
+    palmTrunk: new THREE.Color('#a89ea8'),
+    birds: [new THREE.Color('#b6b0e8'), new THREE.Color('#96decc'), new THREE.Color('#ebaec8')],
+    butterflies: [
+      new THREE.Color('#cbb5f7'),
+      new THREE.Color('#a1ebd1'),
+      new THREE.Color('#f2b6d9'),
+      new THREE.Color('#b5d6fa'),
+    ],
+    dragonflies: [new THREE.Color('#9be8d0'), new THREE.Color('#b4aef2')],
+    deerBody: new THREE.Color('#c2ae9f'),
+    foxCoat: new THREE.Color('#d48e87'),
+    pathStone: new THREE.Color('#b7b8cc'),
+    cottageWallCream: new THREE.Color('#efecf7'),
+    cottageWallBlush: new THREE.Color('#e6dcf2'),
+    roofTerracotta: new THREE.Color('#b38fc7'),
+    roofLavender: new THREE.Color('#888bc2'),
+    roofThatch: new THREE.Color('#b8c4ab'),
+    tentPeach: new THREE.Color('#cca8e0'),
+    wood: new THREE.Color('#786c7a'),
+  },
+};
 
 function createTileableGrainDataTexture(
   size: number,
