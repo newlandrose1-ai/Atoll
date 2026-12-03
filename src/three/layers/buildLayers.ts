@@ -1,8 +1,22 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { BIOME_DEFS, getBiomeDroughtThreshold, getMoonTideInfo, getOptionById } from '../../game/layerCatalog';
+import {
+  BIOME_DEFS,
+  getBiomeDroughtThreshold,
+  getMoonTideInfo,
+  getOptionById,
+  isSpeciesActiveOnIsland,
+  SPECIES_CATALOG,
+} from '../../game/layerCatalog';
 import { CameraLodState } from '../cameraFoundation';
-import { BiomeId, ConditionSnapshot, LayerSlot, TendAction, VillageBuildId } from '../../types/world';
+import {
+  BiomeId,
+  ConditionSnapshot,
+  LayerSlot,
+  PrimaryPivotId,
+  TendAction,
+  VillageBuildId,
+} from '../../types/world';
 import {
   ASHLAND_CLIFF_PRIMARY,
   ASHLAND_CLIFF_SECONDARY,
@@ -115,8 +129,14 @@ import {
   WATERFALL_EDGE_Z,
 } from '../mathUtils';
 import { buildEcologyModules } from './ecologyBuilders';
-import { buildFaunaSettlementModules } from './faunaSettlementBuilders';
+import {
+  buildFaunaSettlementModules,
+  WorldTouchKind,
+  WorldTouchMeta,
+} from './faunaSettlementBuilders';
 import { createMicroLifeSystem, MICRO_CUTAWAY_RADIUS } from './microLife';
+
+export type { WorldTouchKind, WorldTouchMeta };
 
 export interface TerrariumFeedbackCue {
   kind: 'emerge' | 'biome' | 'tend' | 'steer' | 'milestone';
@@ -130,6 +150,10 @@ export interface LayersController {
   layerProgress: number[];
   getObservatoryTapTarget: () => THREE.Mesh | null;
   getObservatorySatelliteTargets: () => THREE.Mesh[];
+  getSpeciesTouchTargets: () => THREE.Mesh[];
+  triggerSpeciesSpotCue: (speciesId: string) => void;
+  getWorldTouchTargets: () => THREE.Mesh[];
+  triggerWorldTouch: (meta: WorldTouchMeta) => void;
   triggerFeedback: (cue: TerrariumFeedbackCue) => void;
   triggerBellChime: () => void;
   update: (
@@ -151,6 +175,9 @@ export interface LayersController {
     overrideHours?: number | null,
     conditions?: ConditionSnapshot,
     revealedExcavationIds?: readonly string[],
+    primaryPivotId?: PrimaryPivotId,
+    growthPct?: number,
+    primalSettlementActive?: boolean,
   ) => void;
   dispose: () => void;
 }
@@ -313,7 +340,30 @@ export function buildWorldLayers(
   const eco = buildEcologyModules(mats, trackGeo);
   const fauna = buildFaunaSettlementModules(mats, trackGeo);
   localMaterials.push(...fauna.localMaterials);
+  fauna.primalCampGroup.visible = false;
+  islandGroup.add(fauna.primalCampGroup);
   slotGroups[8].add(fauna.villageCommonsGroup);
+
+  // Unmerged transparent 3D species observation spheres (never passed to mergeGroupByMaterial)
+  const speciesTouchGroup = new THREE.Group();
+  speciesTouchGroup.name = 'species-observation-targets';
+  islandGroup.add(speciesTouchGroup);
+  const speciesHitMat = new THREE.MeshBasicMaterial({
+    transparent: true,
+    opacity: 0,
+    depthWrite: false,
+    colorWrite: false,
+  });
+  localMaterials.push(speciesHitMat);
+  const speciesHitEntries = SPECIES_CATALOG.map((sp) => {
+    const rad = Math.max(0.42, (sp.worldAnchor.radius ?? 0.9) * 0.56);
+    const mesh = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(rad, 6, 5)), speciesHitMat);
+    const wy = groundHeightAt(sp.worldAnchor.x, sp.worldAnchor.z) + sp.worldAnchor.yOffset;
+    mesh.position.set(sp.worldAnchor.x, wy, sp.worldAnchor.z);
+    mesh.userData.speciesId = sp.id;
+    speciesTouchGroup.add(mesh);
+    return { def: sp, mesh, x: sp.worldAnchor.x, y: wy, z: sp.worldAnchor.z, radius: sp.worldAnchor.radius ?? 0.9 };
+  });
 
   const allModules: Record<string, THREE.Group> = {
     ...eco.modules,
@@ -491,6 +541,27 @@ export function buildWorldLayers(
     { dx: 0.28, dz: 0.24, phase: 0.79 },
   ];
   const pondBaseRippleY = groundHeightAt(POND_CENTER_X, POND_CENTER_Z) + 0.088;
+  const pondTapGeo = trackGeo(new THREE.CylinderGeometry(1.18, 1.18, 0.24, 14));
+  const pondTapMat = new THREE.MeshBasicMaterial({
+    transparent: true,
+    opacity: 0,
+    depthWrite: false,
+  });
+  localMaterials.push(pondTapMat);
+  const pondTapMesh = new THREE.Mesh(pondTapGeo, pondTapMat);
+  pondTapMesh.name = 'touch-pond-surface';
+  pondTapMesh.position.set(POND_CENTER_X, pondBaseRippleY + 0.02, POND_CENTER_Z);
+  pondTapMesh.userData.worldTouch = {
+    id: 'slot-pond-surface',
+    kind: 'water',
+    moduleKey: 'slot_pond',
+    label: 'Spring Pond',
+    worldX: POND_CENTER_X,
+    worldY: pondBaseRippleY + 0.02,
+    worldZ: POND_CENTER_Z,
+  } satisfies WorldTouchMeta;
+  slotGroups[2].add(pondTapMesh);
+  let lastPondScale = 1;
 
   // High-density Instanced Ambient Micro-Life (104 animated tiny bugs/fireflies in 2 draw calls)
   const microRng = createRng(5591);
@@ -693,6 +764,194 @@ export function buildWorldLayers(
     bellChimeImpulse = 1.0;
   };
 
+  // Light Touch World Interaction State (zero per-frame GC, pooled InstancedMesh chimney smoke)
+  const tentFlutterTimers = new Float32Array(fauna.tentActors.length);
+  const villagerReactTimers = new Float32Array(fauna.villagers.length);
+  const buildingBounceTimers = new Float32Array(fauna.buildingActors.length);
+  let fireStokeImpulse = 0;
+  let windmillGustImpulse = 0;
+  let observatorySpinImpulse = 0;
+  let templePulseImpulse = 0;
+  let excavationPulseImpulse = 0;
+  let waterRippleImpulse = 0;
+
+  const TAP_SMOKE_POOL = 42;
+  const tapSmokeGeo = new THREE.IcosahedronGeometry(0.088, 0);
+  geometries.push(tapSmokeGeo);
+  const tapSmokeMesh = new THREE.InstancedMesh(tapSmokeGeo, mats.smoke, TAP_SMOKE_POOL);
+  tapSmokeMesh.frustumCulled = false;
+  tapSmokeMesh.count = 0;
+  tapSmokeMesh.visible = false;
+  islandGroup.add(tapSmokeMesh);
+
+  interface TapSmokeParticle {
+    active: boolean;
+    x: number;
+    y: number;
+    z: number;
+    vx: number;
+    vy: number;
+    vz: number;
+    age: number;
+    life: number;
+    scale: number;
+  }
+  const tapSmokePool: TapSmokeParticle[] = Array.from({ length: TAP_SMOKE_POOL }, () => ({
+    active: false,
+    x: 0,
+    y: 0,
+    z: 0,
+    vx: 0,
+    vy: 0,
+    vz: 0,
+    age: 0,
+    life: 1.8,
+    scale: 1,
+  }));
+  let tapSmokeCursor = 0;
+
+  const spawnTapSmokeBurst = (
+    wx: number,
+    wy: number,
+    wz: number,
+    count: number,
+    baseScale = 1.0,
+    riseSpeed = 0.62,
+  ) => {
+    for (let i = 0; i < count; i++) {
+      const p = tapSmokePool[tapSmokeCursor];
+      tapSmokeCursor = (tapSmokeCursor + 1) % TAP_SMOKE_POOL;
+      const spreadAng = (i / Math.max(1, count)) * Math.PI * 2 + Math.random() * 0.6;
+      const spreadR = 0.02 + Math.random() * 0.05;
+      p.active = true;
+      p.x = wx + Math.cos(spreadAng) * spreadR;
+      p.y = wy + i * 0.055;
+      p.z = wz + Math.sin(spreadAng) * spreadR;
+      p.vx = Math.cos(spreadAng) * 0.085;
+      p.vy = riseSpeed * (0.85 + Math.random() * 0.35);
+      p.vz = Math.sin(spreadAng) * 0.085;
+      p.age = -i * 0.055;
+      p.life = 1.45 + Math.random() * 0.45;
+      p.scale = baseScale * (0.85 + Math.random() * 0.35);
+    }
+  };
+
+  let lastSpeciesPivotId: PrimaryPivotId = 'temperate_grove';
+  let lastSpeciesLayer: LayerSlot = initialLayer as LayerSlot;
+  let lastSpeciesGrowthPct = 0;
+  const activeSpeciesTouchTargets: THREE.Mesh[] = [];
+  const getSpeciesTouchTargets = (): THREE.Mesh[] => {
+    activeSpeciesTouchTargets.length = 0;
+    for (let i = 0; i < speciesHitEntries.length; i++) {
+      const entry = speciesHitEntries[i];
+      if (
+        isSpeciesActiveOnIsland(
+          entry.def,
+          lastSpeciesPivotId,
+          lastSpeciesLayer,
+          lastSpeciesGrowthPct,
+        )
+      ) {
+        activeSpeciesTouchTargets.push(entry.mesh);
+      }
+    }
+    return activeSpeciesTouchTargets;
+  };
+
+  const triggerSpeciesSpotCue = (speciesId: string) => {
+    for (let i = 0; i < speciesHitEntries.length; i++) {
+      const entry = speciesHitEntries[i];
+      if (entry.def.id !== speciesId) continue;
+      cueOrigin.set(entry.x, entry.y, entry.z);
+      cueDuration = 1.45;
+      cueRemaining = 1.45;
+      activeCuePriority = 3;
+      activeCueKind = 'milestone';
+      activeCueAction = undefined;
+      cueRadius = Math.max(0.75, entry.radius * 0.95);
+      outerRingMat.color.set('#f5cb5c');
+      innerRingMat.color.set('#ffffff');
+      moteMat.color.set('#f5cb5c');
+      focalGroup.position.copy(cueOrigin);
+      focalGroup.visible = true;
+      outerRingMesh.scale.setScalar(cueRadius);
+      innerRingMesh.scale.setScalar(cueRadius * 0.56);
+      onFeedbackImpulse?.(0.14);
+      break;
+    }
+  };
+
+  const activeWorldTouchTargets: THREE.Mesh[] = [];
+  const getWorldTouchTargets = (): THREE.Mesh[] => {
+    activeWorldTouchTargets.length = 0;
+    if (slotGroups[2].visible && layerProgress[2] >= 0.35 && lastPondScale > 0.32) {
+      activeWorldTouchTargets.push(pondTapMesh);
+    }
+    const entries = fauna.worldTouchTargets;
+    for (let i = 0; i < entries.length; i++) {
+      const entry = entries[i];
+      const modKey = entry.meta.moduleKey;
+      if (modKey === 'primal_camp') {
+        if (!fauna.primalCampGroup.visible) continue;
+        activeWorldTouchTargets.push(entry.mesh);
+        continue;
+      }
+      const slotIdx = modKey === 'village_commons' ? 8 : (MODULE_SLOTS[modKey] ?? 9) - 1;
+      if (!slotGroups[slotIdx] || !slotGroups[slotIdx].visible || layerProgress[slotIdx] < 0.35) {
+        continue;
+      }
+      if (modKey === 'village_commons') {
+        if (!fauna.villageCommonsGroup.visible) continue;
+        if (entry.meta.podId && (!fauna.villageBuildPods[entry.meta.podId].visible || podProgress[entry.meta.podId] < 0.35)) {
+          continue;
+        }
+      } else {
+        const mod = allModules[modKey];
+        if (!mod || !mod.visible) continue;
+      }
+      activeWorldTouchTargets.push(entry.mesh);
+    }
+    return activeWorldTouchTargets;
+  };
+
+  const triggerWorldTouch = (meta: WorldTouchMeta) => {
+    if (meta.tentIndex !== undefined && meta.tentIndex >= 0 && meta.tentIndex < tentFlutterTimers.length) {
+      tentFlutterTimers[meta.tentIndex] = 1.0;
+    }
+    if (meta.villagerIndex !== undefined && meta.villagerIndex >= 0 && meta.villagerIndex < villagerReactTimers.length) {
+      villagerReactTimers[meta.villagerIndex] = 1.35;
+    }
+    if (meta.buildingIndex !== undefined && meta.buildingIndex >= 0 && meta.buildingIndex < buildingBounceTimers.length) {
+      buildingBounceTimers[meta.buildingIndex] = 1.0;
+    }
+
+    if (meta.kind === 'chimney') {
+      spawnTapSmokeBurst(meta.worldX, meta.worldY, meta.worldZ, 8, 1.08, 0.68);
+    } else if (meta.kind === 'anvil') {
+      fireStokeImpulse = 1.0;
+      spawnTapSmokeBurst(meta.worldX, meta.worldY, meta.worldZ, 7, 0.98, 0.72);
+    } else if (meta.kind === 'campfire') {
+      fireStokeImpulse = 1.0;
+      spawnTapSmokeBurst(meta.worldX, meta.worldY + 0.12, meta.worldZ, 6, 0.92, 0.78);
+    } else if (meta.kind === 'building') {
+      if (meta.podId === 'reed_docks') {
+        spawnTapSmokeBurst(meta.worldX, meta.worldY + 0.42, meta.worldZ, 5, 0.85, 0.56);
+      }
+    } else if (meta.kind === 'bell') {
+      bellChimeImpulse = 1.0;
+    } else if (meta.kind === 'windmill') {
+      windmillGustImpulse = 1.0;
+    } else if (meta.kind === 'temple') {
+      templePulseImpulse = 1.0;
+    } else if (meta.kind === 'monolith') {
+      excavationPulseImpulse = 1.0;
+    } else if (meta.kind === 'water') {
+      waterRippleImpulse = 1.0;
+    } else if (meta.kind === 'observatory') {
+      observatorySpinImpulse = 1.0;
+    }
+  };
+
   const getObservatoryTapTarget = (): THREE.Mesh | null => {
     if (
       fauna.observatoryTapTarget &&
@@ -725,7 +984,26 @@ export function buildWorldLayers(
     overrideHours: number | null = null,
     conditions?: ConditionSnapshot,
     revealedExcavationIds: readonly string[] = [],
+    primaryPivotId?: PrimaryPivotId,
+    growthPct?: number,
+    primalSettlementActive?: boolean,
   ) => {
+    lastSpeciesPivotId = primaryPivotId ?? biomeId ?? 'temperate_grove';
+    lastSpeciesLayer = Math.max(1, Math.min(10, Math.round(targetLayer))) as LayerSlot;
+    lastSpeciesGrowthPct =
+      typeof growthPct === 'number'
+        ? growthPct
+        : targetLayer >= 10
+          ? 100
+          : targetLayer >= 9
+            ? 80
+            : targetLayer >= 7
+              ? 55
+              : targetLayer * 5;
+    fauna.primalCampGroup.visible =
+      Boolean(primalSettlementActive) && targetLayer >= 7 && targetLayer < 9 && layerProgress[6] > 0.25;
+    fauna.roofFinchesGroup.visible =
+      slotGroups[8].visible && lastSpeciesGrowthPct >= 78;
     const dt = Math.min(delta, 0.08);
     const animAmp = reducedMotion ? 0 : 1.0;
     const particleDensity = lodState ? lodState.particleDensity : 1.0;
@@ -737,6 +1015,12 @@ export function buildWorldLayers(
     if (bellChimeImpulse > 0) {
       bellChimeImpulse = Math.max(0, bellChimeImpulse - dt * 0.24);
     }
+    if (fireStokeImpulse > 0) fireStokeImpulse = Math.max(0, fireStokeImpulse - dt * 0.55);
+    if (windmillGustImpulse > 0) windmillGustImpulse = Math.max(0, windmillGustImpulse - dt * 0.38);
+    if (observatorySpinImpulse > 0) observatorySpinImpulse = Math.max(0, observatorySpinImpulse - dt * 0.42);
+    if (templePulseImpulse > 0) templePulseImpulse = Math.max(0, templePulseImpulse - dt * 0.48);
+    if (excavationPulseImpulse > 0) excavationPulseImpulse = Math.max(0, excavationPulseImpulse - dt * 0.46);
+    if (waterRippleImpulse > 0) waterRippleImpulse = Math.max(0, waterRippleImpulse - dt * 0.52);
 
     if (tendMoisturePulse > 0) tendMoisturePulse = Math.max(0, tendMoisturePulse - dt * 0.72);
     if (tendShelterPulse > 0) tendShelterPulse = Math.max(0, tendShelterPulse - dt * 0.68);
@@ -1376,8 +1660,10 @@ export function buildWorldLayers(
       THREE.MathUtils.clamp(droughtFactor * 1.4, 0, 1),
     );
     if (slotGroups[2].visible) {
+      lastPondScale = pondScale;
       mats.cinderGlow.emissiveIntensity =
         (0.85 + Math.sin(elapsed * 2.6 * animAmp) * 0.25) * (1 + nightAmount * 0.45);
+      const pondTapLift = Math.sin(waterRippleImpulse * Math.PI) * 0.016 * animAmp;
       for (let i = 0; i < eco.waterFeatures.length; i++) {
         const wf = eco.waterFeatures[i];
         const mod = allModules[wf.moduleKey];
@@ -1386,6 +1672,7 @@ export function buildWorldLayers(
         wf.surfaceMesh.position.y =
           wf.baseY -
           droughtFactor * 0.022 +
+          pondTapLift +
           Math.sin(elapsed * 1.8) * 0.006 * animAmp * (1 - droughtFactor * 0.8);
         wf.surfaceMesh.scale.set(pondScale, 1, pondScale);
 
@@ -1393,7 +1680,7 @@ export function buildWorldLayers(
           const lp = wf.lilypads[l];
           lp.mesh.position.set(
             THREE.MathUtils.lerp(POND_CENTER_X, lp.baseX, pondScale),
-            lp.baseY - droughtFactor * 0.022,
+            lp.baseY - droughtFactor * 0.022 + pondTapLift * 1.15,
             THREE.MathUtils.lerp(POND_CENTER_Z, lp.baseZ, pondScale),
           );
           lp.mesh.scale.setScalar(THREE.MathUtils.lerp(1.0, 0.72, droughtFactor));
@@ -1422,7 +1709,10 @@ export function buildWorldLayers(
         }
         for (let f = 0; f < wf.foamRings.length; f++) {
           const fr = wf.foamRings[f];
-          const pulse = 1 + Math.sin(elapsed * 1.9 * animAmp + f) * 0.03 * animAmp;
+          const pulse =
+            1 +
+            (Math.sin(elapsed * 1.9 * animAmp + f) * 0.03 + waterRippleImpulse * 0.065) *
+              animAmp;
           fr.scale.set(pondScale * pulse, 1, pondScale * pulse);
         }
         for (let p = 0; p < wf.steamPuffs.length; p++) {
@@ -1460,20 +1750,28 @@ export function buildWorldLayers(
         }
       }
 
+      const tapRippling = waterRippleImpulse > 0.02;
       rainRipples.visible =
-        rainFactor > 0.16 && pondScale > 0.48 && !reducedMotion && particleDensity > 0.25;
+        pondScale > 0.42 &&
+        particleDensity > 0.22 &&
+        ((rainFactor > 0.16 && !reducedMotion) || tapRippling);
       if (rainRipples.visible) {
         rainRipples.count = Math.max(1, Math.round(RAIN_RIPPLE_COUNT * particleDensity));
-        rainRippleMat.opacity = THREE.MathUtils.clamp((rainFactor - 0.16) * 0.58, 0, 0.46);
+        const rainAlpha = !reducedMotion ? Math.max(0, (rainFactor - 0.16) * 0.58) : 0;
+        const tapAlpha = waterRippleImpulse * 0.62;
+        rainRippleMat.opacity = THREE.MathUtils.clamp(Math.max(rainAlpha, tapAlpha), 0, 0.58);
         _quatA.identity();
+        const tapWave = 1 - waterRippleImpulse;
         for (let i = 0; i < rainRipples.count; i++) {
           const rp = rainRippleSpecs[i];
-          const t = ((elapsed * 0.95 + rp.phase) % 1 + 1) % 1;
-          const sc = (0.4 + t * 1.45) * (1 - t * 0.15);
+          const t = tapRippling && rainAlpha < 0.05
+            ? ((tapWave * 1.4 + rp.phase) % 1 + 1) % 1
+            : ((elapsed * 0.95 * animAmp + rp.phase) % 1 + 1) % 1;
+          const sc = (0.42 + t * (1.45 + waterRippleImpulse * 0.7)) * (1 - t * 0.15);
           _vec3A.set(
-            POND_CENTER_X + rp.dx * pondScale,
-            pondBaseRippleY - droughtFactor * 0.022,
-            POND_CENTER_Z + rp.dz * pondScale,
+            POND_CENTER_X + rp.dx * pondScale * (tapRippling && rainAlpha < 0.05 ? 0.55 : 1),
+            pondBaseRippleY - droughtFactor * 0.022 + pondTapLift,
+            POND_CENTER_Z + rp.dz * pondScale * (tapRippling && rainAlpha < 0.05 ? 0.55 : 1),
           );
           _vec3B.set(sc, 1, sc);
           _mat4A.compose(_vec3A, _quatA, _vec3B);
@@ -1796,12 +2094,12 @@ export function buildWorldLayers(
       const tide = getMoonTideInfo(nowMs, overrideHours);
       const waterY = THREE.MathUtils.lerp(tg.waterMinY, tg.waterMaxY, tide.tideLevel);
       tg.waterMesh.position.y = waterY;
-      const tideRipple = 0.84 + 0.18 * Math.sin(elapsed * 1.4 * animAmp);
+      const tideRipple = (0.84 + waterRippleImpulse * 0.28) + (0.18 + waterRippleImpulse * 0.14) * Math.sin(elapsed * (1.4 + waterRippleImpulse * 2.4) * animAmp);
       tg.rippleMesh.position.y = waterY + 0.024;
       tg.rippleMesh.scale.setScalar(tideRipple);
-      tg.rippleMat.opacity = (0.16 + tide.tideLevel * 0.24 + nightAmount * 0.16) * (reducedMotion ? 0.8 : 1);
+      tg.rippleMat.opacity = (0.16 + tide.tideLevel * 0.24 + nightAmount * 0.16 + waterRippleImpulse * 0.34) * (reducedMotion ? 0.8 : 1);
 
-      const nightGlow = THREE.MathUtils.smoothstep(nightAmount, 0.18, 0.85);
+      const nightGlow = Math.max(THREE.MathUtils.smoothstep(nightAmount, 0.18, 0.85), waterRippleImpulse * 0.65);
       const activeMotes = Math.max(
         4,
         Math.round(tg.moteSpecs.length * particleDensity),
@@ -1858,15 +2156,15 @@ export function buildWorldLayers(
         : Boolean(slotGroups[slotIdx].visible && mod && mod.visible);
       if (!active) continue;
 
-      const fireScale = 1 - rainFactor * 0.45;
+      const fireScale = (1 - rainFactor * 0.45) * (1 + fireStokeImpulse * 0.32);
       const flicker =
         1 + Math.sin(elapsed * 11 * animAmp) * 0.14 + Math.cos(elapsed * 17 * animAmp) * 0.08 * animAmp;
       fl.outer.scale.set(fireScale, flicker * fireScale, fireScale);
       fl.inner.scale.set(fireScale, (0.95 + (flicker - 1) * 1.2) * fireScale, fireScale);
       if (fl.glowMat && fl.glowSprite) {
         fl.glowMat.opacity =
-          (0.18 + nightAmount * 0.34) * fireScale * (0.86 + (flicker - 1) * 0.6);
-        fl.glowSprite.scale.setScalar((0.92 + flicker * 0.14) * fireScale);
+          (0.18 + nightAmount * 0.34 + fireStokeImpulse * 0.25) * fireScale * (0.86 + (flicker - 1) * 0.6);
+        fl.glowSprite.scale.setScalar((0.92 + flicker * 0.14 + fireStokeImpulse * 0.22) * fireScale);
       }
 
       // Prefer the tall beacon light if both hearth and beacon are active
@@ -1899,10 +2197,10 @@ export function buildWorldLayers(
 
     if (slotGroups[9].visible) {
       if (allModules['legacy_windmill_festival']?.visible) {
-        const flowSpeed = (0.95 + rainFactor * 1.2 + breezeFactor * 1.5) * (1 - droughtFactor * 0.45);
+        const flowSpeed = (0.95 + rainFactor * 1.2 + breezeFactor * 1.5 + windmillGustImpulse * 2.8) * (1 - droughtFactor * 0.45);
         for (let i = 0; i < fauna.windmillRotors.length; i++) {
           fauna.windmillRotors[i].rotation.z -=
-            dt * (0.95 + rainFactor * 1.2 + breezeFactor * 1.5) * animAmp;
+            dt * (0.95 + rainFactor * 1.2 + breezeFactor * 1.5 + windmillGustImpulse * 3.1) * animAmp;
         }
         if (fauna.windmillBiomeRefs?.waterwheelPivot) {
           fauna.windmillBiomeRefs.waterwheelPivot.rotation.z -=
@@ -1930,15 +2228,15 @@ export function buildWorldLayers(
 
       if (allModules['legacy_stone_observatory']?.visible) {
         for (let i = 0; i < fauna.armillaryRings.length; i++) {
-          fauna.armillaryRings[i].rotation.y += dt * 0.45 * animAmp;
-          fauna.armillaryRings[i].rotation.x = Math.sin(elapsed * 0.35) * 0.22;
+          fauna.armillaryRings[i].rotation.y += dt * (0.45 + observatorySpinImpulse * 2.2) * animAmp;
+          fauna.armillaryRings[i].rotation.x = Math.sin(elapsed * 0.35) * 0.22 + observatorySpinImpulse * 0.25;
         }
         if (fauna.observatoryGlowMat && fauna.observatoryGlowSprite) {
           const obsPulse = 0.88 + 0.12 * Math.sin(elapsed * 1.8 * animAmp);
           fauna.observatoryGlowMat.opacity =
-            (0.14 + nightAmount * 0.26 + starryNightFactor * 0.42) * obsPulse;
+            (0.14 + nightAmount * 0.26 + starryNightFactor * 0.42 + observatorySpinImpulse * 0.28) * obsPulse;
           fauna.observatoryGlowSprite.scale.setScalar(
-            1.15 + nightAmount * 0.2 + starryNightFactor * 0.55 + Math.sin(elapsed * 1.8 * animAmp) * 0.06,
+            1.15 + nightAmount * 0.2 + starryNightFactor * 0.55 + observatorySpinImpulse * 0.4 + Math.sin(elapsed * 1.8 * animAmp) * 0.06,
           );
         }
         if (fauna.observatoryMotes) {
@@ -1994,16 +2292,16 @@ export function buildWorldLayers(
         const ta = fauna.templeAura;
         const pulse = 0.5 + 0.5 * Math.sin(elapsed * 2.0 * animAmp);
         const duskMix = THREE.MathUtils.smoothstep(nightAmount, 0.06, 0.78);
-        const duskNightBoost = 1 + duskMix * 0.85;
-        ta.haloRing.scale.setScalar(0.96 + pulse * 0.12);
-        ta.haloRing.rotation.z = elapsed * 0.22 * animAmp;
+        const duskNightBoost = (1 + duskMix * 0.85) * (1 + templePulseImpulse * 0.75);
+        ta.haloRing.scale.setScalar(0.96 + pulse * 0.12 + templePulseImpulse * 0.18);
+        ta.haloRing.rotation.z = elapsed * (0.22 + templePulseImpulse * 0.55) * animAmp;
         ta.haloMat.opacity = (0.26 + pulse * 0.2) * duskNightBoost;
         ta.auraMat.opacity = (0.075 + pulse * 0.075) * duskNightBoost;
-        ta.auraDome.rotation.y = elapsed * 0.16 * animAmp;
-        ta.altarOrb.rotation.y = elapsed * 1.05 * animAmp;
-        ta.altarOrb.position.y = 0.62 + Math.sin(elapsed * 2.2 * animAmp) * 0.045;
+        ta.auraDome.rotation.y = elapsed * (0.16 + templePulseImpulse * 0.45) * animAmp;
+        ta.altarOrb.rotation.y = elapsed * (1.05 + templePulseImpulse * 2.1) * animAmp;
+        ta.altarOrb.position.y = 0.62 + Math.sin(elapsed * 2.2 * animAmp) * 0.045 + templePulseImpulse * 0.12;
         ta.glowSprite.position.y = ta.altarOrb.position.y + 0.08;
-        ta.glowSprite.scale.setScalar(1.38 + pulse * 0.22 + duskMix * 0.28);
+        ta.glowSprite.scale.setScalar(1.38 + pulse * 0.22 + duskMix * 0.28 + templePulseImpulse * 0.48);
         ta.glowMat.opacity = (0.22 + pulse * 0.18) * duskNightBoost;
 
         const motesLimit = Math.max(4, Math.round(ta.moteSpecs.length * particleDensity));
@@ -2017,7 +2315,7 @@ export function buildWorldLayers(
           const mx = Math.cos(ang) * ms.radius;
           const mz = Math.sin(ang) * ms.radius;
           const my = ms.baseY + cycle * 1.45;
-          const s = Math.max(0.05, Math.sin(cycle * Math.PI) * (0.76 + nightAmount * 0.5));
+          const s = Math.max(0.05, Math.sin(cycle * Math.PI) * (0.76 + nightAmount * 0.5 + templePulseImpulse * 0.4));
           _vec3A.set(mx, my, mz);
           _vec3B.set(s, s, s);
           _mat4A.compose(_vec3A, _quatA, _vec3B);
@@ -2029,21 +2327,21 @@ export function buildWorldLayers(
       if (fauna.excavationAnim && allModules['legacy_excavation']?.visible) {
         const ea = fauna.excavationAnim;
         ea.inlayMat.emissiveIntensity =
-          (0.35 + nightAmount * 0.72) * (0.9 + 0.1 * Math.sin(elapsed * 1.4 * animAmp));
+          (0.35 + nightAmount * 0.72 + excavationPulseImpulse * 0.95) * (0.9 + 0.1 * Math.sin(elapsed * 1.4 * animAmp));
 
         const exMoteLimit = Math.max(3, Math.round(ea.moteSpecs.length * particleDensity));
         ea.motes.visible = particleDensity > 0.12 && rainFactor < 0.75;
         if (ea.motes.visible) {
           ea.motes.count = exMoteLimit;
-          ea.moteMat.opacity = (0.28 + nightAmount * 0.36) * (1 - rainFactor * 0.6);
+          ea.moteMat.opacity = Math.min(0.95, (0.28 + nightAmount * 0.36 + excavationPulseImpulse * 0.42) * (1 - rainFactor * 0.6));
           _quatA.identity();
           for (let i = 0; i < exMoteLimit; i++) {
             const ms = ea.moteSpecs[i];
-            const ang = ms.angle + elapsed * ms.speed * animAmp;
+            const ang = ms.angle + elapsed * ms.speed * (1 + excavationPulseImpulse * 1.8) * animAmp;
             const mx = Math.cos(ang) * ms.radius;
             const mz = Math.sin(ang) * ms.radius;
             const my = ms.baseY + Math.sin(elapsed * 1.35 * animAmp + ms.phase) * 0.12;
-            const s = 0.7 + 0.3 * Math.sin(elapsed * 2.1 * animAmp + ms.phase);
+            const s = (0.7 + excavationPulseImpulse * 0.45) + 0.3 * Math.sin(elapsed * 2.1 * animAmp + ms.phase);
             _vec3A.set(mx, my, mz);
             _vec3B.set(s, s, s);
             _mat4A.compose(_vec3A, _quatA, _vec3B);
@@ -2066,11 +2364,11 @@ export function buildWorldLayers(
             ? targetY
             : THREE.MathUtils.damp(tr.objectPivot.position.y, targetY, 4.2, dt);
           const glintPulse = 0.65 + 0.35 * Math.sin(elapsed * 2.2 * animAmp + tr.sparklePhase);
-          const glintOpacity = isRevealed ? (0.22 + nightAmount * 0.32) * glintPulse : 0;
+          const glintOpacity = isRevealed ? (0.22 + nightAmount * 0.32 + excavationPulseImpulse * 0.28) * glintPulse : 0;
           tr.sparkleMat.opacity = glintOpacity;
           tr.sparkleSprite.visible = glintOpacity > 0.02;
           if (tr.sparkleSprite.visible) {
-            tr.sparkleSprite.scale.setScalar(0.36 + 0.12 * glintPulse);
+            tr.sparkleSprite.scale.setScalar(0.36 + 0.12 * glintPulse + excavationPulseImpulse * 0.18);
           }
         }
       }
@@ -2097,20 +2395,20 @@ export function buildWorldLayers(
         const waterY = THREE.MathUtils.lerp(mp.waterMinY, mp.waterMaxY, tide.tideLevel);
         mp.waterMesh.position.y = waterY;
         mp.rippleMesh.position.y = waterY + 0.024;
-        const mpRippleScale = 0.88 + 0.16 * Math.sin(elapsed * 1.35 * animAmp);
+        const mpRippleScale = (0.88 + waterRippleImpulse * 0.25) + (0.16 + waterRippleImpulse * 0.12) * Math.sin(elapsed * (1.35 + waterRippleImpulse * 2.2) * animAmp);
         mp.rippleMesh.scale.setScalar(mpRippleScale);
         mp.rippleMat.opacity =
-          (0.18 + tide.tideLevel * 0.24 + nightAmount * 0.18) * (reducedMotion ? 0.8 : 1);
+          (0.18 + tide.tideLevel * 0.24 + nightAmount * 0.18 + waterRippleImpulse * 0.36) * (reducedMotion ? 0.8 : 1);
 
         const marshBoost = biomeId === 'coastal_marsh' ? 1.25 : 1.0;
-        const nightGlow = THREE.MathUtils.smoothstep(nightAmount, 0.16, 0.85);
+        const nightGlow = Math.max(THREE.MathUtils.smoothstep(nightAmount, 0.16, 0.85), waterRippleImpulse * 0.72);
         mp.runeGlowMat.emissiveIntensity =
-          (0.18 + nightGlow * (0.78 + tide.tideLevel * 0.55) * marshBoost) *
+          (0.18 + nightGlow * (0.78 + tide.tideLevel * 0.55) * marshBoost + waterRippleImpulse * 0.65) *
           (0.9 + 0.1 * Math.sin(elapsed * 1.8 * animAmp));
         mp.glowMat.opacity =
-          (0.08 + nightGlow * (0.28 + tide.tideLevel * 0.2) * marshBoost) *
+          (0.08 + nightGlow * (0.28 + tide.tideLevel * 0.2) * marshBoost + waterRippleImpulse * 0.25) *
           (0.92 + 0.08 * Math.sin(elapsed * 1.5 * animAmp));
-        mp.glowSprite.scale.setScalar(1.6 + nightGlow * 0.5 + tide.tideLevel * 0.28);
+        mp.glowSprite.scale.setScalar(1.6 + nightGlow * 0.5 + tide.tideLevel * 0.28 + waterRippleImpulse * 0.45);
 
         const mpActive = Math.max(4, Math.round(mp.moteSpecs.length * particleDensity));
         mp.motes.visible = nightGlow > 0.03 && particleDensity > 0.15;
@@ -2139,6 +2437,82 @@ export function buildWorldLayers(
       }
     }
 
+    // Tent & awning cloth flutter physics
+    for (let i = 0; i < fauna.tentActors.length; i++) {
+      const ft = tentFlutterTimers[i];
+      if (ft <= 0) continue;
+      const nextFt = Math.max(0, ft - dt * 0.72);
+      tentFlutterTimers[i] = nextFt;
+      const tActor = fauna.tentActors[i];
+      if (nextFt <= 0.002 || reducedMotion) {
+        tActor.pivot.rotation.x = tActor.baseRotX;
+        tActor.pivot.rotation.z = tActor.baseRotZ;
+        tActor.pivot.scale.set(1, 1, 1);
+      } else {
+        const decay = nextFt * nextFt;
+        const flutterA = Math.sin((1 - nextFt) * Math.PI * 6.5) * decay;
+        const flutterB = Math.cos((1 - nextFt) * Math.PI * 9.0) * decay;
+        tActor.pivot.rotation.z = tActor.baseRotZ + flutterA * 0.14;
+        tActor.pivot.rotation.x = tActor.baseRotX + flutterB * 0.1;
+        tActor.pivot.scale.set(
+          1 + flutterA * 0.055,
+          1 - Math.abs(flutterA) * 0.035,
+          1 - flutterB * 0.045,
+        );
+      }
+    }
+
+    // Building squash-stretch tap bounce
+    for (let i = 0; i < fauna.buildingActors.length; i++) {
+      const bt = buildingBounceTimers[i];
+      if (bt <= 0) continue;
+      const nextBt = Math.max(0, bt - dt * 1.45);
+      buildingBounceTimers[i] = nextBt;
+      const bActor = fauna.buildingActors[i];
+      if (nextBt <= 0.002 || reducedMotion) {
+        bActor.pivot.scale.set(1, bActor.baseScaleY, 1);
+      } else {
+        const env = Math.sin((1 - nextBt) * Math.PI) * nextBt;
+        const wave = Math.sin((1 - nextBt) * Math.PI * 2.5) * env;
+        bActor.pivot.scale.set(
+          1 - wave * 0.045,
+          bActor.baseScaleY + wave * 0.075,
+          1 - wave * 0.045,
+        );
+      }
+    }
+
+    // Pooled Chimney & Hearth World-Tap Smoke Plumes
+    let activeSmokeCount = 0;
+    _quatA.identity();
+    for (let i = 0; i < TAP_SMOKE_POOL; i++) {
+      const p = tapSmokePool[i];
+      if (!p.active) continue;
+      p.age += dt;
+      if (p.age >= p.life) {
+        p.active = false;
+        continue;
+      }
+      if (p.age < 0) continue;
+      const u = p.age / p.life;
+      p.x += (p.vx + breezeFactor * 0.24 - rainFactor * 0.12) * dt;
+      p.y += p.vy * (1 - u * 0.25) * dt;
+      p.z += p.vz * dt;
+      const puffScale =
+        p.scale * (0.45 + u * 1.35) * Math.sin(u * Math.PI);
+      if (puffScale <= 0.01) continue;
+      _vec3A.set(p.x, p.y, p.z);
+      _vec3B.set(puffScale, puffScale * 0.88, puffScale);
+      _mat4A.compose(_vec3A, _quatA, _vec3B);
+      tapSmokeMesh.setMatrixAt(activeSmokeCount, _mat4A);
+      activeSmokeCount++;
+    }
+    tapSmokeMesh.visible = activeSmokeCount > 0;
+    if (tapSmokeMesh.visible) {
+      tapSmokeMesh.count = activeSmokeCount;
+      tapSmokeMesh.instanceMatrix.needsUpdate = true;
+    }
+
     for (let i = 0; i < fauna.floatingBoats.length; i++) {
       const fb = fauna.floatingBoats[i];
       if (fb.podId && (!slotGroups[8].visible || !fauna.villageBuildPods[fb.podId].visible)) {
@@ -2154,20 +2528,48 @@ export function buildWorldLayers(
         );
         fb.mesh.rotation.y = Math.atan2(-Math.sin(t), Math.cos(t));
       } else {
-        fb.mesh.position.y = fb.baseY + Math.sin(elapsed * 1.8 * animAmp + fb.phase) * 0.025;
-        fb.mesh.rotation.z = Math.sin(elapsed * 1.3 * animAmp) * 0.04;
+        const rockBoost = waterRippleImpulse * 0.085 * animAmp;
+        fb.mesh.position.y = fb.baseY + Math.sin(elapsed * 1.8 * animAmp + fb.phase) * (0.025 + waterRippleImpulse * 0.02);
+        fb.mesh.rotation.z = Math.sin(elapsed * (1.3 + waterRippleImpulse * 2.5) * animAmp) * (0.04 + rockBoost);
+      }
+    }
+
+    if (slotGroups[8].visible) {
+      for (let i = 0; i < fauna.plazaBees.length; i++) {
+        const pb = fauna.plazaBees[i];
+        const bt = elapsed * pb.speed * creatureAmp + pb.phase;
+        pb.group.position.set(
+          pb.centerX + Math.cos(bt) * pb.radius,
+          pb.baseY + Math.sin(bt * 2.4) * 0.045,
+          pb.centerZ + Math.sin(bt * 1.15) * pb.radius,
+        );
+        pb.group.rotation.y = Math.atan2(-Math.sin(bt), Math.cos(bt * 1.15) * 1.15);
+      }
+      if (fauna.roofFinchesGroup.visible) {
+        fauna.roofFinchesGroup.position.y =
+          Math.max(0, Math.sin(elapsed * 2.8 * creatureAmp)) * 0.018;
       }
     }
 
     for (let i = 0; i < fauna.villagers.length; i++) {
       const item = fauna.villagers[i];
-      const isCommons = item.moduleKey === 'village_commons';
-      const slotIdx = isCommons ? 8 : (MODULE_SLOTS[item.moduleKey] ?? 9) - 1;
-      const mod = isCommons ? fauna.villageCommonsGroup : allModules[item.moduleKey];
-      if (!slotGroups[slotIdx].visible || !mod || !mod.visible) continue;
-      if (item.podId && !fauna.villageBuildPods[item.podId].visible) continue;
+      if (item.moduleKey === 'primal_camp') {
+        if (!fauna.primalCampGroup.visible) continue;
+      } else {
+        const isCommons = item.moduleKey === 'village_commons';
+        const slotIdx = isCommons ? 8 : (MODULE_SLOTS[item.moduleKey] ?? 9) - 1;
+        const mod = isCommons ? fauna.villageCommonsGroup : allModules[item.moduleKey];
+        if (!slotGroups[slotIdx].visible || !mod || !mod.visible) continue;
+        if (item.podId && !fauna.villageBuildPods[item.podId].visible) continue;
+      }
 
       const v = item.actor;
+      const reactT = villagerReactTimers[i];
+      if (reactT > 0) {
+        villagerReactTimers[i] = Math.max(0, reactT - dt);
+      }
+      const isReacting = reactT > 0 && !reducedMotion;
+
       if (v.mode === 'walk') {
         const t = elapsed * v.speed * creatureAmp + v.phase;
         const vx = v.centerX + Math.cos(t) * v.radiusX;
@@ -2175,30 +2577,60 @@ export function buildWorldLayers(
         const dx = -Math.sin(t) * v.radiusX;
         const dz = Math.cos(t) * v.radiusZ;
         const stride = Math.sin(elapsed * 6.5 * creatureAmp + v.phase);
-        const bounce = Math.abs(stride) * 0.025;
+        const reactP = isReacting ? 1 - reactT / 1.35 : 0;
+        const reactHop = isReacting
+          ? Math.abs(Math.sin(reactP * Math.PI * 2)) * 0.14 * Math.sin(reactP * Math.PI)
+          : 0;
+        const bounce = Math.abs(stride) * 0.025 + reactHop;
 
         _vec3A.set(vx, groundHeightAt(vx, vz) + bounce, vz);
         v.group.position.copy(_vec3A);
-        v.group.rotation.y = Math.atan2(dx, dz);
+        v.group.rotation.y =
+          Math.atan2(dx, dz) +
+          (isReacting ? Math.sin(reactP * Math.PI * 2) * 0.42 : 0);
         v.legL.rotation.x = stride * 0.55;
         v.legR.rotation.x = -stride * 0.55;
-        v.armL.rotation.x = -stride * 0.45;
-        v.armR.rotation.x = stride * 0.45;
+        if (isReacting) {
+          v.armL.rotation.x = -2.1 + Math.sin(elapsed * 13) * 0.32;
+          v.armR.rotation.x = -2.35 + Math.cos(elapsed * 14) * 0.35;
+        } else {
+          v.armL.rotation.x = -stride * 0.45;
+          v.armR.rotation.x = stride * 0.45;
+        }
       } else if (v.mode === 'work') {
         const workWave = Math.sin(elapsed * v.speed * creatureAmp + v.phase);
-        v.group.position.set(v.centerX, groundHeightAt(v.centerX, v.centerZ), v.centerZ);
-        v.group.rotation.y = v.baseRotY + workWave * 0.22;
+        const reactP = isReacting ? 1 - reactT / 1.35 : 0;
+        const reactHop = isReacting
+          ? Math.abs(Math.sin(reactP * Math.PI * 2)) * 0.12 * Math.sin(reactP * Math.PI)
+          : 0;
+        v.group.position.set(v.centerX, groundHeightAt(v.centerX, v.centerZ) + reactHop, v.centerZ);
+        v.group.rotation.y =
+          v.baseRotY + workWave * 0.22 + (isReacting ? Math.sin(reactP * Math.PI * 2) * 0.52 : 0);
         v.legL.rotation.x = 0;
         v.legR.rotation.x = 0;
-        v.armL.rotation.x = -0.35 + workWave * 0.22;
-        v.armR.rotation.x = -0.62 - workWave * 0.42;
+        if (isReacting) {
+          v.armL.rotation.x = -2.0 + Math.sin(elapsed * 12) * 0.3;
+          v.armR.rotation.x = -2.4 + Math.cos(elapsed * 14) * 0.35;
+        } else {
+          v.armL.rotation.x = -0.35 + workWave * 0.22;
+          v.armR.rotation.x = -0.62 - workWave * 0.42;
+        }
       } else {
         const sway = Math.sin(elapsed * v.speed * creatureAmp + v.phase);
-        const hop = Math.max(0, Math.sin(elapsed * v.speed * 1.5 * creatureAmp + v.phase)) * 0.06;
+        const reactP = isReacting ? 1 - reactT / 1.35 : 0;
+        const reactHop = isReacting
+          ? Math.abs(Math.sin(reactP * Math.PI * 2)) * 0.12 * Math.sin(reactP * Math.PI)
+          : 0;
+        const hop = Math.max(0, Math.sin(elapsed * v.speed * 1.5 * creatureAmp + v.phase)) * 0.06 + reactHop;
         v.group.position.y = groundHeightAt(v.centerX, v.centerZ) + hop;
-        v.group.rotation.y = v.baseRotY + sway * 0.28;
-        v.armL.rotation.x = -1.2 + sway * 0.45;
-        v.armR.rotation.x = -1.2 - sway * 0.45;
+        v.group.rotation.y = v.baseRotY + sway * 0.28 + (isReacting ? Math.sin(reactP * Math.PI * 2) * 0.55 : 0);
+        if (isReacting) {
+          v.armL.rotation.x = -2.25 + Math.sin(elapsed * 14) * 0.35;
+          v.armR.rotation.x = -2.25 - Math.sin(elapsed * 14) * 0.35;
+        } else {
+          v.armL.rotation.x = -1.2 + sway * 0.45;
+          v.armR.rotation.x = -1.2 - sway * 0.45;
+        }
       }
     }
   };
@@ -2208,6 +2640,9 @@ export function buildWorldLayers(
     for (let i = 0; i < geometries.length; i++) geometries[i].dispose();
     for (let i = 0; i < localMaterials.length; i++) localMaterials[i].dispose();
     for (let i = 0; i < slotGroups.length; i++) islandGroup.remove(slotGroups[i]);
+    islandGroup.remove(fauna.primalCampGroup);
+    islandGroup.remove(speciesTouchGroup);
+    islandGroup.remove(tapSmokeMesh);
     islandGroup.remove(pooledFireLight);
     islandGroup.remove(pooledLanternLight);
     islandGroup.remove(focalGroup);
@@ -2221,6 +2656,10 @@ export function buildWorldLayers(
       slotGroups[9].visible && allModules['legacy_stone_observatory']?.visible
         ? fauna.observatorySatelliteTargets
         : [],
+    getSpeciesTouchTargets,
+    triggerSpeciesSpotCue,
+    getWorldTouchTargets,
+    triggerWorldTouch,
     triggerFeedback,
     triggerBellChime,
     update,

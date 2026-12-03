@@ -113,10 +113,10 @@ export function ExitConfirmDialog({
           <button
             type="button"
             onClick={onConfirmExit}
-            className={`min-h-[44px] px-4 inline-flex items-center justify-center gap-1.5 rounded-xl font-display text-sm font-semibold transition-transform active:scale-95 motion-reduce:active:scale-100 ${
+            className={`min-h-[48px] px-4 inline-flex items-center justify-center gap-1.5 rounded-xl font-display text-sm font-semibold transition-transform active:scale-95 motion-reduce:active:scale-100 ${
               isDarkSky
                 ? 'bg-emerald-500 text-slate-950 hover:bg-emerald-400'
-                : 'bg-slate-900 text-white hover:bg-slate-800'
+                : 'bg-emerald-700 text-white hover:bg-emerald-800'
             }`}
           >
             <LogOut className="h-4 w-4 shrink-0" aria-hidden="true" />
@@ -225,7 +225,7 @@ export function ExitedRestingScreen({
             className={`w-full sm:w-auto min-h-[48px] px-5 inline-flex items-center justify-center gap-2 rounded-2xl font-display text-sm font-semibold transition-transform active:scale-95 motion-reduce:active:scale-100 ${
               isDarkSky
                 ? 'bg-emerald-500 text-slate-950 hover:bg-emerald-400'
-                : 'bg-slate-900 text-white hover:bg-slate-800'
+                : 'bg-emerald-700 text-white hover:bg-emerald-800'
             }`}
           >
             <span>Resume Island</span>

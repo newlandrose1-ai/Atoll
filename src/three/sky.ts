@@ -669,6 +669,8 @@ export function createSkySystem(scene: THREE.Scene, _isSoftwareGl: boolean): Sky
   let cachedMoteMode: 'none' | 'ash' | 'spore' | 'dust' | 'pollen' | 'spray' = 'none';
   let cachedWindMode: 'none' | 'breeze' | 'mist' = 'none';
   let cachedAuroraBiome: BiomeId | null | undefined = undefined;
+  let lastStarFxStatic = false;
+  let lastStarFxStrength = -1;
   const rainTiltQuat = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 0, -0.12));
 
   const update = (
@@ -902,19 +904,29 @@ export function createSkySystem(scene: THREE.Scene, _isSoftwareGl: boolean): Sky
     if (starryFxStars.visible) {
       starryFxMat.opacity = starFxStrength * (1 - rainFactor * 0.75) * 0.95;
       starryFxStars.rotation.y = elapsed * (0.01 + starryMix * 0.006) * animAmp;
-      _quatA.identity();
-      for (let i = 0; i < starryFxCount; i++) {
-        const sp = starryFxSpecs[i];
-        const twinkle =
-          sp.scale *
-          (0.62 + 0.58 * Math.sin(elapsed * sp.speed * animAmp + sp.phase)) *
-          (0.42 + 0.58 * starFxStrength);
-        _vec3A.set(sp.x, sp.y, sp.z);
-        _vec3B.set(twinkle, twinkle, twinkle);
-        _mat4A.compose(_vec3A, _quatA, _vec3B);
-        starryFxStars.setMatrixAt(i, _mat4A);
+      const needsMatrixUpload =
+        !reducedMotion ||
+        !lastStarFxStatic ||
+        Math.abs(starFxStrength - lastStarFxStrength) > 0.008;
+      if (needsMatrixUpload) {
+        _quatA.identity();
+        for (let i = 0; i < starryFxCount; i++) {
+          const sp = starryFxSpecs[i];
+          const twinkle =
+            sp.scale *
+            (0.62 + 0.58 * Math.sin(elapsed * sp.speed * animAmp + sp.phase)) *
+            (0.42 + 0.58 * starFxStrength);
+          _vec3A.set(sp.x, sp.y, sp.z);
+          _vec3B.set(twinkle, twinkle, twinkle);
+          _mat4A.compose(_vec3A, _quatA, _vec3B);
+          starryFxStars.setMatrixAt(i, _mat4A);
+        }
+        starryFxStars.instanceMatrix.needsUpdate = true;
+        lastStarFxStatic = reducedMotion;
+        lastStarFxStrength = starFxStrength;
       }
-      starryFxStars.instanceMatrix.needsUpdate = true;
+    } else {
+      lastStarFxStatic = false;
     }
 
     const obsShootFloor = observatoryActive ? nightAmount * 0.52 : 0;

@@ -5,7 +5,9 @@ import {
   pauseRelicHumAudio,
   pauseWeatherAmbientAudio,
   playRelicMoveSound,
+  playSpeciesSpottedSound,
   playUiSteerSound,
+  playWorldTouchSound,
   updateRelicHumAudio,
   updateWeatherAmbientAudio,
 } from '../audio/soundscape';
@@ -30,6 +32,7 @@ import {
   buildWorldLayers,
   LayersController,
   TerrariumFeedbackCue,
+  WorldTouchMeta,
 } from '../three/layers/buildLayers';
 import { createMaterialLibrary } from '../three/materials';
 import { createSkySystem, getHoursFloat, getNightAmount, getTimeInfo } from '../three/sky';
@@ -42,6 +45,7 @@ import {
   BiomeId,
   ConditionSnapshot,
   LayerSlot,
+  PrimaryPivotId,
   RelicPosition,
   StartingRelicId,
   SubIslandId,
@@ -65,6 +69,9 @@ interface AtollCanvasProps {
   revealedExcavationIds?: readonly string[];
   focusSubIslandId?: SubIslandId | null;
   biomeId: BiomeId | null;
+  primaryPivotId?: PrimaryPivotId;
+  growthPct?: number;
+  primalSettlementActive?: boolean;
   weather: WeatherState;
   overrideWeather?: WeatherState | null;
   conditions: ConditionSnapshot;
@@ -89,6 +96,8 @@ interface AtollCanvasProps {
   onTapObservatory?: () => void;
   onFocusObservatorySatellite?: (label: string) => void;
   onInteractSubIsland?: (id: SubIslandId) => void;
+  onInteractWorldObject?: (meta: WorldTouchMeta) => void;
+  onSpotSpecies?: (speciesId: string) => void;
   onSwitchIslandFromCosmos?: (islandId: string) => void;
   onCameraBandChange?: (band: CameraScaleBand) => void;
 }
@@ -120,6 +129,9 @@ export function AtollCanvas({
   revealedExcavationIds = [],
   focusSubIslandId = null,
   biomeId,
+  primaryPivotId = 'temperate_grove',
+  growthPct = 0,
+  primalSettlementActive = false,
   weather,
   overrideWeather = null,
   conditions,
@@ -144,6 +156,8 @@ export function AtollCanvas({
   onTapObservatory,
   onFocusObservatorySatellite,
   onInteractSubIsland,
+  onInteractWorldObject,
+  onSpotSpecies,
   onSwitchIslandFromCosmos,
   onCameraBandChange,
 }: AtollCanvasProps) {
@@ -193,6 +207,15 @@ export function AtollCanvas({
 
   const biomeIdRef = useRef(biomeId);
   biomeIdRef.current = biomeId;
+
+  const primaryPivotIdRef = useRef(primaryPivotId);
+  primaryPivotIdRef.current = primaryPivotId;
+
+  const growthPctRef = useRef(growthPct);
+  growthPctRef.current = growthPct;
+
+  const primalSettlementActiveRef = useRef(primalSettlementActive);
+  primalSettlementActiveRef.current = primalSettlementActive;
 
   const weatherRef = useRef(weather);
   weatherRef.current = weather;
@@ -253,6 +276,12 @@ export function AtollCanvas({
 
   const onInteractSubIslandRef = useRef(onInteractSubIsland);
   onInteractSubIslandRef.current = onInteractSubIsland;
+
+  const onInteractWorldObjectRef = useRef(onInteractWorldObject);
+  onInteractWorldObjectRef.current = onInteractWorldObject;
+
+  const onSpotSpeciesRef = useRef(onSpotSpecies);
+  onSpotSpeciesRef.current = onSpotSpecies;
 
   const onSwitchIslandFromCosmosRef = useRef(onSwitchIslandFromCosmos);
   onSwitchIslandFromCosmosRef.current = onSwitchIslandFromCosmos;
@@ -702,11 +731,57 @@ export function AtollCanvas({
 
       // 5. Observatory Building Toggle
       const tapTarget = layers.getObservatoryTapTarget();
-      if (!tapTarget) return;
-      const hits = raycaster.intersectObject(tapTarget, false);
-      if (hits.length > 0) {
-        island.triggerImpulse(0.28);
-        onTapObservatoryRef.current?.();
+      if (tapTarget) {
+        const hits = raycaster.intersectObject(tapTarget, false);
+        if (hits.length > 0) {
+          layers.triggerWorldTouch({
+            id: 'landmark-observatory',
+            kind: 'observatory',
+            label: 'Observatory',
+            worldX: -2.75,
+            worldY: 1.5,
+            worldZ: -2.05,
+            moduleKey: 'legacy_stone_observatory',
+          });
+          island.triggerImpulse(0.28);
+          onTapObservatoryRef.current?.();
+          return;
+        }
+      }
+
+      // 6. Interactive World Objects & Active Species Observation (tents, villagers, buildings, fauna/flora sightings)
+      if (cameraCtrl.getLodState().cosmicFade < 0.45) {
+        const worldTargets = layers.getWorldTouchTargets();
+        const worldHits =
+          worldTargets.length > 0 ? raycaster.intersectObjects(worldTargets, false) : [];
+        const speciesTargets = layers.getSpeciesTouchTargets();
+        const speciesHits =
+          speciesTargets.length > 0 ? raycaster.intersectObjects(speciesTargets, false) : [];
+
+        const firstWorld = worldHits.length > 0 ? worldHits[0] : null;
+        const firstSpecies = speciesHits.length > 0 ? speciesHits[0] : null;
+
+        if (firstSpecies && (!firstWorld || firstSpecies.distance < firstWorld.distance)) {
+          const speciesId = firstSpecies.object.userData?.speciesId as string | undefined;
+          if (speciesId) {
+            layers.triggerSpeciesSpotCue(speciesId);
+            playSpeciesSpottedSound();
+            island.triggerImpulse(0.12);
+            onSpotSpeciesRef.current?.(speciesId);
+            return;
+          }
+        }
+
+        if (firstWorld) {
+          const meta = firstWorld.object.userData?.worldTouch as WorldTouchMeta | undefined;
+          if (meta) {
+            layers.triggerWorldTouch(meta);
+            playWorldTouchSound(meta.kind, meta.bellKind);
+            island.triggerImpulse(meta.kind === 'person' ? 0.1 : 0.16);
+            onInteractWorldObjectRef.current?.(meta);
+            return;
+          }
+        }
       }
     };
 
@@ -790,13 +865,26 @@ export function AtollCanvas({
         }
       }
 
+      let worldTouchHover = false;
+      if (!hoveredCosmic && !hoveredCosmicActive && !hitRelic && !hoveredSub && !hoveredObsSat && !obsHover && curCosmicFade < 0.45) {
+        const worldTargets = layers.getWorldTouchTargets();
+        const speciesTargets = layers.getSpeciesTouchTargets();
+        if (worldTargets.length > 0) {
+          worldTouchHover = raycaster.intersectObjects(worldTargets, false).length > 0;
+        }
+        if (!worldTouchHover && speciesTargets.length > 0) {
+          worldTouchHover = raycaster.intersectObjects(speciesTargets, false).length > 0;
+        }
+      }
+
       const nextPointer =
         hoveredCosmic !== null ||
         hoveredCosmicActive ||
         hitRelic ||
         hoveredSub !== null ||
         hoveredObsSat ||
-        obsHover;
+        obsHover ||
+        worldTouchHover;
       if (nextPointer !== cursorIsPointer) {
         renderer.domElement.style.cursor = nextPointer ? 'pointer' : '';
         cursorIsPointer = nextPointer;
@@ -838,14 +926,21 @@ export function AtollCanvas({
 
     let viewportW = width;
     let viewportH = height;
+    let currentDpr = dpr;
     const handleResize = () => {
       if (!container) return;
-      viewportW = container.clientWidth || window.innerWidth;
-      viewportH = container.clientHeight || window.innerHeight;
+      const nextW = container.clientWidth || window.innerWidth;
+      const nextH = container.clientHeight || window.innerHeight;
       const nextDpr = isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2);
+      if (nextW === viewportW && nextH === viewportH && nextDpr === currentDpr) {
+        return;
+      }
+      viewportW = nextW;
+      viewportH = nextH;
+      currentDpr = nextDpr;
       renderer.setPixelRatio(nextDpr);
-      renderer.setSize(viewportW, viewportH);
-      cameraCtrl.resize(viewportW, viewportH, nextDpr);
+      renderer.setSize(nextW, nextH);
+      cameraCtrl.resize(nextW, nextH, nextDpr);
     };
     window.addEventListener('resize', handleResize);
     const resizeObserver =
@@ -999,11 +1094,12 @@ export function AtollCanvas({
         onCameraBandChangeRef.current?.(lodState.band);
       }
 
+      const nowMs = Date.now();
       evaluateWeatherCycle(
         {
           conditions: conditionsRef.current,
           biomeId: biomeIdRef.current,
-          nowMs: Date.now(),
+          nowMs,
           seed: islandSeedRef.current,
           weatherBoostUntilMs: weatherBoostRef.current,
           recoveryUntilMs: recoveryUntilRef.current,
@@ -1062,10 +1158,13 @@ export function AtollCanvas({
         vitalityRef.current,
         starryNightFactor,
         lodState,
-        Date.now(),
+        nowMs,
         override,
         conditionsRef.current,
         revealedExcavationIdsRef.current,
+        primaryPivotIdRef.current,
+        growthPctRef.current,
+        primalSettlementActiveRef.current,
       );
       if (holdCandidate !== null && draggingRelicPointerId === null) {
         const progress = THREE.MathUtils.clamp(
@@ -1152,6 +1251,10 @@ export function AtollCanvas({
         btn.style.transform = `translate3d(${proj.x.toFixed(1)}px, ${proj.y.toFixed(1)}px, 0) translate(-50%, -100%)`;
         btn.style.opacity = cosmicLabelAlpha.toFixed(3);
         btn.style.borderColor = proj.hovered ? proj.accentHex : 'rgba(255,255,255,0.22)';
+        const nextLabel = `Visit ${proj.islandName}, ${proj.subtitle}`;
+        if (btn.getAttribute('aria-label') !== nextLabel) {
+          btn.setAttribute('aria-label', nextLabel);
+        }
         const sw = orbLabelSwatchRefs.current[i];
         if (sw && sw.style.backgroundColor !== proj.accentHex) {
           sw.style.backgroundColor = proj.accentHex;
@@ -1201,11 +1304,13 @@ export function AtollCanvas({
         );
       }
 
-      renderer.toneMappingExposure = THREE.MathUtils.lerp(
-        1.06,
-        1.14,
-        Math.max(nightAmount, starryNightFactor, lodState.cosmicFade * 0.45),
-      );
+      const goldenWarmth = Math.sin(nightAmount * Math.PI) * sunFactor * 0.032;
+      renderer.toneMappingExposure =
+        THREE.MathUtils.lerp(
+          1.06,
+          1.14,
+          Math.max(nightAmount, starryNightFactor, lodState.cosmicFade * 0.45),
+        ) + goldenWarmth;
       cameraCtrl.render();
 
       if (isSoftwareGl) {
@@ -1345,7 +1450,7 @@ export function AtollCanvas({
                 beginCosmicSwitchRef.current?.(targetId);
               }
             }}
-            className="pointer-events-auto absolute flex items-center gap-2 rounded-2xl border bg-slate-950/78 px-2.5 py-1.5 text-left text-white shadow-md transition-colors hover:bg-slate-900/90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-300"
+            className="pointer-events-auto absolute min-h-[44px] flex items-center gap-2 rounded-2xl border bg-slate-950/78 px-3 py-1.5 text-left text-white shadow-md transition-colors hover:bg-slate-900/90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-300"
           >
             <span
               ref={(el) => {

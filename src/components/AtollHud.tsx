@@ -1,18 +1,22 @@
 import {
   BookOpen,
   Check,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
-  Circle,
+  ChevronUp,
   Clock,
   CloudFog,
   CloudRain,
   Compass,
   Droplets,
+  Eye,
+  EyeOff,
   Focus,
   History,
   Layers,
   LogOut,
+  MoreHorizontal,
   Plus,
   RotateCcw,
   Shield,
@@ -28,14 +32,14 @@ import { useEffect, useRef, useState } from 'react';
 import type { EcologyTab } from './EcologyDrawer';
 import {
   BIOME_DEFS,
-  describeSettlementIdentity,
   formatConditionPreferenceNote,
-  getMaxSubIslands,
+  getActiveSpeciesForIsland,
   getMoonTideInfo,
   getOptionById,
   getOptionsForSlot,
+  getPrimaryPivotDef,
   getStartingRelicDef,
-  getVillageBuildLimit,
+  getSubLayerSummaryLabel,
   LAYER_SLOTS,
   MAX_LAYER,
   MILESTONE_CATALOG,
@@ -46,11 +50,14 @@ import type { CameraScaleBand } from '../three/cameraFoundation';
 import {
   getDevelopingBranchChoices,
   getEffectiveBiome,
+  getIslandGrowthPct,
   getIslandHarmonyRank,
   getIslandHealthSummary,
+  getNurtureGateStatus,
+  getPivotOptimalBands,
   getSubIslandUnlockStatus,
   getTendRechargeDetails,
-  getUnlockedPerks,
+  isValueInOptimalBand,
   MAX_SAVED_ISLANDS,
   nextThresholdForLayer,
 } from '../game/terrariumEngine';
@@ -96,6 +103,8 @@ interface AtollHudProps {
   nowMs: number;
   hasOpenModal: boolean;
   relicMenuOpen: boolean;
+  controlsHidden?: boolean;
+  onToggleControlsHidden?: () => void;
   movingRelic?: boolean;
   showRelicHint: boolean;
   onOpenRelicMenu: () => void;
@@ -123,6 +132,7 @@ interface AtollHudProps {
   hudCue: HudFeedbackCue | null;
   reducedMotion: boolean;
   onTend: (action: TendAction) => void;
+  onTriggerNurtureMilestone?: () => void;
   onChooseBranch: (slot: LayerSlot, optionId: string) => void;
   onToggleStarryNightFx: () => void;
   onOpenEcology: (tab?: EcologyTab) => void;
@@ -160,11 +170,15 @@ function formatDurationCompact(seconds: number): string {
   return rem > 0 ? `${mins}m ${rem}s` : `${mins}m`;
 }
 
-function tendHintActionLabel(hint: TendAction): string {
-  if (hint === 'moisture') return 'Mist helps';
-  if (hint === 'shelter') return 'Shelter helps';
-  if (hint === 'soil') return 'Soil helps';
-  return 'Grow aligns';
+function parseGateStatTarget(
+  label: string | undefined,
+): { op: 'min' | 'max'; pct: number } | null {
+  if (!label) return null;
+  const minMatch = label.match(/≥\s*(\d+)%/);
+  if (minMatch) return { op: 'min', pct: Number(minMatch[1]) };
+  const maxMatch = label.match(/≤\s*(\d+)%/);
+  if (maxMatch) return { op: 'max', pct: Number(maxMatch[1]) };
+  return null;
 }
 
 const ALL_BIOME_IDS: BiomeId[] = [
@@ -184,6 +198,8 @@ export function AtollHud({
   nowMs,
   hasOpenModal,
   relicMenuOpen,
+  controlsHidden = false,
+  onToggleControlsHidden,
   movingRelic = false,
   showRelicHint,
   onOpenRelicMenu,
@@ -211,6 +227,7 @@ export function AtollHud({
   hudCue,
   reducedMotion,
   onTend,
+  onTriggerNurtureMilestone,
   onChooseBranch,
   onToggleStarryNightFx,
   onOpenEcology,
@@ -257,15 +274,31 @@ export function AtollHud({
 
   const effectiveBiome = displayBiomeId ?? getEffectiveBiome(island);
   const effectiveBiomeDef = BIOME_DEFS[effectiveBiome];
+  const pivotDef = getPrimaryPivotDef(island.primaryPivotId);
+  const optimalBands = getPivotOptimalBands(island);
+  const growthPct = getIslandGrowthPct(island);
+  const nurtureGate = getNurtureGateStatus(island);
+  const subLayerSummary = getSubLayerSummaryLabel(
+    island.nurtureStage ?? 0,
+    island.unlockedLayer,
+    growthPct,
+  );
+  const activeSpecies = getActiveSpeciesForIsland(
+    island.primaryPivotId,
+    island.unlockedLayer,
+    island.growthPoints,
+  );
+  const discoveredSet = new Set(island.discoveredSpecies ?? []);
+  const spottedActiveCount = activeSpecies.filter((sp) => discoveredSet.has(sp.id)).length;
+  const unloggedActiveCount = Math.max(0, activeSpecies.length - spottedActiveCount);
   const biomeLabel =
     island.unlockedLayer >= 3 || previewBiome !== null
       ? effectiveBiomeDef.name
-      : `Growing toward ${effectiveBiomeDef.name}`;
+      : pivotDef.name;
 
   const relicDef = getStartingRelicDef(island.startingRelic);
   const health = getIslandHealthSummary(island, nowMs);
   const harmonyRank = getIslandHarmonyRank(island);
-  const unlockedPerks = getUnlockedPerks(archipelagoMilestones);
   const subIslandStatus = getSubIslandUnlockStatus(island, nowMs);
   const focusedSubDef = focusSubIslandId
     ? SUB_ISLAND_CATALOG.find((s) => s.id === focusSubIslandId) ?? null
@@ -280,19 +313,6 @@ export function AtollHud({
   const hasTideGate =
     (displayLayer >= 9 && villageBuilds.includes('tide_gate')) ||
     (displayLayer >= 10 && displayOptions[10] === 'legacy_tide_gate');
-  const villageLimit = getVillageBuildLimit(displayLayer >= 9 ? villageBuilds : []);
-  const settlementIdentity =
-    displayLayer >= 9
-      ? describeSettlementIdentity({
-          biomeId: effectiveBiome,
-          selectedOptions: displayOptions,
-          villageBuilds,
-        })
-      : null;
-  const maxSubIslands = getMaxSubIslands({
-    unlockedLayer: displayLayer,
-    selectedOptions: displayOptions,
-  });
   const moonTide = getMoonTideInfo(nowMs, overrideHours);
   const developing = getDevelopingBranchChoices(island);
   const earlyFoundationOptions =
@@ -306,13 +326,45 @@ export function AtollHud({
     overrideHours !== null ||
     overrideWeather !== null;
 
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [confirmResetAll, setConfirmResetAll] = useState(false);
+  const dockNavRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
     if (!debugOpen) {
       setConfirmResetAll(false);
+    } else {
+      setMoreMenuOpen(false);
     }
   }, [debugOpen]);
+
+  useEffect(() => {
+    if (hasOpenModal || isCosmicView || controlsHidden) {
+      setMoreMenuOpen(false);
+    }
+  }, [hasOpenModal, isCosmicView, controlsHidden]);
+
+  useEffect(() => {
+    if (!moreMenuOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (dockNavRef.current && !dockNavRef.current.contains(e.target as Node)) {
+        setMoreMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        setMoreMenuOpen(false);
+      }
+    };
+    window.addEventListener('pointerdown', onPointerDown, true);
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown, true);
+      window.removeEventListener('keydown', onKeyDown, true);
+    };
+  }, [moreMenuOpen]);
 
   const tapCountRef = useRef(0);
   const lastTapTimeRef = useRef(0);
@@ -330,36 +382,32 @@ export function AtollHud({
     }
   };
 
-  // Calibrated translucent rgba scrims (no CSS backdrop-filter over active WebGL canvas)
+  // Soft, solid-translucent palette (never use backdrop-filter over active WebGL canvas)
   const glassBarClass = isDarkSky
-    ? 'bg-slate-950/86 text-slate-100 border-white/16 shadow-sm shadow-black/30'
-    : 'bg-white/90 text-slate-900 border-slate-900/12 shadow-sm shadow-slate-900/8';
+    ? 'bg-slate-950/90 text-slate-100 border-white/15 shadow-sm shadow-black/30'
+    : 'bg-white/92 text-slate-900 border-emerald-950/10 shadow-sm shadow-slate-900/10';
 
-  const panelSurfaceClass = isDarkSky
-    ? 'bg-slate-950/94 text-slate-100 border-white/16 shadow-xl shadow-black/40'
-    : 'bg-white/95 text-slate-900 border-slate-900/12 shadow-xl shadow-slate-900/12';
+  const dockSurfaceClass = isDarkSky
+    ? 'bg-slate-950/92 text-slate-100 border-white/14 shadow-xl shadow-black/45'
+    : 'bg-white/95 text-slate-900 border-emerald-950/10 shadow-xl shadow-slate-900/10';
 
   const subtleHoverClass = isDarkSky
     ? 'hover:bg-white/10 text-slate-100'
-    : 'hover:bg-slate-900/6 text-slate-800';
+    : 'hover:bg-emerald-950/5 text-slate-800';
 
   const secondaryBtnClass = isDarkSky
-    ? 'bg-slate-900/75 border-white/12 text-slate-200 hover:bg-slate-800'
-    : 'bg-slate-100/90 border-slate-900/10 text-slate-800 hover:bg-slate-200/80';
-
-  const accentLinkClass = isDarkSky
-    ? 'text-emerald-300 hover:text-emerald-200'
-    : 'text-emerald-700 hover:text-emerald-800';
+    ? 'bg-slate-900/80 border-white/12 text-slate-200 hover:bg-slate-800'
+    : 'bg-slate-100/90 border-slate-900/8 text-slate-700 hover:bg-slate-200/80';
 
   const textMutedClass = isDarkSky ? 'text-slate-300' : 'text-slate-600';
 
   const heroTitleClass = isDarkSky
     ? 'text-white drop-shadow-[0_1px_6px_rgba(0,0,0,0.65)]'
-    : 'text-slate-950 drop-shadow-[0_1px_4px_rgba(255,255,255,0.85)]';
+    : 'text-slate-950 drop-shadow-[0_1px_4px_rgba(255,255,255,0.9)]';
 
   const heroSubClass = isDarkSky
     ? 'text-slate-200/90 drop-shadow-[0_1px_4px_rgba(0,0,0,0.65)]'
-    : 'text-slate-800/85 drop-shadow-[0_1px_3px_rgba(255,255,255,0.85)]';
+    : 'text-slate-800/85 drop-shadow-[0_1px_3px_rgba(255,255,255,0.9)]';
 
   const resolvedWeatherLabel = weatherLabel ?? formatWeatherCycleLabel(weather);
 
@@ -374,25 +422,127 @@ export function AtollHud({
     { value: 'spores', label: 'Spores' },
   ];
 
-  const needsMoistureGate =
-    previewLayer === null &&
-    gateStatus.requirements.some((req) => !req.met && req.tendHint === 'moisture');
-  const needsShelterGate =
-    previewLayer === null &&
-    gateStatus.requirements.some((req) => !req.met && req.tendHint === 'shelter');
-  const needsFertilityGate =
-    previewLayer === null &&
-    gateStatus.requirements.some((req) => !req.met && req.tendHint === 'soil');
-  const needsNurtureGate =
+  const unmetMoistureReq =
+    previewLayer === null
+      ? gateStatus.requirements.find((req) => !req.met && req.stat === 'moisture')
+      : undefined;
+  const unmetShelterReq =
+    previewLayer === null
+      ? gateStatus.requirements.find((req) => !req.met && req.stat === 'shelter')
+      : undefined;
+  const unmetSoilReq =
+    previewLayer === null
+      ? gateStatus.requirements.find((req) => !req.met && req.stat === 'fertility')
+      : undefined;
+
+  const unmetMoisture = Boolean(unmetMoistureReq && unmetMoistureReq.tendHint === 'moisture');
+  const unmetShelter = Boolean(unmetShelterReq && unmetShelterReq.tendHint === 'shelter');
+  const unmetSoil = Boolean(unmetSoilReq && unmetSoilReq.tendHint === 'soil');
+  const unmetNurture =
     previewLayer === null &&
     gateStatus.requirements.some((req) => !req.met && req.tendHint === 'nurture');
 
-  const showExpandedRelicMenu = relicMenuOpen && !debugOpen && !hasOpenModal;
+  const moistureTarget = parseGateStatTarget(unmetMoistureReq?.label);
+  const shelterTarget = parseGateStatTarget(unmetShelterReq?.label);
+  const soilTarget = parseGateStatTarget(unmetSoilReq?.label);
+
+  const firstUnmetHint =
+    previewLayer === null
+      ? gateStatus.requirements.find((r) => !r.met && r.tendHint)?.tendHint
+      : undefined;
+
+  const waterInBand = isValueInOptimalBand(island.conditions.moisture, optimalBands.moisture);
+  const shelterInBand = isValueInOptimalBand(island.conditions.shelter, optimalBands.shelter);
+  const soilInBand = isValueInOptimalBand(island.conditions.fertility, optimalBands.fertility);
+  const allInBand = waterInBand && shelterInBand && soilInBand;
+
+  // Smart Single Primary Action: Nurture Milestone -> Explore Notebook -> Out-of-Band Care -> Tend Growth
+  let primaryMode: 'tend' | 'nurture_milestone' | 'open_notebook' = 'tend';
+  let primaryAction: TendAction = 'nurture';
+  if (previewLayer === null && nurtureGate.readyToNurture && onTriggerNurtureMilestone) {
+    primaryMode = 'nurture_milestone';
+  } else if (previewLayer === null && nurtureGate.thresholdMet && !nurtureGate.checklistComplete) {
+    primaryMode = 'open_notebook';
+  } else if (previewLayer === null && gateStatus.blockedByThreshold && firstUnmetHint) {
+    primaryAction = firstUnmetHint;
+  } else if (previewLayer === null && island.conditions.moisture < optimalBands.moisture.min) {
+    primaryAction = 'moisture';
+  } else if (previewLayer === null && island.conditions.shelter < optimalBands.shelter.min) {
+    primaryAction = 'shelter';
+  } else if (previewLayer === null && island.conditions.fertility < optimalBands.fertility.min) {
+    primaryAction = 'soil';
+  }
+
+  let primaryTitle = 'Grow Layer';
+  let primarySub = nextSlotMeta ? `+4.5% toward ${nextSlotMeta.name}` : 'Deepen harmony';
+  if (primaryMode === 'nurture_milestone') {
+    if (nurtureGate.stage === 2) {
+      primaryTitle = 'Final Nurture · Unique Landmark';
+      primarySub = '100% & Tier 3 Notebook complete · Tap to ascend';
+    } else if (nurtureGate.stage === 1) {
+      primaryTitle = 'Nurture · Unlock Tier 3 Settlement';
+      primarySub = '66% & Tier 2 Notebook complete · Buildings ready';
+    } else {
+      primaryTitle = 'Nurture · Unlock Tier 2 Life';
+      primarySub = '33% & Tier 1 Notebook complete · Trees & fauna ready';
+    }
+  } else if (primaryMode === 'open_notebook') {
+    primaryTitle = `Notebook · ${nurtureGate.remainingCount} Left to Spot`;
+    primarySub = `Log Tier ${nurtureGate.stage + 1} species (${nurtureGate.discoveredCount}/${nurtureGate.requiredCount}) to unlock Nurture`;
+  } else if (isRechargingAll) {
+    primaryTitle = `Resting · ${nextChargeWait}s`;
+    primarySub = `Next tend refills in ${formatDurationCompact(nextChargeWait)}`;
+  } else if (primaryAction === 'moisture') {
+    primaryTitle = 'Add Mist';
+    primarySub = unmetMoisture
+      ? 'Needed for Living Gate · +Water'
+      : `Steer Water into ${optimalBands.moisture.min}–${optimalBands.moisture.max}% green band`;
+  } else if (primaryAction === 'shelter') {
+    primaryTitle = 'Add Shelter';
+    primarySub = unmetShelter
+      ? 'Needed for Living Gate · Calm wind'
+      : `Steer Shelter into ${optimalBands.shelter.min}–${optimalBands.shelter.max}% green band`;
+  } else if (primaryAction === 'soil') {
+    primaryTitle = 'Enrich Soil';
+    primarySub = unmetSoil
+      ? 'Needed for Living Gate · +Soil'
+      : `Steer Soil into ${optimalBands.fertility.min}–${optimalBands.fertility.max}% green band`;
+  } else if (island.unlockedLayer >= MAX_LAYER) {
+    primaryTitle = 'Tend Harmony';
+    primarySub = `${recharge.charges}/${recharge.maxCharges} ready`;
+  } else if (gateStatus.blockedByThreshold && unmetNurture) {
+    primaryTitle = 'Grow Layer';
+    primarySub = 'Needs final nurture align for Gate';
+  } else {
+    primaryTitle = nextSlotMeta ? `Nurture · ${nextSlotMeta.name}` : 'Nurture Growth';
+    primarySub = allInBand
+      ? `${recharge.charges}/${recharge.maxCharges} ready · All green · Faster growth`
+      : `${recharge.charges}/${recharge.maxCharges} ready · +4.5% growth`;
+  }
+
+  const showDock = !controlsHidden && !debugOpen && !hasOpenModal && !isCosmicView;
+  const showCareTray = relicMenuOpen;
+  const healthBadgeColor =
+    health.score >= 76
+      ? isDarkSky
+        ? 'text-emerald-300'
+        : 'text-emerald-700'
+      : health.score >= 48
+        ? isDarkSky
+          ? 'text-teal-300'
+          : 'text-teal-700'
+        : isDarkSky
+          ? 'text-amber-300'
+          : 'text-amber-800';
+
+  const waterPct = Math.round(island.conditions.moisture);
+  const shelterPct = Math.round(island.conditions.shelter);
+  const soilPct = Math.round(island.conditions.fertility);
 
   return (
-    <div className="pointer-events-none fixed inset-0 z-10 flex flex-col justify-between gap-2 px-3 pt-[max(0.75rem,env(safe-area-inset-top))] pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:p-6">
-      {/* Minimized Hero Corner Header */}
-      <header className="flex items-start justify-between gap-2 sm:gap-3 shrink-0">
+    <div className="pointer-events-none fixed inset-0 z-10 flex flex-col justify-between gap-2 px-3 pt-[max(0.75rem,env(safe-area-inset-top))] pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:p-5">
+      {/* Minimal Top Hero Header */}
+      <header className="flex items-start justify-between gap-2 shrink-0">
         <div className="pointer-events-auto min-w-0">
           <button
             type="button"
@@ -406,7 +556,7 @@ export function AtollHud({
                 className="h-2.5 w-2.5 rounded-sm shrink-0 border border-black/20 shadow-xs"
                 style={{ backgroundColor: effectiveBiomeDef.accentHex }}
               />
-              <span className="font-display text-lg sm:text-2xl font-semibold tracking-tight leading-none truncate">
+              <span className="font-display text-lg sm:text-xl font-semibold tracking-tight leading-none truncate">
                 {island.islandName}
               </span>
               {islandCount > 1 && (
@@ -417,19 +567,15 @@ export function AtollHud({
             </span>
             <span className={`mt-1 block text-xs font-medium tabular-nums truncate ${heroSubClass}`}>
               {isCosmicView
-                ? `Cosmos · ${islandCount} Saved World${islandCount === 1 ? '' : 's'} · ${archipelagoMilestones.length}/${MILESTONE_CATALOG.length} Discoveries`
-                : `${previewLayer !== null ? 'Preview · ' : cameraBand === 'micro' ? 'Micro · ' : ''}Layer ${displayLayer}/10 · ${
-                    island.unlockedLayer >= 3 || previewBiome !== null
-                      ? effectiveBiomeDef.name
-                      : STACK_DEFS[previewStack ?? island.stackId].name
-                  } · ${resolvedWeatherLabel}`}
+                ? `Cosmos · ${islandCount} World${islandCount === 1 ? '' : 's'} · ${archipelagoMilestones.length}/${MILESTONE_CATALOG.length} Notes`
+                : `${previewLayer !== null ? 'Preview · ' : cameraBand === 'micro' ? 'Close · ' : ''}${Math.round(growthPct)}% · ${pivotDef.name} · ${resolvedWeatherLabel}`}
             </span>
           </button>
         </div>
 
-        {/* Top-Right: Quick Archipelago Switcher + Contextual Return + Sound Toggle */}
-        <div className="pointer-events-auto flex items-center gap-1.5 sm:gap-2 shrink-0">
-          {islandCount > 1 && !isCosmicView && !debugOpen && onStepIsland && (
+        {/* Top-Right: Compact Archipelago Switch, Preview, Zen Eye, Mute */}
+        <div className="pointer-events-auto flex items-center gap-1.5 shrink-0">
+          {islandCount > 1 && !isCosmicView && !debugOpen && !controlsHidden && onStepIsland && (
             <div
               role="group"
               aria-label="Switch saved islands"
@@ -439,62 +585,34 @@ export function AtollHud({
                 type="button"
                 onClick={() => onStepIsland(-1)}
                 aria-label="Previous island ([)"
-                title="Previous island ([)"
-                className={`min-h-[44px] min-w-[36px] sm:min-w-[40px] flex items-center justify-center transition-colors ${subtleHoverClass}`}
+                className={`min-h-[44px] min-w-[38px] flex items-center justify-center transition-colors ${subtleHoverClass}`}
               >
                 <ChevronLeft className="h-4 w-4 shrink-0" aria-hidden="true" />
               </button>
               <button
                 type="button"
                 onClick={() => onOpenEcology('islands')}
-                aria-label={`Open Islands list (${islandIndex} of ${islandCount})`}
-                title="Switch or manage saved islands"
-                className={`min-h-[44px] px-2 inline-flex items-center gap-1 text-xs font-semibold tabular-nums border-x border-current/12 transition-colors ${subtleHoverClass}`}
+                aria-label={`Islands list (${islandIndex} of ${islandCount})`}
+                className={`min-h-[44px] px-2 inline-flex items-center gap-1 text-xs font-semibold tabular-nums border-x border-current/10 transition-colors ${subtleHoverClass}`}
               >
-                <Compass className="h-3.5 w-3.5 shrink-0 hidden sm:inline" aria-hidden="true" />
                 <span>{islandIndex}/{islandCount}</span>
               </button>
               <button
                 type="button"
                 onClick={() => onStepIsland(1)}
                 aria-label="Next island (])"
-                title="Next island (])"
-                className={`min-h-[44px] min-w-[36px] sm:min-w-[40px] flex items-center justify-center transition-colors ${subtleHoverClass}`}
+                className={`min-h-[44px] min-w-[38px] flex items-center justify-center transition-colors ${subtleHoverClass}`}
               >
                 <ChevronRight className="h-4 w-4 shrink-0" aria-hidden="true" />
               </button>
             </div>
           )}
 
-          {isCosmicView && !debugOpen && onReturnFromCosmos && (
-            <button
-              type="button"
-              onClick={onReturnFromCosmos}
-              aria-label={`Return to ${island.islandName}`}
-              className={`min-h-[44px] px-3.5 inline-flex items-center gap-1.5 rounded-2xl border text-xs font-semibold transition-colors ${glassBarClass}`}
-            >
-              <RotateCcw className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              <span>Return to {island.islandName}</span>
-            </button>
-          )}
-
-          {focusedSubDef && !isCosmicView && !debugOpen && (
-            <button
-              type="button"
-              onClick={() => onFocusSubIsland(null)}
-              aria-label={`Return from ${focusedSubDef.name} to main island`}
-              className={`min-h-[44px] px-3.5 inline-flex items-center gap-1.5 rounded-2xl border text-xs font-semibold transition-colors ${glassBarClass}`}
-            >
-              <RotateCcw className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              <span>Main Island</span>
-            </button>
-          )}
-
           {hasPreviewOverrides && !debugOpen && (
             <button
               type="button"
               onClick={onToggleDebug}
-              aria-label="Open Time & Weather preview"
+              aria-label="Open Time and Weather preview"
               className={`min-h-[44px] px-3 inline-flex items-center gap-1.5 rounded-2xl border text-xs font-semibold transition-colors ${
                 isDarkSky
                   ? 'bg-emerald-950/90 border-emerald-400/40 text-emerald-200 hover:bg-emerald-900'
@@ -502,7 +620,23 @@ export function AtollHud({
               }`}
             >
               <SlidersHorizontal className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              <span>Preview On</span>
+              <span>Preview</span>
+            </button>
+          )}
+
+          {onToggleControlsHidden && !isCosmicView && !debugOpen && (
+            <button
+              type="button"
+              onClick={onToggleControlsHidden}
+              aria-label={controlsHidden ? 'Show controls' : 'Hide controls for pure island view'}
+              aria-pressed={controlsHidden}
+              className={`min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-2xl border transition-colors ${glassBarClass}`}
+            >
+              {controlsHidden ? (
+                <Eye className="h-4 w-4 shrink-0" aria-hidden="true" />
+              ) : (
+                <EyeOff className="h-4 w-4 shrink-0" aria-hidden="true" />
+              )}
             </button>
           )}
 
@@ -511,7 +645,6 @@ export function AtollHud({
             onClick={onToggleSoundMuted}
             aria-label={soundMuted ? 'Unmute sound' : 'Mute sound'}
             aria-pressed={soundMuted}
-            title={soundMuted ? 'Unmute sound (V)' : 'Mute sound (V)'}
             className={`min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-2xl border transition-colors ${glassBarClass}`}
           >
             {soundMuted ? (
@@ -523,45 +656,56 @@ export function AtollHud({
         </div>
       </header>
 
-      {/* Bottom Area: Transient Cues + Whisper Hint (Minimized) OR Simple Relic Menu OR Time & Weather Drawer */}
+      {/* Bottom Area: Floating Cue + Streamlined Thumb Dock OR Preview Drawer */}
       <div className="min-h-0 flex-1 flex flex-col items-center justify-end gap-2">
-        {/* Non-blocking Action, Gate, Weather & Discovery Cue */}
-        {hudCue && !debugOpen && (
+        {/* Non-blocking Whisper Toast (Interactive World Feedback, Emergence, Weather) */}
+        {(movingRelic || hudCue) && !debugOpen && (
           <div
             role="status"
             aria-live="polite"
-            className={`pointer-events-none max-w-full sm:max-w-lg flex flex-wrap items-center justify-center gap-x-2 gap-y-0.5 rounded-2xl border px-3.5 py-2 text-xs font-medium shadow-sm text-center ${
+            className={`pointer-events-none max-w-md w-fit flex items-center justify-center gap-2 rounded-2xl border px-3.5 py-2 text-xs font-medium shadow-md text-center ${
               reducedMotion ? '' : 'transition-opacity duration-200'
             } ${
-              hudCue.kind === 'milestone'
-                ? isDarkSky
-                  ? 'bg-amber-950/94 text-amber-100 border-amber-400/45'
-                  : 'bg-amber-50/96 text-amber-950 border-amber-500/35'
-                : hudCue.kind === 'emerge' || hudCue.kind === 'biome'
+              movingRelic
+                ? glassBarClass
+                : hudCue?.kind === 'milestone'
                   ? isDarkSky
-                    ? 'bg-emerald-950/94 text-emerald-100 border-emerald-400/40'
-                    : 'bg-emerald-50/96 text-emerald-950 border-emerald-600/30'
-                  : glassBarClass
+                    ? 'bg-amber-950/94 text-amber-100 border-amber-400/45'
+                    : 'bg-amber-50/96 text-amber-950 border-amber-500/35'
+                  : hudCue?.kind === 'emerge' || hudCue?.kind === 'biome'
+                    ? isDarkSky
+                      ? 'bg-emerald-950/94 text-emerald-100 border-emerald-400/40'
+                      : 'bg-emerald-50/96 text-emerald-950 border-emerald-600/30'
+                    : glassBarClass
             }`}
           >
-            <span className="inline-flex items-center gap-1.5 font-semibold">
-              {hudCue.icon === 'moisture' && <Droplets className="h-3.5 w-3.5 text-sky-500 shrink-0" />}
-              {hudCue.icon === 'shelter' && <Shield className="h-3.5 w-3.5 text-amber-500 shrink-0" />}
-              {hudCue.icon === 'soil' && <Sprout className="h-3.5 w-3.5 text-teal-500 shrink-0" />}
-              {hudCue.icon === 'steer' && <Compass className="h-3.5 w-3.5 text-emerald-500 shrink-0" />}
-              {hudCue.icon === 'milestone' && <BookOpen className="h-3.5 w-3.5 text-amber-500 shrink-0" />}
-              {hudCue.icon === 'weather_sun' && <Sun className="h-3.5 w-3.5 text-amber-400 shrink-0" />}
-              {hudCue.icon === 'weather_mist' && <CloudFog className="h-3.5 w-3.5 text-sky-400 shrink-0" />}
-              {hudCue.icon === 'weather_rain' && <CloudRain className="h-3.5 w-3.5 text-sky-500 shrink-0" />}
-              {(hudCue.icon === 'nurture' ||
-                hudCue.icon === 'emerge' ||
-                hudCue.icon === 'biome') && (
-                <Sparkles className="h-3.5 w-3.5 text-emerald-500 shrink-0" />
-              )}
-              <span>{hudCue.title}</span>
-            </span>
-            <span className="opacity-60 hidden sm:inline" aria-hidden="true">·</span>
-            <span className="opacity-85">{hudCue.detail}</span>
+            {movingRelic ? (
+              <>
+                <Compass className="h-3.5 w-3.5 text-emerald-500 shrink-0" aria-hidden="true" />
+                <span>Drag across the island · Release to place</span>
+              </>
+            ) : hudCue ? (
+              <span className="truncate">
+                <span className="inline-flex items-center gap-1.5 font-semibold align-middle">
+                  {hudCue.icon === 'moisture' && <Droplets className="h-3.5 w-3.5 text-sky-500 shrink-0" />}
+                  {hudCue.icon === 'shelter' && <Shield className="h-3.5 w-3.5 text-amber-500 shrink-0" />}
+                  {hudCue.icon === 'soil' && <Sprout className="h-3.5 w-3.5 text-teal-500 shrink-0" />}
+                  {hudCue.icon === 'steer' && <Compass className="h-3.5 w-3.5 text-emerald-500 shrink-0" />}
+                  {hudCue.icon === 'milestone' && <BookOpen className="h-3.5 w-3.5 text-amber-500 shrink-0" />}
+                  {hudCue.icon === 'weather_sun' && <Sun className="h-3.5 w-3.5 text-amber-400 shrink-0" />}
+                  {hudCue.icon === 'weather_mist' && <CloudFog className="h-3.5 w-3.5 text-sky-400 shrink-0" />}
+                  {hudCue.icon === 'weather_rain' && <CloudRain className="h-3.5 w-3.5 text-sky-500 shrink-0" />}
+                  {(hudCue.icon === 'nurture' ||
+                    hudCue.icon === 'emerge' ||
+                    hudCue.icon === 'biome') && (
+                    <Sparkles className="h-3.5 w-3.5 text-emerald-500 shrink-0" />
+                  )}
+                  <span>{hudCue.title}</span>
+                </span>
+                <span className="mx-1.5 opacity-55" aria-hidden="true">·</span>
+                <span className="opacity-85">{hudCue.detail}</span>
+              </span>
+            ) : null}
           </div>
         )}
 
@@ -569,9 +713,9 @@ export function AtollHud({
         {debugOpen && (
           <section
             aria-label="Time and Weather Preview"
-            className={`atoll-enter pointer-events-auto min-h-0 w-full max-w-md md:max-w-xl overflow-y-auto rounded-3xl border p-4 sm:p-5 transition-all select-text ${panelSurfaceClass}`}
+            className={`atoll-enter pointer-events-auto min-h-0 w-full max-w-md overflow-y-auto rounded-3xl border p-4 sm:p-5 select-text ${dockSurfaceClass}`}
           >
-            <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-current/10">
+            <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-current/10">
               <div>
                 <h2 className="font-display text-base font-semibold">Time &amp; Weather</h2>
                 <p className={`text-xs ${textMutedClass}`}>
@@ -616,7 +760,7 @@ export function AtollHud({
                     key={step.label}
                     type="button"
                     onClick={() => onSimulateHours(step.hrs)}
-                    className={`min-h-[44px] px-2 rounded-xl text-xs font-semibold transition-colors active:scale-95 motion-reduce:active:scale-100 ${
+                    className={`min-h-[44px] px-2 rounded-xl text-xs font-semibold transition-transform active:scale-95 motion-reduce:active:scale-100 ${
                       isDarkSky
                         ? 'bg-emerald-500/20 text-emerald-200 hover:bg-emerald-500/30'
                         : 'bg-emerald-100 text-emerald-950 hover:bg-emerald-200/80'
@@ -638,7 +782,7 @@ export function AtollHud({
                     : formatWeatherCycleLabel(overrideWeather)}
                 </span>
               </div>
-              <div className="grid grid-cols-3 sm:grid-cols-4 gap-1.5">
+              <div className="grid grid-cols-4 gap-1.5">
                 {weatherOptions.map((opt) => {
                   const active = overrideWeather === opt.value;
                   return (
@@ -647,7 +791,7 @@ export function AtollHud({
                       type="button"
                       aria-pressed={active}
                       onClick={() => onChangeOverrideWeather(opt.value)}
-                      className={`min-h-[40px] px-2 py-1 rounded-xl text-xs font-medium transition-colors ${
+                      className={`min-h-[44px] px-2 py-1 rounded-xl text-xs font-medium transition-colors ${
                         active
                           ? isDarkSky
                             ? 'bg-emerald-500 text-slate-950 font-semibold'
@@ -680,7 +824,7 @@ export function AtollHud({
                     <button
                       type="button"
                       onClick={() => onChangeOverrideHours(null)}
-                      className={`min-h-[40px] px-3 rounded-lg text-xs font-medium ${
+                      className={`min-h-[44px] px-3 rounded-xl text-xs font-medium ${
                         isDarkSky
                           ? 'bg-slate-800 text-emerald-300'
                           : 'bg-slate-100 text-emerald-800'
@@ -720,7 +864,7 @@ export function AtollHud({
                       type="button"
                       aria-pressed={active}
                       onClick={() => onChangeOverrideHours(preset.hrs)}
-                      className={`min-h-[40px] px-2 rounded-xl text-xs font-medium transition-colors ${
+                      className={`min-h-[44px] px-2 rounded-xl text-xs font-medium transition-colors ${
                         active
                           ? isDarkSky
                             ? 'bg-emerald-500 text-slate-950 font-semibold'
@@ -753,7 +897,7 @@ export function AtollHud({
                     <button
                       type="button"
                       onClick={() => onChangePreviewLayer(null)}
-                      className={`min-h-[40px] px-3 rounded-lg text-xs font-medium ${
+                      className={`min-h-[44px] px-3 rounded-xl text-xs font-medium ${
                         isDarkSky
                           ? 'bg-slate-800 text-emerald-300'
                           : 'bg-slate-100 text-emerald-800'
@@ -789,7 +933,9 @@ export function AtollHud({
                     <button
                       type="button"
                       onClick={() => onChangePreviewStack(null)}
-                      className={`min-h-[40px] px-2.5 rounded-lg text-xs font-medium ${accentLinkClass}`}
+                      className={`min-h-[44px] px-2.5 rounded-lg text-xs font-medium ${
+                        isDarkSky ? 'text-emerald-300' : 'text-emerald-700'
+                      }`}
                     >
                       Reset
                     </button>
@@ -804,7 +950,7 @@ export function AtollHud({
                         type="button"
                         aria-pressed={active}
                         onClick={() => onChangePreviewStack(sid === island.stackId ? null : sid)}
-                        className={`min-h-[40px] px-2.5 py-1.5 rounded-xl text-xs font-medium transition-colors ${
+                        className={`min-h-[44px] px-2.5 py-1.5 rounded-xl text-xs font-medium transition-colors ${
                           active
                             ? isDarkSky
                               ? 'bg-emerald-500 text-slate-950 font-semibold'
@@ -828,13 +974,13 @@ export function AtollHud({
                     <button
                       type="button"
                       onClick={() => onChangePreviewBiome(null)}
-                      className={`min-h-[40px] px-2.5 rounded-lg text-xs font-medium ${accentLinkClass}`}
+                      className="min-h-[44px] px-2.5 rounded-lg text-xs font-medium text-emerald-600"
                     >
                       Reset
                     </button>
                   )}
                 </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-1.5">
+                <div className="grid grid-cols-2 gap-1.5">
                   {ALL_BIOME_IDS.map((bid) => {
                     const active = effectiveBiome === bid;
                     return (
@@ -843,7 +989,7 @@ export function AtollHud({
                         type="button"
                         aria-pressed={active}
                         onClick={() => onChangePreviewBiome(bid)}
-                        className={`min-h-[40px] px-2.5 py-1.5 rounded-xl text-xs font-medium transition-colors ${
+                        className={`min-h-[44px] px-2.5 py-1.5 rounded-xl text-xs font-medium transition-colors ${
                           active
                             ? isDarkSky
                               ? 'bg-emerald-500 text-slate-950 font-semibold'
@@ -861,13 +1007,13 @@ export function AtollHud({
               </div>
 
               {onToggleDof && (
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-current/10">
-                  <span className="text-xs font-semibold">Camera Depth Focus (Bokeh)</span>
+                <div className="flex items-center justify-between gap-2 pt-2 border-t border-current/10">
+                  <span className="text-xs font-semibold">Camera Depth Focus</span>
                   <button
                     type="button"
                     aria-pressed={dofEnabled}
                     onClick={onToggleDof}
-                    className={`min-h-[40px] px-3 rounded-xl text-xs font-semibold transition-colors ${
+                    className={`min-h-[44px] px-3.5 rounded-xl text-xs font-semibold transition-colors ${
                       dofEnabled
                         ? isDarkSky
                           ? 'bg-emerald-500 text-slate-950'
@@ -877,7 +1023,7 @@ export function AtollHud({
                           : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
                     }`}
                   >
-                    {dofEnabled ? 'Soft Bokeh On' : 'Off'}
+                    {dofEnabled ? 'Bokeh On' : 'Off'}
                   </button>
                 </div>
               )}
@@ -897,7 +1043,7 @@ export function AtollHud({
                 <p className="mt-0.5 text-xs opacity-80 leading-snug">
                   This deletes every saved island and starts a fresh one.
                 </p>
-                <div className="mt-2.5 flex flex-wrap justify-end gap-2">
+                <div className="mt-2.5 flex justify-end gap-2">
                   <button
                     type="button"
                     onClick={() => setConfirmResetAll(false)}
@@ -941,697 +1087,742 @@ export function AtollHud({
           </section>
         )}
 
-        {/* Live Relic Reposition Whisper */}
-        {movingRelic && !debugOpen && !hasOpenModal && (
-          <div
-            role="status"
-            aria-live="polite"
-            className={`pointer-events-none px-3.5 py-2 rounded-2xl border text-xs font-semibold inline-flex items-center gap-1.5 ${glassBarClass}`}
-          >
-            <Compass className="h-3.5 w-3.5 text-emerald-500 shrink-0" aria-hidden="true" />
-            <span>Drag across the island · Release to snap</span>
-          </div>
-        )}
-
-        {/* Cosmic Navigation Whisper */}
-        {isCosmicView && !relicMenuOpen && !debugOpen && !hasOpenModal && (
-          <div
-            role="status"
-            aria-live="polite"
-            className={`pointer-events-none px-4 py-2 text-xs sm:text-sm font-medium tracking-tight text-center ${heroSubClass}`}
-          >
-            <span>Scroll to zoom · Tap any glowing orb to visit</span>
-          </div>
-        )}
-
-        {/* Severely Minimized Idle Hero Whisper (shown only until Relic is opened once) */}
-        {!isCosmicView && !movingRelic && !relicMenuOpen && !debugOpen && !hasOpenModal && showRelicHint && (
-          <button
-            type="button"
-            onClick={onOpenRelicMenu}
-            aria-label={`Tap the glowing ${relicDef.name} on the island to open controls, or hold to move it`}
-            className={`pointer-events-auto min-h-[44px] px-4 inline-flex items-center gap-2 text-xs sm:text-sm font-medium tracking-tight transition-opacity hover:opacity-100 ${heroSubClass}`}
-          >
-            <Sparkles className="h-3.5 w-3.5 text-amber-400 shrink-0" aria-hidden="true" />
-            <span>Tap relic for controls · Hold to move</span>
-          </button>
-        )}
-
-        {/* Relic Menu: Clean, Simple, Plain-Language Control Hub */}
-        {showExpandedRelicMenu && (
-          <nav
-            aria-label="Island Relic Menu"
-            className={`atoll-enter pointer-events-auto shrink-0 w-full max-w-md md:max-w-xl max-h-[76dvh] overflow-y-auto rounded-3xl border px-4 py-3.5 sm:px-5 sm:py-4 space-y-3 ${panelSurfaceClass} ${
-              hudCue && (hudCue.kind === 'emerge' || hudCue.kind === 'biome' || hudCue.kind === 'milestone')
-                ? 'ring-2 ring-emerald-500/40'
-                : ''
-            }`}
-          >
-            {/* Simple Header */}
-            <div className="flex items-start justify-between gap-2">
-              <div className="min-w-0">
-                <div className="flex items-center gap-2 min-w-0">
-                  <span
-                    aria-hidden="true"
-                    className="h-3 w-3 rounded-sm shrink-0 border border-black/20"
-                    style={{ backgroundColor: effectiveBiomeDef.accentHex }}
-                  />
-                  <h2 className="font-display text-base sm:text-lg font-semibold leading-tight truncate">
-                    {island.islandName}
-                  </h2>
-                  {islandCount > 1 && (
-                    <span className={`text-xs font-medium tabular-nums shrink-0 ${textMutedClass}`}>
-                      ({islandIndex}/{islandCount})
-                    </span>
-                  )}
-                </div>
-                <p className={`mt-0.5 text-xs leading-snug ${textMutedClass}`}>
-                  {relicDef.name} · {biomeLabel} · {STACK_DEFS[island.stackId].name} · {health.label}
-                  {health.alignmentPct !== undefined ? ` (${health.alignmentPct}% fit)` : ''}
-                </p>
-                <p className={`mt-0.5 text-[11px] leading-snug opacity-80 ${textMutedClass}`}>
-                  {health.comfortSummary ?? effectiveBiomeDef.comfortBandLabel}
-                  {unlockedPerks.length > 0
-                    ? ` · ${unlockedPerks.length} Archipelago Perk${unlockedPerks.length === 1 ? '' : 's'} active`
-                    : ''}
-                </p>
-              </div>
+        {/* Cosmic Scale Navigation Footer */}
+        {isCosmicView && !debugOpen && !hasOpenModal && (
+          <div className="pointer-events-auto w-full max-w-md flex flex-col items-center gap-2">
+            <p className={`text-xs sm:text-sm font-medium text-center ${heroSubClass}`}>
+              Pinch or scroll to zoom · Tap any glowing orb to visit
+            </p>
+            {onReturnFromCosmos && (
               <button
                 type="button"
-                onClick={onCloseRelicMenu}
-                aria-label="Hide menu and view island"
-                className={`min-h-[44px] min-w-[44px] -mr-1.5 -mt-1 flex items-center justify-center rounded-2xl shrink-0 transition-colors ${subtleHoverClass}`}
+                onClick={onReturnFromCosmos}
+                className={`min-h-[48px] px-5 inline-flex items-center justify-center gap-2 rounded-2xl border font-display text-sm font-semibold transition-transform active:scale-95 motion-reduce:active:scale-100 ${dockSurfaceClass}`}
               >
-                <X className="h-4 w-4" aria-hidden="true" />
+                <RotateCcw className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>Return to {island.islandName}</span>
               </button>
-            </div>
+            )}
+          </div>
+        )}
 
-            {/* 4 Clear Readouts + 6-Segment Tend Recharge Strip */}
-            <div
-              className={`rounded-2xl border px-2.5 py-2 tabular-nums ${
-                isDarkSky ? 'bg-slate-900/70 border-white/10' : 'bg-slate-50 border-slate-900/8'
-              }`}
+        {/* Zen / Pure Island Mode Return Chip */}
+        {controlsHidden && !isCosmicView && !debugOpen && !hasOpenModal && onToggleControlsHidden && (
+          <div className="pointer-events-auto w-full max-w-md flex items-center justify-between gap-2">
+            <span className={`text-xs font-medium ${heroSubClass}`}>
+              {showRelicHint ? 'Tap world objects or relic to interact' : `${health.label} · ${waterPct}% Water`}
+            </span>
+            <button
+              type="button"
+              onClick={onToggleControlsHidden}
+              className={`min-h-[44px] px-4 inline-flex items-center gap-1.5 rounded-2xl border text-xs font-semibold transition-transform active:scale-95 motion-reduce:active:scale-100 ${dockSurfaceClass}`}
             >
-              <div className="grid grid-cols-4 gap-1.5 text-center">
-                <div>
-                  <div className={`text-[11px] ${textMutedClass}`}>Water</div>
-                  <div className="text-xs sm:text-sm font-semibold">
-                    {Math.round(island.conditions.moisture)}%
-                  </div>
-                </div>
-                <div>
-                  <div className={`text-[11px] ${textMutedClass}`}>Shelter</div>
-                  <div className="text-xs sm:text-sm font-semibold">
-                    {Math.round(island.conditions.shelter)}%
-                  </div>
-                </div>
-                <div>
-                  <div className={`text-[11px] ${textMutedClass}`}>Soil</div>
-                  <div className="text-xs sm:text-sm font-semibold">
-                    {Math.round(island.conditions.fertility)}%
-                  </div>
-                </div>
-                <div>
-                  <div className={`text-[11px] ${textMutedClass}`}>Tends</div>
-                  <div className="text-xs sm:text-sm font-semibold">
-                    {recharge.charges}/{recharge.maxCharges}
-                  </div>
-                </div>
-              </div>
+              <Eye className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>Show Controls</span>
+            </button>
+          </div>
+        )}
 
-              <div className="mt-2 pt-2 border-t border-current/10 space-y-1">
-                <div
-                  className="grid grid-cols-6 gap-1"
-                  aria-label={`${recharge.charges} of ${recharge.maxCharges} tend charges ready`}
-                >
-                  {Array.from({ length: recharge.maxCharges }, (_, idx) => {
-                    const isFilled = idx < recharge.charges;
-                    const isFilling = idx === recharge.charges && recharge.charges < recharge.maxCharges;
-                    const fillScale = isFilled ? 1 : isFilling ? recharge.nextChargeProgress : 0;
-                    return (
-                      <div
-                        key={idx}
-                        className={`h-1.5 w-full rounded-full overflow-hidden ${
-                          isDarkSky ? 'bg-slate-800' : 'bg-slate-200'
-                        }`}
-                      >
-                        <div
-                          className={`h-full w-full origin-left rounded-full ${
-                            isFilled
-                              ? isDarkSky
-                                ? 'bg-emerald-400'
-                                : 'bg-emerald-600'
-                              : isFilling
-                                ? isDarkSky
-                                  ? 'bg-emerald-400/55 transition-transform duration-300 motion-reduce:transition-none'
-                                  : 'bg-emerald-500/60 transition-transform duration-300 motion-reduce:transition-none'
-                                : 'bg-transparent'
-                          }`}
-                          style={{ transform: `scaleX(${fillScale})` }}
-                        />
-                      </div>
-                    );
-                  })}
-                </div>
-                <div className={`flex flex-wrap items-center justify-between gap-x-2 text-[11px] leading-tight ${textMutedClass}`}>
-                  <span>
-                    {recharge.charges < recharge.maxCharges
-                      ? `Next +1 in ${nextChargeWait}s · Full in ${formatDurationCompact(recharge.fullInSeconds)}`
-                      : `All ${recharge.maxCharges} tends ready`}
-                  </span>
-                  {recharge.paceNote ? (
-                    <span>{recharge.paceNote}</span>
-                  ) : hasBellTower ? (
-                    <span>Calm pace (+25%)</span>
-                  ) : null}
-                </div>
-              </div>
-            </div>
-
-            {/* Next Layer Goal & Living Gate */}
-            <div className="space-y-1.5">
-              <button
-                type="button"
-                onClick={() => onOpenEcology('layers')}
-                aria-label="Open Layers and Builds"
-                className="w-full text-left rounded-xl px-1.5 py-1 transition-colors hover:bg-current/5"
+        {/* Streamlined Mobile-First Bottom Thumb Dock */}
+        {showDock && (
+          <nav
+            ref={dockNavRef}
+            aria-label="Island Controls"
+            className="pointer-events-auto relative w-full max-w-md shrink-0 space-y-2"
+          >
+            {/* Expandable Overflow "More" Popover (Clean Progressive Disclosure) */}
+            {moreMenuOpen && (
+              <div
+                className={`atoll-enter rounded-3xl border p-3 ${dockSurfaceClass}`}
+                role="region"
+                aria-label="More island options"
               >
-                <div className="flex flex-wrap items-baseline justify-between gap-2">
-                  <span className="font-display text-sm font-semibold">
-                    {previewLayer !== null
-                      ? `Preview · Layer ${displayLayer}/10 (${activeOption?.title ?? activeSlotMeta.name})`
-                      : nextSlotMeta
-                        ? `Next: ${nextSlotMeta.name} (${nextSlotMeta.slot}/10)`
-                        : `Max Layer 10/10 · ${harmonyRank}`}
+                <div className="flex items-center justify-between px-1 pb-2 border-b border-current/10">
+                  <span className="font-display text-xs font-semibold">
+                    More Options · {relicDef.name}
                   </span>
-                  <span className={`text-xs font-semibold tabular-nums ${
-                    previewLayer === null && gateStatus.blockedByThreshold
-                      ? isDarkSky
-                        ? 'text-amber-300'
-                        : 'text-amber-700'
-                      : accentLinkClass
-                  }`}>
-                    {previewLayer !== null
-                      ? 'Preview'
-                      : gateStatus.blockedByThreshold && nextThreshold !== null
-                        ? `At Gate · ${Math.floor(island.growthPoints)}/${nextThreshold} pts`
-                        : nextSlotMeta && nextThreshold !== null
-                          ? `${Math.floor(island.growthPoints)}/${nextThreshold} pts (${Math.round(progressPct)}%)`
-                          : 'See All'}
-                  </span>
-                </div>
-                <div
-                  className={`mt-1.5 h-1.5 w-full rounded-full overflow-hidden ${
-                    isDarkSky ? 'bg-slate-800' : 'bg-slate-200'
-                  }`}
-                >
-                  <div
-                    className={`h-full w-full origin-left rounded-full transition-transform duration-300 motion-reduce:transition-none ${
-                      previewLayer === null && gateStatus.blockedByThreshold
-                        ? 'bg-amber-500'
-                        : 'bg-emerald-500'
-                    }`}
-                    style={{ transform: `scaleX(${progressPct / 100})` }}
-                  />
-                </div>
-              </button>
-
-              {previewLayer === null && gateStatus.blockedByThreshold && (
-                <p
-                  className={`px-1.5 text-[11px] font-medium leading-snug ${
-                    isDarkSky ? 'text-amber-300' : 'text-amber-800'
-                  }`}
-                >
-                  Growth threshold reached — fulfill the Living Gate needs below to emerge.
-                </p>
-              )}
-
-              {previewLayer === null && gateStatus.requirements.length > 0 && (
-                <div className="px-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
-                  <span className={`font-semibold ${textMutedClass}`}>Gate:</span>
-                  {gateStatus.requirements.map((req) => (
-                    <span
-                      key={req.id}
-                      className={`inline-flex items-center gap-1 tabular-nums ${
-                        req.met
-                          ? isDarkSky
-                            ? 'text-emerald-300'
-                            : 'text-emerald-700'
-                          : isDarkSky
-                            ? 'text-amber-300 font-medium'
-                            : 'text-amber-800 font-medium'
-                      }`}
-                    >
-                      {req.met ? (
-                        <Check className="h-3 w-3 shrink-0" aria-hidden="true" />
-                      ) : (
-                        <Circle className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
-                      )}
-                      <span>
-                        {req.label}
-                        {!req.met && req.currentValue ? ` (now ${req.currentValue})` : ''}
-                        {!req.met && req.tendHint ? ` · ${tendHintActionLabel(req.tendHint)}` : ''}
-                      </span>
-                    </span>
-                  ))}
-                </div>
-              )}
-            </div>
-
-            {/* Early Foundation Choice (while still on Layer 1) */}
-            {previewLayer === null && earlyFoundationOptions.length > 1 && (
-              <div className="space-y-1">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className={`text-xs font-medium mr-0.5 ${textMutedClass}`}>
-                    Bedrock:
-                  </span>
-                  {earlyFoundationOptions.map((opt) => {
-                    const chosen = island.selectedOptions[1] === opt.id;
-                    return (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        aria-pressed={chosen}
-                        onClick={() => onChooseBranch(1, opt.id)}
-                        className={`min-h-[44px] px-3 py-1.5 flex items-center gap-1 rounded-xl text-xs font-medium whitespace-nowrap transition-transform duration-150 active:scale-[0.96] motion-reduce:active:scale-100 ${
-                          chosen
-                            ? isDarkSky
-                              ? 'bg-emerald-500 text-slate-950 font-semibold'
-                              : 'bg-emerald-700 text-white font-semibold'
-                            : isDarkSky
-                              ? 'bg-slate-800 text-slate-200 hover:bg-slate-700'
-                              : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-                        }`}
-                      >
-                        {chosen && <Check className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />}
-                        <span>{opt.title}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-                {(() => {
-                  const chosenOpt = getOptionById(island.selectedOptions[1]);
-                  if (!chosenOpt) return null;
-                  return (
-                    <p className={`px-1 text-[11px] leading-snug ${textMutedClass}`}>
-                      {chosenOpt.identityTag ? `${chosenOpt.identityTag} · ` : ''}
-                      {chosenOpt.leansToward ?? chosenOpt.subtitle}
-                    </p>
-                  );
-                })()}
-              </div>
-            )}
-
-            {/* Developing Layer Choice */}
-            {previewLayer === null && developing.slot && developing.options.length > 1 && (
-              <div className="space-y-1">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className={`text-xs font-medium mr-0.5 ${textMutedClass}`}>
-                    {developing.slot === 3
-                      ? 'Biome:'
-                      : `${LAYER_SLOTS[developing.slot - 1].name}:`}
-                  </span>
-                  {developing.options.map((opt) => {
-                    const chosen = developing.selectedId === opt.id;
-                    return (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        aria-pressed={chosen}
-                        onClick={() => onChooseBranch(developing.slot!, opt.id)}
-                        className={`min-h-[44px] px-3 py-1.5 flex items-center gap-1 rounded-xl text-xs font-medium whitespace-nowrap transition-transform duration-150 active:scale-[0.96] motion-reduce:active:scale-100 ${
-                          chosen
-                            ? isDarkSky
-                              ? 'bg-emerald-500 text-slate-950 font-semibold'
-                              : 'bg-emerald-700 text-white font-semibold'
-                            : isDarkSky
-                              ? 'bg-slate-800 text-slate-200 hover:bg-slate-700'
-                              : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-                        }`}
-                      >
-                        {chosen && <Check className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />}
-                        <span>{opt.biomeForkId ? BIOME_DEFS[opt.biomeForkId].name : opt.title}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-                {(() => {
-                  const previewOpt = getOptionById(developing.selectedId) ?? developing.options[0];
-                  if (!previewOpt) return null;
-                  const prefNote = formatConditionPreferenceNote(previewOpt);
-                  return (
-                    <p className={`px-1 text-[11px] leading-snug ${textMutedClass}`}>
-                      {developing.selectedId ? 'Queued: ' : 'Focus: '}
-                      {previewOpt.leansToward ?? previewOpt.subtitle}
-                      {prefNote ? ` · ${prefNote}` : ''}
-                    </p>
-                  );
-                })()}
-              </div>
-            )}
-
-            {/* Late-Game Quick Extras (only appear once unlocked at Layer 9–10) */}
-            {previewLayer === null && displayLayer >= 9 && (
-              <div className="flex flex-wrap items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => onOpenEcology('layers')}
-                  className={`min-h-[44px] px-3 py-1.5 inline-flex items-center gap-1.5 rounded-xl border text-xs font-semibold transition-colors ${secondaryBtnClass}`}
-                >
-                  <Layers className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                  <span className="tabular-nums">Village ({villageBuilds.length}/{villageLimit})</span>
-                </button>
-
-                {hasMossLibrary && (
                   <button
                     type="button"
-                    onClick={() => (onOpenChronicleMemory ? onOpenChronicleMemory() : onOpenEcology('chronicle'))}
-                    className={`min-h-[44px] px-3 py-1.5 inline-flex items-center gap-1.5 rounded-xl border text-xs font-semibold transition-colors ${secondaryBtnClass}`}
+                    onClick={() => setMoreMenuOpen(false)}
+                    aria-label="Close more options"
+                    className={`min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl ${subtleHoverClass}`}
                   >
-                    <BookOpen className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                    <span>Memory</span>
+                    <X className="h-4 w-4" aria-hidden="true" />
                   </button>
+                </div>
+
+                <div className="mt-2 grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMoreMenuOpen(false);
+                      onOpenEcology('chronicle');
+                    }}
+                    className={`min-h-[44px] px-3 inline-flex items-center gap-2 rounded-2xl border text-xs font-medium transition-colors ${secondaryBtnClass}`}
+                  >
+                    <History className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    <span>History</span>
+                  </button>
+
+                  {hasMossLibrary && onOpenChronicleMemory && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMoreMenuOpen(false);
+                        onOpenChronicleMemory();
+                      }}
+                      className={`min-h-[44px] px-3 inline-flex items-center gap-2 rounded-2xl border text-xs font-medium transition-colors ${secondaryBtnClass}`}
+                    >
+                      <BookOpen className="h-4 w-4 shrink-0" aria-hidden="true" />
+                      <span>Quiet Memory</span>
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMoreMenuOpen(false);
+                      onOpenNewIsland();
+                    }}
+                    className={`min-h-[44px] px-3 inline-flex items-center gap-2 rounded-2xl border text-xs font-medium transition-colors ${secondaryBtnClass}`}
+                  >
+                    <Plus className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    <span>{islandCount >= MAX_SAVED_ISLANDS ? 'Archive 6/6' : 'New Island'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMoreMenuOpen(false);
+                      onToggleDebug();
+                    }}
+                    className={`min-h-[44px] px-3 inline-flex items-center gap-2 rounded-2xl border text-xs font-medium transition-colors ${secondaryBtnClass}`}
+                  >
+                    <SlidersHorizontal className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    <span>Time &amp; Weather</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMoreMenuOpen(false);
+                      onResetCamera();
+                    }}
+                    className={`min-h-[44px] px-3 inline-flex items-center gap-2 rounded-2xl border text-xs font-medium transition-colors ${secondaryBtnClass}`}
+                  >
+                    <RotateCcw className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    <span>Reset View</span>
+                  </button>
+
+                  {onZoomToCosmos && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMoreMenuOpen(false);
+                        onZoomToCosmos();
+                      }}
+                      className={`min-h-[44px] px-3 inline-flex items-center gap-2 rounded-2xl border text-xs font-medium transition-colors ${secondaryBtnClass}`}
+                    >
+                      <Sparkles className="h-4 w-4 shrink-0" aria-hidden="true" />
+                      <span>Cosmos</span>
+                    </button>
+                  )}
+
+                  {onToggleControlsHidden && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMoreMenuOpen(false);
+                        onToggleControlsHidden();
+                      }}
+                      className={`min-h-[44px] px-3 inline-flex items-center gap-2 rounded-2xl border text-xs font-medium transition-colors ${secondaryBtnClass}`}
+                    >
+                      <EyeOff className="h-4 w-4 shrink-0" aria-hidden="true" />
+                      <span>Hide Controls</span>
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMoreMenuOpen(false);
+                      onRequestExit();
+                    }}
+                    className={`min-h-[44px] px-3 inline-flex items-center gap-2 rounded-2xl border text-xs font-medium transition-colors ${secondaryBtnClass}`}
+                  >
+                    <LogOut className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    <span>Save &amp; Exit</span>
+                  </button>
+                </div>
+
+                {displayLayer >= 10 && island.grownSubIslands.length > 0 && (
+                  <div className="mt-2 pt-2 border-t border-current/10 flex flex-wrap gap-1.5">
+                    {island.grownSubIslands.map((subId) => {
+                      const def = SUB_ISLAND_CATALOG.find((s) => s.id === subId);
+                      if (!def) return null;
+                      const focused = focusSubIslandId === subId;
+                      return (
+                        <button
+                          key={subId}
+                          type="button"
+                          aria-pressed={focused}
+                          onClick={() => {
+                            setMoreMenuOpen(false);
+                            onFocusSubIsland(focused ? null : subId);
+                          }}
+                          className={`min-h-[44px] px-3 inline-flex items-center gap-1.5 rounded-xl text-xs font-semibold transition-colors ${
+                            focused
+                              ? isDarkSky
+                                ? 'bg-emerald-500 text-slate-950'
+                                : 'bg-emerald-700 text-white'
+                              : secondaryBtnClass
+                          }`}
+                        >
+                          <Focus className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                          <span>{def.name}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
                 )}
 
                 {hasTideGate && (
-                  <span
-                    className={`min-h-[44px] px-3 py-1.5 inline-flex items-center gap-1.5 rounded-xl border text-xs font-medium tabular-nums ${secondaryBtnClass}`}
-                  >
-                    <Droplets className="h-3.5 w-3.5 text-sky-400 shrink-0" aria-hidden="true" />
-                    <span>{moonTide.phaseName} · {moonTide.tideStateLabel}</span>
-                  </span>
-                )}
-
-                {displayLayer >= 10 && displayOptions[10] === 'legacy_stone_observatory' && (
-                  <button
-                    type="button"
-                    aria-pressed={starryNightFx}
-                    onClick={onToggleStarryNightFx}
-                    className={`min-h-[44px] px-3 py-1.5 inline-flex items-center gap-1.5 rounded-xl text-xs font-semibold transition-colors ${
-                      starryNightFx
-                        ? isDarkSky
-                          ? 'bg-indigo-400 text-slate-950 hover:bg-indigo-300'
-                          : 'bg-indigo-900 text-white hover:bg-indigo-800'
-                        : isDarkSky
-                          ? 'bg-slate-800 text-slate-200 hover:bg-slate-700'
-                          : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-                    }`}
-                  >
-                    <Sparkles className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                    <span>Starry Sky: {starryNightFx ? 'On' : 'Off'}</span>
-                  </button>
-                )}
-
-                {displayLayer >= 10 && subIslandStatus.unlocked && (
-                  <button
-                    type="button"
-                    onClick={() => onOpenEcology('layers')}
-                    className={`min-h-[44px] px-3 py-1.5 inline-flex items-center gap-1.5 rounded-xl text-xs font-semibold transition-colors ${
-                      isDarkSky
-                        ? 'bg-emerald-500/20 text-emerald-200 hover:bg-emerald-500/30'
-                        : 'bg-emerald-100 text-emerald-950 hover:bg-emerald-200/80'
-                    }`}
-                  >
-                    <Compass className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                    <span className="tabular-nums">
-                      Sub-Islands ({island.grownSubIslands.length}/{maxSubIslands})
-                    </span>
-                  </button>
-                )}
-
-                {displayLayer >= 10 &&
-                  island.grownSubIslands.map((subId) => {
-                    const def = SUB_ISLAND_CATALOG.find((s) => s.id === subId);
-                    if (!def) return null;
-                    const focused = focusSubIslandId === subId;
-                    return (
-                      <button
-                        key={subId}
-                        type="button"
-                        aria-pressed={focused}
-                        onClick={() => onFocusSubIsland(focused ? null : subId)}
-                        className={`min-h-[44px] px-3 py-1.5 inline-flex items-center gap-1.5 rounded-xl text-xs font-semibold transition-colors ${
-                          focused
-                            ? isDarkSky
-                              ? 'bg-emerald-500 text-slate-950'
-                              : 'bg-emerald-700 text-white'
-                            : isDarkSky
-                              ? 'bg-slate-800 text-slate-200 hover:bg-slate-700'
-                              : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-                        }`}
-                      >
-                        <Focus className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                        <span>{def.name}</span>
-                      </button>
-                    );
-                  })}
-
-                {settlementIdentity && (
-                  <p className={`w-full px-1 text-[11px] leading-snug ${textMutedClass}`}>
-                    {settlementIdentity.matchedPresetTitle ?? `${settlementIdentity.motifTitle} Blend`}
-                    {settlementIdentity.activeBuildNames.length > 0
-                      ? ` · ${settlementIdentity.activeBuildNames.join(', ')}`
-                      : ' · Open commons plaza'}
+                  <p className={`mt-2 px-1 text-[11px] tabular-nums ${textMutedClass}`}>
+                    Lunar Tide: {moonTide.phaseName} · {moonTide.tideStateLabel}
+                    {hasBellTower ? ' · Bell calm pace (+25%)' : ''}
                   </p>
                 )}
               </div>
             )}
 
-            {/* 4 Distinct Tend Buttons */}
-            <div className="grid grid-cols-4 gap-1.5">
-              <button
-                type="button"
-                onClick={() => onTend('moisture')}
-                aria-label={
-                  isRechargingAll
-                    ? `Tends recharging, Mist ready in ${nextChargeWait} seconds`
-                    : needsMoistureGate
-                      ? 'Add mist to raise water (needed for Living Gate)'
-                      : 'Add mist to raise water'
-                }
-                className={`min-h-[54px] px-1.5 py-2 flex flex-col items-center justify-center gap-0.5 rounded-2xl text-xs font-semibold leading-tight transition-transform duration-150 active:scale-95 motion-reduce:active:scale-100 ${
-                  isDarkSky
-                    ? 'bg-sky-400/20 text-sky-200 hover:bg-sky-400/30'
-                    : 'bg-sky-100 text-sky-950 hover:bg-sky-200/80'
-                } ${
-                  needsMoistureGate
-                    ? isDarkSky
-                      ? 'ring-2 ring-amber-400/75'
-                      : 'ring-2 ring-amber-500/80'
-                    : ''
-                } ${isRechargingAll ? 'opacity-70' : ''}`}
-              >
-                <span className="inline-flex items-center gap-1">
-                  <Droplets className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                  <span>Mist</span>
-                </span>
-                <span className="text-[10px] font-medium opacity-80 tabular-nums">
-                  {needsMoistureGate ? 'Needed · +Water' : isRechargingAll ? 'Resting' : '+Water · +2.4'}
-                </span>
-              </button>
+            {/* Main Streamlined Dock Card */}
+            <div className={`rounded-3xl border px-3.5 pt-3 pb-2.5 space-y-2.5 ${dockSurfaceClass}`}>
+              {/* Row 1: <1s Scannable Status (Thriving State + Overall Growth % + Tier Gates + 3 Optimal-Band Meters) */}
+              <div className="space-y-1.5">
+                <div className="flex items-baseline justify-between gap-2 tabular-nums">
+                  <div className="flex items-baseline gap-1.5 min-w-0">
+                    <span className={`font-display text-sm font-semibold shrink-0 ${healthBadgeColor}`}>
+                      {health.label}
+                    </span>
+                    <span className={`text-xs opacity-50`} aria-hidden="true">·</span>
+                    <button
+                      type="button"
+                      onClick={() => onOpenEcology('layers')}
+                      className={`text-xs font-medium truncate hover:underline ${textMutedClass}`}
+                    >
+                      {previewLayer !== null
+                        ? `Preview ${displayLayer}/10 (${activeOption?.title ?? activeSlotMeta.name})`
+                        : nurtureGate.readyToNurture
+                          ? `${Math.round(growthPct)}% · Nurture Ready`
+                          : nurtureGate.thresholdMet && !nurtureGate.checklistComplete
+                            ? `${Math.round(growthPct)}% · Log ${nurtureGate.remainingCount} Species`
+                            : `${Math.round(growthPct)}% · ${subLayerSummary}`}
+                    </button>
+                  </div>
 
-              <button
-                type="button"
-                onClick={() => onTend('shelter')}
-                aria-label={
-                  isRechargingAll
-                    ? `Tends recharging, Shelter ready in ${nextChargeWait} seconds`
-                    : needsShelterGate
-                      ? 'Add shelter (needed for Living Gate)'
-                      : 'Add shelter and calm wind'
-                }
-                className={`min-h-[54px] px-1.5 py-2 flex flex-col items-center justify-center gap-0.5 rounded-2xl text-xs font-semibold leading-tight transition-transform duration-150 active:scale-95 motion-reduce:active:scale-100 ${
-                  isDarkSky
-                    ? 'bg-amber-400/20 text-amber-200 hover:bg-amber-400/30'
-                    : 'bg-amber-100 text-amber-950 hover:bg-amber-200/80'
-                } ${
-                  needsShelterGate
-                    ? isDarkSky
-                      ? 'ring-2 ring-amber-400/75'
-                      : 'ring-2 ring-amber-500/80'
-                    : ''
-                } ${isRechargingAll ? 'opacity-70' : ''}`}
-              >
-                <span className="inline-flex items-center gap-1">
-                  <Shield className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                  <span>Shelter</span>
-                </span>
-                <span className="text-[10px] font-medium opacity-80 tabular-nums">
-                  {needsShelterGate ? 'Needed · Calm' : isRechargingAll ? 'Resting' : '+Cover · +2.4'}
-                </span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => onTend('soil')}
-                aria-label={
-                  isRechargingAll
-                    ? `Tends recharging, Soil ready in ${nextChargeWait} seconds`
-                    : needsFertilityGate
-                      ? 'Enrich soil (needed for Living Gate)'
-                      : 'Enrich soil fertility'
-                }
-                className={`min-h-[54px] px-1.5 py-2 flex flex-col items-center justify-center gap-0.5 rounded-2xl text-xs font-semibold leading-tight transition-transform duration-150 active:scale-95 motion-reduce:active:scale-100 ${
-                  isDarkSky
-                    ? 'bg-teal-400/20 text-teal-200 hover:bg-teal-400/30'
-                    : 'bg-teal-100 text-teal-950 hover:bg-teal-200/80'
-                } ${
-                  needsFertilityGate
-                    ? isDarkSky
-                      ? 'ring-2 ring-amber-400/75'
-                      : 'ring-2 ring-amber-500/80'
-                    : ''
-                } ${isRechargingAll ? 'opacity-70' : ''}`}
-              >
-                <span className="inline-flex items-center gap-1">
-                  <Sprout className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                  <span>Soil</span>
-                </span>
-                <span className="text-[10px] font-medium opacity-80 tabular-nums">
-                  {needsFertilityGate ? 'Needed · +Soil' : isRechargingAll ? 'Resting' : '+Fertile · +2.7'}
-                </span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => onTend('nurture')}
-                aria-label={
-                  isRechargingAll
-                    ? `Tends recharging, ready in ${nextChargeWait} seconds`
-                    : gateStatus.blockedByThreshold
-                      ? 'Grow paused at Living Gate — fulfill remaining conditions'
-                      : `Grow the next layer (${recharge.charges} of ${recharge.maxCharges} tends left)`
-                }
-                className={`min-h-[54px] px-1.5 py-2 flex flex-col items-center justify-center gap-0.5 rounded-2xl text-xs font-semibold leading-tight transition-transform duration-150 active:scale-95 motion-reduce:active:scale-100 ${
-                  isRechargingAll
-                    ? isDarkSky
-                      ? 'bg-slate-800 text-slate-300 hover:bg-slate-700'
-                      : 'bg-slate-200 text-slate-700 hover:bg-slate-300'
-                    : isDarkSky
-                      ? 'bg-emerald-500 text-slate-950 hover:bg-emerald-400'
-                      : 'bg-slate-900 text-white hover:bg-slate-800'
-                } ${
-                  needsNurtureGate
-                    ? isDarkSky
-                      ? 'ring-2 ring-amber-400/75'
-                      : 'ring-2 ring-amber-500/80'
-                    : ''
-                }`}
-              >
-                <span className="inline-flex items-center gap-1">
-                  <Sparkles className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                  <span className="tabular-nums">
+                  <span
+                    className={`text-xs font-semibold shrink-0 ${
+                      isRechargingAll
+                        ? isDarkSky
+                          ? 'text-amber-300'
+                          : 'text-amber-700'
+                        : isDarkSky
+                          ? 'text-emerald-300'
+                          : 'text-emerald-700'
+                    }`}
+                  >
                     {isRechargingAll
-                      ? `Wait ${nextChargeWait}s`
-                      : gateStatus.blockedByThreshold
-                        ? 'At Gate'
-                        : 'Grow'}
+                      ? `+1 in ${formatDurationCompact(nextChargeWait)}`
+                      : `${recharge.charges}/${recharge.maxCharges} ready`}
                   </span>
-                </span>
-                <span className="text-[10px] font-medium opacity-85 tabular-nums">
-                  {isRechargingAll
-                    ? 'Recharging'
-                    : gateStatus.blockedByThreshold
-                      ? 'Needs Gate'
-                      : island.unlockedLayer >= MAX_LAYER
-                        ? 'Harmony'
-                        : 'Align · +4.2'}
-                </span>
-              </button>
-            </div>
+                </div>
 
-            {/* Clean Plain-Language Navigation Grid */}
-            <div className="pt-2 border-t border-current/10 flex flex-wrap gap-1.5">
-              <button
-                type="button"
-                onClick={() => onOpenEcology('layers')}
-                className={`min-h-[44px] px-3 inline-flex items-center gap-1.5 rounded-xl border text-xs font-medium transition-colors ${secondaryBtnClass}`}
-              >
-                <Layers className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                <span>Layers &amp; Builds</span>
-              </button>
+                {/* Single Overall Island Growth Bar (0-100%) with 33% / 66% Nurture Gate Ticks */}
+                <div
+                  role="progressbar"
+                  aria-label="Overall island growth"
+                  aria-valuenow={Math.round(growthPct)}
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  className={`relative h-1.5 w-full rounded-full overflow-hidden ${
+                    isDarkSky ? 'bg-slate-800' : 'bg-slate-200/90'
+                  }`}
+                >
+                  <div
+                    className={`h-full w-full origin-left rounded-full transition-transform duration-300 motion-reduce:transition-none ${
+                      previewLayer === null && nurtureGate.readyToNurture
+                        ? 'bg-emerald-400'
+                        : previewLayer === null && (nurtureGate.thresholdMet || gateStatus.blockedByThreshold)
+                          ? 'bg-amber-500'
+                          : 'bg-emerald-500'
+                    }`}
+                    style={{ transform: `scaleX(${Math.max(0.02, Math.min(1, growthPct / 100))})` }}
+                  />
+                  <span
+                    aria-hidden="true"
+                    className={`absolute top-0 bottom-0 left-[33%] w-0.5 ${
+                      isDarkSky ? 'bg-slate-950/75' : 'bg-white/90'
+                    }`}
+                  />
+                  <span
+                    aria-hidden="true"
+                    className={`absolute top-0 bottom-0 left-[66%] w-0.5 ${
+                      isDarkSky ? 'bg-slate-950/75' : 'bg-white/90'
+                    }`}
+                  />
+                </div>
 
-              <button
-                type="button"
-                onClick={() => onOpenEcology('journal')}
-                className={`min-h-[44px] px-3 inline-flex items-center gap-1.5 rounded-xl border text-xs font-medium transition-colors ${secondaryBtnClass}`}
-              >
-                <BookOpen className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                <span className="tabular-nums">
-                  Discoveries ({archipelagoMilestones.length}/{MILESTONE_CATALOG.length})
-                </span>
-              </button>
+                {/* 3-Condition Readout Strip with Green Optimal Bands: Water %, Shelter %, Soil % */}
+                <div className="grid grid-cols-3 gap-2 pt-0.5 tabular-nums">
+                  {[
+                    {
+                      label: 'Water',
+                      pct: waterPct,
+                      band: optimalBands.moisture,
+                      inBand: waterInBand,
+                      needed: unmetMoisture,
+                      target: moistureTarget,
+                      barColor: 'bg-sky-500',
+                    },
+                    {
+                      label: 'Shelter',
+                      pct: shelterPct,
+                      band: optimalBands.shelter,
+                      inBand: shelterInBand,
+                      needed: unmetShelter,
+                      target: shelterTarget,
+                      barColor: 'bg-amber-500',
+                    },
+                    {
+                      label: 'Soil',
+                      pct: soilPct,
+                      band: optimalBands.fertility,
+                      inBand: soilInBand,
+                      needed: unmetSoil,
+                      target: soilTarget,
+                      barColor: 'bg-teal-500',
+                    },
+                  ].map((item) => (
+                    <div key={item.label} className="space-y-1">
+                      <div className="flex items-baseline justify-between gap-1 text-xs leading-none">
+                        <span
+                          className={
+                            item.needed || item.target
+                              ? isDarkSky
+                                ? 'font-semibold text-amber-300'
+                                : 'font-semibold text-amber-700'
+                              : item.inBand
+                                ? isDarkSky
+                                  ? 'font-semibold text-emerald-300'
+                                  : 'font-semibold text-emerald-700'
+                                : `font-medium ${textMutedClass}`
+                          }
+                        >
+                          {item.label}
+                        </span>
+                        <span className="font-semibold">
+                          {item.target
+                            ? `${item.pct}${item.target.op === 'min' ? `/${item.target.pct}%` : `≤${item.target.pct}%`}`
+                            : `${item.pct}%`}
+                        </span>
+                      </div>
+                      <div
+                        role="progressbar"
+                        aria-label={`${item.label} level, optimal green zone ${item.band.min} to ${item.band.max} percent`}
+                        aria-valuenow={item.pct}
+                        aria-valuemin={0}
+                        aria-valuemax={100}
+                        className={`relative h-2 w-full rounded-full overflow-hidden ${
+                          isDarkSky ? 'bg-slate-800' : 'bg-slate-200/80'
+                        }`}
+                      >
+                        {/* Green Optimal Band Highlight */}
+                        <span
+                          aria-hidden="true"
+                          className={`absolute inset-y-0 rounded-sm ${
+                            isDarkSky
+                              ? 'bg-emerald-400/28 border-x border-emerald-300/60'
+                              : 'bg-emerald-500/28 border-x border-emerald-600/55'
+                          }`}
+                          style={{
+                            left: `${item.band.min}%`,
+                            width: `${Math.max(6, item.band.max - item.band.min)}%`,
+                          }}
+                        />
+                        <div
+                          className={`relative h-full w-full origin-left rounded-full transition-transform duration-300 motion-reduce:transition-none ${
+                            item.needed || item.target
+                              ? 'bg-amber-500'
+                              : item.inBand
+                                ? 'bg-emerald-500'
+                                : item.barColor
+                          }`}
+                          style={{ transform: `scaleX(${Math.max(0.04, Math.min(1, item.pct / 100))})` }}
+                        />
+                        {item.target && (
+                          <span
+                            aria-hidden="true"
+                            className={`absolute top-0 bottom-0 w-0.5 ${
+                              isDarkSky ? 'bg-white/80' : 'bg-slate-900/55'
+                            }`}
+                            style={{ left: `${Math.min(98, Math.max(2, item.target.pct))}%` }}
+                          />
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
 
-              <button
-                type="button"
-                onClick={() => onOpenEcology('chronicle')}
-                className={`min-h-[44px] px-3 inline-flex items-center gap-1.5 rounded-xl border text-xs font-medium transition-colors ${secondaryBtnClass}`}
-              >
-                <History className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                <span>History</span>
-              </button>
+              {/* Row 2: Contextual Single Focus (Sub-island return OR Branch Choice OR Observatory Starlight) */}
+              {focusedSubDef ? (
+                <div className="pt-1 border-t border-current/8 flex items-center justify-between gap-2">
+                  <span className="text-xs font-medium truncate">
+                    Viewing <strong className="font-semibold">{focusedSubDef.name}</strong>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => onFocusSubIsland(null)}
+                    className={`min-h-[44px] px-3 rounded-xl text-xs font-semibold shrink-0 transition-colors ${secondaryBtnClass}`}
+                  >
+                    Return to Island
+                  </button>
+                </div>
+              ) : previewLayer === null && (earlyFoundationOptions.length > 1 || (developing.slot && developing.options.length > 1)) ? (
+                (() => {
+                  const targetSlot = (earlyFoundationOptions.length > 1 ? 1 : developing.slot!) as LayerSlot;
+                  const options = earlyFoundationOptions.length > 1 ? earlyFoundationOptions : developing.options;
+                  const activeChoiceId =
+                    earlyFoundationOptions.length > 1 ? island.selectedOptions[1] : developing.selectedId;
+                  const activePreviewOpt = getOptionById(activeChoiceId) ?? options[0];
+                  const prefNote = activePreviewOpt ? formatConditionPreferenceNote(activePreviewOpt) : null;
+                  return (
+                    <div className="pt-1.5 border-t border-current/8 space-y-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className={`text-[11px] font-semibold ${textMutedClass}`}>
+                          {targetSlot === 1
+                            ? 'Bedrock Shape'
+                            : targetSlot === 3
+                              ? 'Choose Biome Direction'
+                              : `Queue ${LAYER_SLOTS[targetSlot - 1].name}`}
+                        </span>
+                        {activePreviewOpt && (
+                          <span className={`text-[11px] truncate ${textMutedClass}`}>
+                            {activePreviewOpt.leansToward ?? activePreviewOpt.subtitle}
+                            {prefNote ? ` · ${prefNote}` : ''}
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex gap-1.5 overflow-x-auto pb-0.5">
+                        {options.map((opt) => {
+                          const chosen = activeChoiceId === opt.id;
+                          return (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              aria-pressed={chosen}
+                              onClick={() => onChooseBranch(targetSlot, opt.id)}
+                              className={`min-h-[44px] px-3 flex items-center gap-1 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 transition-transform duration-150 active:scale-[0.97] motion-reduce:active:scale-100 ${
+                                chosen
+                                  ? isDarkSky
+                                    ? 'bg-emerald-500 text-slate-950'
+                                    : 'bg-emerald-700 text-white'
+                                  : isDarkSky
+                                    ? 'bg-slate-800/90 text-slate-200 hover:bg-slate-700'
+                                    : 'bg-slate-100 text-slate-800 hover:bg-slate-200/80'
+                              }`}
+                            >
+                              {chosen && <Check className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />}
+                              <span>{opt.biomeForkId ? BIOME_DEFS[opt.biomeForkId].name : opt.title}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })()
+              ) : previewLayer === null && displayLayer >= 10 && displayOptions[10] === 'legacy_stone_observatory' ? (
+                <div className="pt-1.5 border-t border-current/8 flex items-center justify-between gap-2">
+                  <span className={`text-xs ${textMutedClass}`}>
+                    Stone Observatory · Celestial Sky
+                  </span>
+                  <button
+                    type="button"
+                    aria-pressed={starryNightFx}
+                    onClick={onToggleStarryNightFx}
+                    className={`min-h-[44px] px-3 inline-flex items-center gap-1.5 rounded-xl text-xs font-semibold transition-colors ${
+                      starryNightFx
+                        ? isDarkSky
+                          ? 'bg-indigo-400 text-slate-950'
+                          : 'bg-indigo-900 text-white'
+                        : secondaryBtnClass
+                    }`}
+                  >
+                    <Sparkles className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span>Starry Sky: {starryNightFx ? 'On' : 'Off'}</span>
+                  </button>
+                </div>
+              ) : null}
 
-              <button
-                type="button"
-                onClick={() => onOpenEcology('islands')}
-                className={`min-h-[44px] px-3 inline-flex items-center gap-1.5 rounded-xl border text-xs font-medium transition-colors ${secondaryBtnClass}`}
-              >
-                <Compass className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                <span className="tabular-nums">Islands ({islandCount}/{MAX_SAVED_ISLANDS})</span>
-              </button>
+              {/* Expandable 4-Tend Care Tray (opened by "Care" toggle or tapping the 3D Relic) */}
+              {showCareTray && (
+                <div className="atoll-enter pt-1.5 border-t border-current/8 space-y-2">
+                  <div className="grid grid-cols-4 gap-1.5">
+                    {(
+                      [
+                        {
+                          action: 'moisture' as TendAction,
+                          label: 'Mist',
+                          needed: unmetMoisture,
+                          sub: unmetMoisture ? 'Needed' : '+Water',
+                          icon: <Droplets className="h-4 w-4 shrink-0" aria-hidden="true" />,
+                          cls: isDarkSky
+                            ? 'bg-sky-400/20 text-sky-200 hover:bg-sky-400/30'
+                            : 'bg-sky-50 text-sky-900 border border-sky-200 hover:bg-sky-100',
+                        },
+                        {
+                          action: 'shelter' as TendAction,
+                          label: 'Shelter',
+                          needed: unmetShelter,
+                          sub: unmetShelter ? 'Needed' : '+Cover',
+                          icon: <Shield className="h-4 w-4 shrink-0" aria-hidden="true" />,
+                          cls: isDarkSky
+                            ? 'bg-amber-400/20 text-amber-200 hover:bg-amber-400/30'
+                            : 'bg-amber-50 text-amber-900 border border-amber-200 hover:bg-amber-100',
+                        },
+                        {
+                          action: 'soil' as TendAction,
+                          label: 'Soil',
+                          needed: unmetSoil,
+                          sub: unmetSoil ? 'Needed' : '+Soil',
+                          icon: <Sprout className="h-4 w-4 shrink-0" aria-hidden="true" />,
+                          cls: isDarkSky
+                            ? 'bg-teal-400/20 text-teal-200 hover:bg-teal-400/30'
+                            : 'bg-teal-50 text-teal-900 border border-teal-200 hover:bg-teal-100',
+                        },
+                        {
+                          action: 'nurture' as TendAction,
+                          label: 'Grow',
+                          needed: unmetNurture,
+                          sub: unmetNurture ? 'Needed' : '+4.2',
+                          icon: <Sparkles className="h-4 w-4 shrink-0" aria-hidden="true" />,
+                          cls: isDarkSky
+                            ? 'bg-emerald-400/20 text-emerald-200 hover:bg-emerald-400/30'
+                            : 'bg-emerald-50 text-emerald-900 border border-emerald-200 hover:bg-emerald-100',
+                        },
+                      ] as const
+                    ).map((btn) => (
+                      <button
+                        key={btn.action}
+                        type="button"
+                        onClick={() => onTend(btn.action)}
+                        aria-label={`${btn.label} (${btn.sub})`}
+                        className={`min-h-[50px] px-1.5 py-1.5 flex flex-col items-center justify-center gap-0.5 rounded-2xl text-xs font-semibold transition-transform duration-150 active:scale-95 motion-reduce:active:scale-100 ${btn.cls} ${
+                          btn.needed ? 'ring-2 ring-amber-500/75' : ''
+                        } ${isRechargingAll ? 'opacity-65' : ''}`}
+                      >
+                        {btn.icon}
+                        <span>{btn.label}</span>
+                        <span className="text-[10px] font-medium opacity-75">{btn.sub}</span>
+                      </button>
+                    ))}
+                  </div>
 
-              <button
-                type="button"
-                onClick={onOpenNewIsland}
-                className={`min-h-[44px] px-3 inline-flex items-center gap-1.5 rounded-xl border text-xs font-medium transition-colors ${
-                  islandCount >= MAX_SAVED_ISLANDS ? `${secondaryBtnClass} opacity-75` : secondaryBtnClass
-                }`}
-              >
-                <Plus className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                <span>{islandCount >= MAX_SAVED_ISLANDS ? 'Archive 6/6' : 'New Island'}</span>
-              </button>
+                  {/* Recharge Strip + Starting Relic Quiet Whisper */}
+                  <div className="space-y-1 px-0.5">
+                    <div
+                      className="grid grid-cols-6 gap-1"
+                      aria-label={`${recharge.charges} of ${recharge.maxCharges} tend charges ready`}
+                    >
+                      {Array.from({ length: recharge.maxCharges }, (_, idx) => {
+                        const isFilled = idx < recharge.charges;
+                        const isFilling = idx === recharge.charges && recharge.charges < recharge.maxCharges;
+                        const fillScale = isFilled ? 1 : isFilling ? recharge.nextChargeProgress : 0;
+                        return (
+                          <div
+                            key={idx}
+                            className={`h-1.5 w-full rounded-full overflow-hidden ${
+                              isDarkSky ? 'bg-slate-800' : 'bg-slate-200'
+                            }`}
+                          >
+                            <div
+                              className={`h-full w-full origin-left rounded-full ${
+                                isFilled
+                                  ? isDarkSky
+                                    ? 'bg-emerald-400'
+                                    : 'bg-emerald-600'
+                                  : isFilling
+                                    ? 'bg-emerald-500/60 transition-transform duration-300'
+                                    : 'bg-transparent'
+                              }`}
+                              style={{ transform: `scaleX(${fillScale})` }}
+                            />
+                          </div>
+                        );
+                      })}
+                    </div>
+                    <div className={`flex items-center justify-between text-[11px] tabular-nums ${textMutedClass}`}>
+                      <span>
+                        {recharge.charges < recharge.maxCharges
+                          ? `Full in ${formatDurationCompact(recharge.fullInSeconds)}`
+                          : `Hold ${relicDef.shortName} on island to move it`}
+                      </span>
+                      <span>
+                        {recharge.paceNote ?? (hasBellTower ? 'Calm pace' : health.comfortSummary ?? '')}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              )}
 
-              <button
-                type="button"
-                onClick={onToggleDebug}
-                className={`min-h-[44px] px-3 inline-flex items-center gap-1.5 rounded-xl border text-xs font-medium transition-colors ${secondaryBtnClass}`}
-              >
-                <SlidersHorizontal className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                <span>Time &amp; Weather</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={onResetCamera}
-                className={`min-h-[44px] px-3 inline-flex items-center gap-1.5 rounded-xl border text-xs font-medium transition-colors ${secondaryBtnClass}`}
-              >
-                <RotateCcw className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                <span>Reset View</span>
-              </button>
-
-              {onZoomToCosmos && (
+              {/* Row 3: One Clear Primary Action + Care Drawer Toggle */}
+              <div className="flex items-stretch gap-2">
                 <button
                   type="button"
                   onClick={() => {
-                    onCloseRelicMenu();
-                    onZoomToCosmos();
+                    if (primaryMode === 'nurture_milestone') {
+                      onTriggerNurtureMilestone?.();
+                    } else if (primaryMode === 'open_notebook') {
+                      onOpenEcology('journal');
+                    } else {
+                      onTend(primaryAction);
+                    }
                   }}
-                  title="Zoom out to pastel Cosmos (C)"
-                  className={`min-h-[44px] px-3 inline-flex items-center gap-1.5 rounded-xl border text-xs font-medium transition-colors ${secondaryBtnClass}`}
+                  aria-label={`${primaryTitle}. ${primarySub}`}
+                  className={`relative overflow-hidden flex-1 min-h-[50px] px-4 py-2 flex items-center justify-between gap-2 rounded-2xl text-left transition-transform duration-150 active:scale-[0.98] motion-reduce:active:scale-100 ${
+                    primaryMode === 'nurture_milestone'
+                      ? isDarkSky
+                        ? 'bg-emerald-400 text-slate-950 hover:bg-emerald-300 ring-2 ring-emerald-200/70'
+                        : 'bg-emerald-600 text-white hover:bg-emerald-700 ring-2 ring-emerald-300'
+                      : primaryMode === 'open_notebook'
+                        ? isDarkSky
+                          ? 'bg-amber-400 text-slate-950 hover:bg-amber-300'
+                          : 'bg-amber-600 text-white hover:bg-amber-700'
+                        : isRechargingAll
+                          ? isDarkSky
+                            ? 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                            : 'bg-slate-200/90 text-slate-700 hover:bg-slate-200'
+                          : isDarkSky
+                            ? 'bg-emerald-500 text-slate-950 hover:bg-emerald-400'
+                            : 'bg-emerald-700 text-white hover:bg-emerald-800'
+                  }`}
                 >
-                  <Sparkles className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                  <span>Cosmos</span>
+                  <span className="flex items-center gap-2.5 min-w-0">
+                    {primaryMode === 'open_notebook' ? (
+                      <BookOpen className="h-5 w-5 shrink-0" aria-hidden="true" />
+                    ) : primaryMode === 'nurture_milestone' ? (
+                      <Sparkles className="h-5 w-5 shrink-0" aria-hidden="true" />
+                    ) : primaryAction === 'moisture' ? (
+                      <Droplets className="h-5 w-5 shrink-0" aria-hidden="true" />
+                    ) : primaryAction === 'shelter' ? (
+                      <Shield className="h-5 w-5 shrink-0" aria-hidden="true" />
+                    ) : primaryAction === 'soil' ? (
+                      <Sprout className="h-5 w-5 shrink-0" aria-hidden="true" />
+                    ) : (
+                      <Sparkles className="h-5 w-5 shrink-0" aria-hidden="true" />
+                    )}
+                    <span className="min-w-0">
+                      <span className="block font-display text-sm font-semibold leading-tight truncate">
+                        {primaryTitle}
+                      </span>
+                      <span className="block text-[11px] opacity-85 leading-tight truncate tabular-nums">
+                        {primarySub}
+                      </span>
+                    </span>
+                  </span>
+                  {primaryMode === 'tend' && isRechargingAll && (
+                    <span
+                      aria-hidden="true"
+                      className={`pointer-events-none absolute inset-x-0 bottom-0 h-1 origin-left transition-transform duration-300 motion-reduce:transition-none ${
+                        isDarkSky ? 'bg-emerald-400/75' : 'bg-emerald-600/75'
+                      }`}
+                      style={{ transform: `scaleX(${recharge.nextChargeProgress})` }}
+                    />
+                  )}
                 </button>
-              )}
 
-              <button
-                type="button"
-                onClick={onRequestExit}
-                className={`min-h-[44px] px-3 inline-flex items-center gap-1.5 rounded-xl border text-xs font-medium transition-colors ${secondaryBtnClass}`}
-              >
-                <LogOut className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                <span>Save &amp; Exit</span>
-              </button>
+                <button
+                  type="button"
+                  onClick={() => (showCareTray ? onCloseRelicMenu() : onOpenRelicMenu())}
+                  aria-expanded={showCareTray}
+                  aria-label={showCareTray ? 'Collapse all 4 tending actions' : 'Show all 4 tending actions'}
+                  className={`min-h-[50px] px-3 inline-flex items-center justify-center gap-1 rounded-2xl border text-xs font-semibold shrink-0 transition-transform duration-150 active:scale-95 motion-reduce:active:scale-100 ${
+                    showCareTray
+                      ? isDarkSky
+                        ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-200'
+                        : 'bg-emerald-50 border-emerald-600/35 text-emerald-900'
+                      : secondaryBtnClass
+                  }`}
+                >
+                  <span>Care</span>
+                  {showCareTray ? (
+                    <ChevronDown className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  ) : (
+                    <ChevronUp className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  )}
+                </button>
+              </div>
+
+              {/* Row 4: 4-Button Bottom Utility Bar */}
+              <div className="pt-1 border-t border-current/8 grid grid-cols-4 gap-1">
+                <button
+                  type="button"
+                  onClick={() => onOpenEcology('layers')}
+                  className={`min-h-[44px] px-1 flex flex-col items-center justify-center gap-0.5 rounded-xl text-[11px] font-medium transition-colors ${subtleHoverClass}`}
+                >
+                  <Layers className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span>Island</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => onOpenEcology('journal')}
+                  className={`relative min-h-[44px] px-1 flex flex-col items-center justify-center gap-0.5 rounded-xl text-[11px] font-medium transition-colors ${subtleHoverClass}`}
+                >
+                  <BookOpen className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span className="tabular-nums">
+                    Notebook{' '}
+                    {nurtureGate.requiredCount > 0 && nurtureGate.stage < 3
+                      ? `${nurtureGate.discoveredCount}/${nurtureGate.requiredCount}`
+                      : activeSpecies.length > 0
+                        ? `${spottedActiveCount}/${activeSpecies.length}`
+                        : ''}
+                  </span>
+                  {unloggedActiveCount > 0 && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute top-1.5 right-3 h-2 w-2 rounded-full bg-emerald-500"
+                    />
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => onOpenEcology('islands')}
+                  className={`min-h-[44px] px-1 flex flex-col items-center justify-center gap-0.5 rounded-xl text-[11px] font-medium transition-colors ${subtleHoverClass}`}
+                >
+                  <Compass className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span className="tabular-nums">
+                    Worlds {islandCount > 1 ? `${islandIndex}/${islandCount}` : ''}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  aria-expanded={moreMenuOpen}
+                  onClick={() => setMoreMenuOpen((v) => !v)}
+                  className={`min-h-[44px] px-1 flex flex-col items-center justify-center gap-0.5 rounded-xl text-[11px] font-medium transition-colors ${
+                    moreMenuOpen
+                      ? isDarkSky
+                        ? 'bg-white/12 text-emerald-300'
+                        : 'bg-emerald-950/8 text-emerald-800'
+                      : subtleHoverClass
+                  }`}
+                >
+                  <MoreHorizontal className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span>More</span>
+                </button>
+              </div>
             </div>
           </nav>
         )}

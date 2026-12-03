@@ -11,9 +11,11 @@ import {
   playBuildPlotSound,
   playEmergeChime,
   playMilestoneChime,
+  playNurtureAscendSound,
   playObservatoryToggleSound,
   playRechargeTapSound,
   playRelicTapSound,
+  playSpeciesSpottedSound,
   playSubIslandSound,
   playTendSound,
   playUiSteerSound,
@@ -26,16 +28,20 @@ import { AtollHud, HudFeedbackCue } from './components/AtollHud';
 import { EcologyDrawer, EcologyTab } from './components/EcologyDrawer';
 import { ExitConfirmDialog, ExitedRestingScreen } from './components/ExitScreen';
 import { NewIslandModal } from './components/NewIslandModal';
+import { PivotOnboardingModal } from './components/PivotOnboardingModal';
 import {
   BIOME_DEFS,
   EXCAVATION_TREASURE_CATALOG,
   getDefaultVillageBuilds,
   getMaxSubIslands,
   getOptionById,
+  getPrimaryPivotDef,
   getVillageBuildLimit,
   LAYER_SLOTS,
+  LAYER_THRESHOLDS,
   MAX_LAYER,
   MILESTONE_CATALOG,
+  PRIMAL_SETTLEMENT_GROWTH_PCT,
   resolveOptionForSlot,
   SUB_ISLAND_CATALOG,
   SUB_ISLAND_UNLOCK_MS,
@@ -44,29 +50,35 @@ import {
 import {
   advanceAppState,
   applySettlementPreset,
+  choosePrimaryPivot,
   createInitialAppState,
   debugAdvanceHours,
   deleteIslandInApp,
   describeIslandCardSummary,
   getActiveIsland,
   getEffectiveBiome,
+  getIslandGrowthPct,
   getIslandHealthSummary,
   getLayerGateStatus,
   getNextChargeWaitSeconds,
+  getNurtureGateStatus,
   getUnlockedPerks,
   getVitalityFactor,
+  isPrimalSettlementActive,
+  logDiscoveredSpecies,
   MAX_SAVED_ISLANDS,
   renameIslandInApp,
-  selectUniqueMonument,
   setBranchChoice,
   setPreferredBiome,
   setStartingRelicPosition,
   startNewIslandInApp,
+  swapUniqueStructureInApp,
   switchActiveIsland,
   tendIslandWithReport,
   toggleStarryNightFx,
   toggleSubIsland,
   toggleVillageBuild,
+  triggerNurtureMilestoneInApp,
   updateActiveIsland,
 } from './game/terrariumEngine';
 import {
@@ -77,10 +89,12 @@ import {
 import { evaluateWeatherCycle } from './game/weatherCycle';
 import type { CameraScaleBand } from './three/cameraFoundation';
 import type { CosmicIslandSummary } from './three/cosmicSystem';
+import type { WorldTouchMeta } from './three/layers/buildLayers';
 import { getTimeInfo } from './three/sky';
 import {
   BiomeId,
   LayerSlot,
+  PrimaryPivotId,
   RelicPosition,
   StackId,
   SubIslandId,
@@ -105,6 +119,7 @@ export default function App() {
   const [previewBiome, setPreviewBiome] = useState<BiomeId | null>(null);
   const [activeOverlay, setActiveOverlay] = useState<ActiveOverlay>('none');
   const [relicMenuOpen, setRelicMenuOpen] = useState<boolean>(false);
+  const [controlsHidden, setControlsHidden] = useState<boolean>(false);
   const [hasOpenedRelicOnce, setHasOpenedRelicOnce] = useState<boolean>(false);
   const [isMovingRelic, setIsMovingRelic] = useState<boolean>(false);
   const [ecologyTab, setEcologyTab] = useState<EcologyTab>('layers');
@@ -205,6 +220,7 @@ export default function App() {
   const handleTapRelic = useCallback(() => {
     const relicId = activeIslandRef.current.startingRelic;
     setHasOpenedRelicOnce(true);
+    setControlsHidden(false);
     if (activeOverlayRef.current !== 'none') {
       setActiveOverlay('none');
       setRelicMenuOpen(true);
@@ -218,6 +234,7 @@ export default function App() {
 
   const handleOpenRelicMenu = useCallback(() => {
     setHasOpenedRelicOnce(true);
+    setControlsHidden(false);
     setRelicMenuOpen(true);
     playRelicTapSound(activeIslandRef.current.startingRelic, true);
   }, []);
@@ -644,6 +661,8 @@ export default function App() {
           setActiveOverlay('none');
         } else if (activeOverlay === 'new_island') {
           closeNewIsland();
+        } else if (controlsHidden) {
+          setControlsHidden(false);
         } else if (relicMenuOpen) {
           setRelicMenuOpen(false);
         } else {
@@ -701,6 +720,7 @@ export default function App() {
     activeOverlay,
     cameraBand,
     closeNewIsland,
+    controlsHidden,
     exitedAtMs,
     handleStepIsland,
     handleTend,
@@ -817,13 +837,23 @@ export default function App() {
     (optionId: string) => {
       const prev = appStateRef.current;
       const now = Date.now();
-      const next = updateActiveIsland(prev, (isle) => selectUniqueMonument(isle, optionId, now));
-      if (next !== prev) {
-        saveTerrariumState(next);
-        setAppState(next);
-      }
+      const next = swapUniqueStructureInApp(prev, optionId, now);
       const opt = getOptionById(optionId);
       const nextIsle = getActiveIsland(next);
+      if (next === prev) {
+        if (nextIsle.unlockedLayer >= 10 && opt && nextIsle.selectedOptions[10] !== optionId) {
+          playBuildPlotSound('limit');
+          emitFeedback({
+            kind: 'steer',
+            icon: 'steer',
+            title: `${opt.title} Locked`,
+            detail: 'Complete Final Nurture on another island with matching focus to unlock swapping',
+          });
+        }
+        return;
+      }
+      saveTerrariumState(next);
+      setAppState(next);
       setFocusSubIslandId((cur) =>
         cur && !nextIsle.grownSubIslands.includes(cur) ? null : cur,
       );
@@ -839,7 +869,7 @@ export default function App() {
             icon: nextIsle.unlockedLayer >= 10 ? 'emerge' : 'steer',
             title:
               nextIsle.unlockedLayer >= 10
-                ? `Unique Landmark · ${opt.title}`
+                ? `Unique Structure · ${opt.title}`
                 : `Queued Layer 10 · ${opt.title}`,
             detail: opt.subtitle,
           },
@@ -849,6 +879,121 @@ export default function App() {
     },
     [emitFeedback],
   );
+
+  const handleChoosePivot = useCallback(
+    (pivotId: PrimaryPivotId, customName?: string) => {
+      const now = Date.now();
+      setNowMs(now);
+      const prev = appStateRef.current;
+      let next = updateActiveIsland(prev, (isle) => choosePrimaryPivot(isle, pivotId, now));
+      if (customName && customName.trim()) {
+        const targetId = getActiveIsland(next).islandId;
+        next = renameIslandInApp(next, targetId, customName);
+      }
+      saveTerrariumState(next);
+      setAppState(next);
+      const pivotDef = getPrimaryPivotDef(pivotId);
+      playEmergeChime(2, true);
+      emitFeedback(
+        {
+          kind: 'biome',
+          icon: 'biome',
+          title: `Focus Chosen · ${pivotDef.name}`,
+          detail: 'Keep meters inside the green bands to double growth',
+        },
+        { kind: 'biome', slot: 1, biomeId: pivotDef.biomeId },
+      );
+    },
+    [emitFeedback],
+  );
+
+  const handleSpotSpecies = useCallback(
+    (speciesId: string) => {
+      const now = Date.now();
+      setNowMs(now);
+      const prev = appStateRef.current;
+      const prevIsle = getActiveIsland(prev);
+      const outcome = logDiscoveredSpecies(prevIsle, speciesId, now);
+      if (!outcome.species) return;
+
+      if (outcome.alreadyLogged) {
+        emitFeedback({
+          kind: 'milestone',
+          icon: 'milestone',
+          title: `Already Spotted · ${outcome.species.name}`,
+          detail: outcome.species.note,
+        });
+        return;
+      }
+
+      if (!outcome.logged) return;
+
+      const next = updateActiveIsland(prev, () => outcome.island);
+      const nextIsle = getActiveIsland(next);
+      saveTerrariumState(next);
+      setAppState(next);
+      playSpeciesSpottedSound();
+
+      const gateAfter = getNurtureGateStatus(nextIsle);
+      if (nextIsle.unlockedLayer > prevIsle.unlockedLayer) {
+        announceMilestoneOrAdvance(
+          prevIsle,
+          nextIsle,
+          prev.archipelagoMilestones,
+          next.archipelagoMilestones,
+        );
+        return;
+      }
+
+      emitFeedback(
+        {
+          kind: 'milestone',
+          icon: 'milestone',
+          title: `Spotted · ${outcome.species.name}`,
+          detail: gateAfter.readyToNurture
+            ? `Tier checklist & ${gateAfter.targetPct}% complete — tap ${gateAfter.ctaLabel}`
+            : outcome.completedTierChecklist
+              ? `Tier checklist complete (${gateAfter.discoveredCount}/${gateAfter.requiredCount}) — grow to ${gateAfter.targetPct}% to Nurture`
+              : `${outcome.species.subLayerLabel} · +${outcome.growthAdded.toFixed(1)}% growth`,
+        },
+        { kind: 'milestone', slot: outcome.species.layerSlot },
+      );
+    },
+    [announceMilestoneOrAdvance, emitFeedback],
+  );
+
+  const handleTriggerNurtureMilestone = useCallback(() => {
+    const now = Date.now();
+    setNowMs(now);
+    const prev = appStateRef.current;
+    const outcome = triggerNurtureMilestoneInApp(prev, now);
+    if (!outcome.triggered) {
+      playRechargeTapSound();
+      emitFeedback({
+        kind: 'tend',
+        icon: 'steer',
+        title: outcome.title,
+        detail: outcome.detail,
+      });
+      return;
+    }
+
+    const nextIsle = getActiveIsland(outcome.state);
+    saveTerrariumState(outcome.state);
+    setAppState(outcome.state);
+    setPreviewLayer(null);
+    playNurtureAscendSound();
+
+    emitFeedback(
+      {
+        kind: 'emerge',
+        icon: 'emerge',
+        title: outcome.title,
+        detail: outcome.detail,
+      },
+      { kind: 'emerge', slot: nextIsle.unlockedLayer, biomeId: nextIsle.biomeId },
+    );
+  }, [emitFeedback]);
 
   const handleToggleStarryNightFx = useCallback(() => {
     const prev = appStateRef.current;
@@ -957,8 +1102,68 @@ export default function App() {
     [emitFeedback],
   );
 
+  const handleInteractWorldObject = useCallback((meta: WorldTouchMeta) => {
+    let detail = 'Responded softly to your touch';
+    let icon: HudFeedbackCue['icon'] = 'nurture';
+    if (meta.kind === 'tent') {
+      detail = 'Canvas fluttered in a gentle breeze';
+      icon = 'shelter';
+    } else if (meta.kind === 'person') {
+      detail = 'Paused and waved warmly';
+      icon = 'nurture';
+    } else if (meta.kind === 'chimney') {
+      detail = 'Warm hearth smoke curled from the chimney';
+      icon = 'shelter';
+    } else if (meta.kind === 'anvil') {
+      detail = 'Hammer rang and forge smoke drifted up';
+      icon = 'shelter';
+    } else if (meta.kind === 'building') {
+      detail = 'Settled gently with a cozy rustle';
+      icon = 'shelter';
+    } else if (meta.kind === 'campfire') {
+      detail = 'Embers flared and hearth smoke drifted upward';
+      icon = 'shelter';
+    } else if (meta.kind === 'windmill') {
+      detail = 'Canvas sails caught a passing breeze';
+      icon = 'nurture';
+    } else if (meta.kind === 'bell') {
+      detail = 'Soft chime carried gently across the island';
+      icon = 'nurture';
+    } else if (meta.kind === 'water') {
+      detail = 'Calm ripples and glow stirred across the water';
+      icon = 'moisture';
+    } else if (meta.kind === 'temple') {
+      detail = 'Warm sanctuary aura bloomed gently outward';
+      icon = 'nurture';
+    } else if (meta.kind === 'monolith') {
+      detail = 'Ancient stone carvings shimmered softly';
+      icon = 'soil';
+    }
+
+    setHudCue((cur) => {
+      if (cur && (cur.kind === 'emerge' || cur.kind === 'milestone')) {
+        return cur;
+      }
+      const seq = ++cueSeqRef.current;
+      if (cueTimerRef.current !== null) {
+        window.clearTimeout(cueTimerRef.current);
+      }
+      cueTimerRef.current = window.setTimeout(() => {
+        setHudCue((latest) => (latest && latest.seq === seq ? null : latest));
+      }, 2200);
+      return {
+        seq,
+        kind: 'steer',
+        icon,
+        title: meta.label,
+        detail,
+      };
+    });
+  }, []);
+
   const handleCreateIsland = useCallback(
     (params: {
+      primaryPivotId?: PrimaryPivotId;
       stackId: StackId;
       preferredBiome: BiomeId | null;
       foundationId?: string;
@@ -966,7 +1171,7 @@ export default function App() {
     }) => {
       const now = Date.now();
       setAppState((prev) => {
-        const next = startNewIslandInApp(prev, params, now);
+        const next = startNewIslandInApp(prev, { ...params, pivotChosen: true }, now);
         saveTerrariumState(next);
         return next;
       });
@@ -978,16 +1183,17 @@ export default function App() {
       setRelicMenuOpen(false);
       playEmergeChime(1, false);
       const foundationTitle = getOptionById(params.foundationId)?.title;
+      const pivotTitle = params.primaryPivotId
+        ? getPrimaryPivotDef(params.primaryPivotId).name
+        : params.preferredBiome
+          ? BIOME_DEFS[params.preferredBiome].name
+          : 'Natural emergence';
       emitFeedback(
         {
           kind: 'steer',
-          icon: 'steer',
+          icon: 'biome',
           title: 'New Island Started',
-          detail: params.preferredBiome
-            ? `${BIOME_DEFS[params.preferredBiome].name}${foundationTitle ? ` · ${foundationTitle}` : ''}`
-            : foundationTitle
-              ? `${foundationTitle} · Natural emergence`
-              : 'Natural biome emergence',
+          detail: foundationTitle ? `${pivotTitle} · ${foundationTitle}` : pivotTitle,
         },
         { kind: 'emerge', slot: 1 },
       );
@@ -1275,6 +1481,13 @@ export default function App() {
     timeInfo.nightAmount > 0.42 ||
     activeWeather === 'rain' ||
     activeWeather === 'ash_wind';
+
+  useEffect(() => {
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) {
+      meta.setAttribute('content', isDarkSky ? '#0f172a' : '#dff0fa');
+    }
+  }, [isDarkSky]);
   const gateStatus = getLayerGateStatus(activeIsland, nowMs);
   const vitalityFactor = getVitalityFactor(activeIsland, nowMs, appState.archipelagoMilestones);
   const unlockedPerks = getUnlockedPerks(appState.archipelagoMilestones);
@@ -1362,6 +1575,15 @@ export default function App() {
       ? focusSubIslandId
       : null;
 
+  const displayPrimaryPivotId: PrimaryPivotId =
+    previewBiome ?? activeIsland.primaryPivotId ?? activeIsland.biomeId ?? 'temperate_grove';
+  const displayGrowthPct =
+    previewLayer !== null ? LAYER_THRESHOLDS[previewLayer - 1] : getIslandGrowthPct(activeIsland);
+  const displayPrimalSettlementActive =
+    previewLayer !== null
+      ? previewLayer >= 7 && previewLayer < 9 && displayGrowthPct >= PRIMAL_SETTLEMENT_GROWTH_PCT
+      : isPrimalSettlementActive(activeIsland);
+
   return (
     <main className="relative w-full h-full overflow-hidden bg-slate-200">
       {exitedAtMs !== null ? (
@@ -1386,6 +1608,9 @@ export default function App() {
             revealedExcavationIds={activeIsland.excavationState?.revealedIds ?? []}
             focusSubIslandId={effectiveFocusSubIslandId}
             biomeId={displayBiomeId}
+            primaryPivotId={displayPrimaryPivotId}
+            growthPct={displayGrowthPct}
+            primalSettlementActive={displayPrimalSettlementActive}
             weather={activeWeather}
             overrideWeather={overrideWeather}
             conditions={activeIsland.conditions}
@@ -1410,6 +1635,8 @@ export default function App() {
             onTapObservatory={handleToggleStarryNightFx}
             onFocusObservatorySatellite={handleFocusObservatorySatellite}
             onInteractSubIsland={handleInteractSubIsland}
+            onInteractWorldObject={handleInteractWorldObject}
+            onSpotSpecies={handleSpotSpecies}
             onSwitchIslandFromCosmos={handleSwitchIsland}
             onCameraBandChange={setCameraBand}
           />
@@ -1423,8 +1650,12 @@ export default function App() {
             archipelagoMilestones={appState.archipelagoMilestones}
             gateStatus={gateStatus}
             nowMs={nowMs}
-            hasOpenModal={activeOverlay !== 'none' && activeOverlay !== 'preview'}
+            hasOpenModal={
+              (activeOverlay !== 'none' && activeOverlay !== 'preview') || !activeIsland.pivotChosen
+            }
             relicMenuOpen={relicMenuOpen}
+            controlsHidden={controlsHidden}
+            onToggleControlsHidden={() => setControlsHidden((v) => !v)}
             movingRelic={isMovingRelic}
             showRelicHint={!hasOpenedRelicOnce && !relicMenuOpen && activeOverlay === 'none'}
             onOpenRelicMenu={handleOpenRelicMenu}
@@ -1452,6 +1683,7 @@ export default function App() {
             hudCue={hudCue}
             reducedMotion={reducedMotion}
             onTend={handleTend}
+            onTriggerNurtureMilestone={handleTriggerNurtureMilestone}
             onChooseBranch={handleChooseBranch}
             onToggleStarryNightFx={handleToggleStarryNightFx}
             onOpenEcology={openEcology}
@@ -1478,6 +1710,13 @@ export default function App() {
             soundMuted={soundMuted}
             onToggleSoundMuted={handleToggleSoundMuted}
           />
+          <PivotOnboardingModal
+            open={!activeIsland.pivotChosen}
+            isDarkSky={isDarkSky}
+            islandName={activeIsland.islandName}
+            initialPivotId={activeIsland.primaryPivotId ?? 'temperate_grove'}
+            onConfirm={handleChoosePivot}
+          />
           <EcologyDrawer
             open={ecologyOpen}
             activeTab={ecologyTab}
@@ -1486,6 +1725,7 @@ export default function App() {
             island={activeIsland}
             allIslands={appState.islands}
             archipelagoMilestones={appState.archipelagoMilestones}
+            unlockedUniqueStructures={appState.unlockedUniqueStructures ?? []}
             nowMs={nowMs}
             overrideHours={overrideHours}
             focusSubIslandId={effectiveFocusSubIslandId}
@@ -1497,6 +1737,8 @@ export default function App() {
             onToggleVillageBuild={handleToggleVillageBuild}
             onApplySettlementPreset={handleApplySettlementPreset}
             onSelectUniqueMonument={handleSelectUniqueMonument}
+            onSpotSpecies={handleSpotSpecies}
+            onTriggerNurtureMilestone={handleTriggerNurtureMilestone}
             onToggleStarryNightFx={handleToggleStarryNightFx}
             onToggleSubIsland={handleToggleSubIsland}
             onFocusSubIsland={setFocusSubIslandId}
@@ -1513,6 +1755,7 @@ export default function App() {
             islandCount={appState.islands.length}
             existingNames={appState.islands.map((i) => i.islandName)}
             unlockedPerks={unlockedPerks}
+            unlockedUniqueStructures={appState.unlockedUniqueStructures ?? []}
             onCreate={(params) => {
               handleCreateIsland(params);
               setActiveOverlay('none');

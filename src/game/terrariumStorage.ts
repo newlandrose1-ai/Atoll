@@ -5,6 +5,8 @@ import {
   getOptionById,
   MILESTONE_CATALOG,
   MOSS_LIBRARY_BONUS_SLOTS,
+  PRIMARY_PIVOT_CATALOG,
+  SPECIES_CATALOG,
   STARTING_RELIC_CATALOG,
   SUB_ISLAND_CATALOG,
   SUB_ISLAND_UNLOCK_MS,
@@ -20,12 +22,15 @@ import {
   createInitialAppState,
   createIsland,
   MAX_TEND_CHARGES,
+  mergeUnlockedUniqueStructures,
 } from './terrariumEngine';
 import {
   BiomeId,
   ConditionSnapshot,
   IslandExcavationState,
   LayerSlot,
+  NurtureStage,
+  PrimaryPivotId,
   StackId,
   StartingRelicId,
   SubIslandId,
@@ -157,6 +162,46 @@ const VALID_SUB_ISLANDS = new Set<SubIslandId>(
 const VALID_STARTING_RELICS = new Set<StartingRelicId>(
   STARTING_RELIC_CATALOG.map((r) => r.id),
 );
+
+const VALID_SPECIES_IDS = new Set(SPECIES_CATALOG.map((s) => s.id));
+
+function sanitizePrimaryPivotId(
+  rawPivot: unknown,
+  biomeId: BiomeId | null,
+  preferredBiome: BiomeId | null,
+): PrimaryPivotId {
+  if (typeof rawPivot === 'string' && PRIMARY_PIVOT_CATALOG.some((p) => p.id === rawPivot)) {
+    return rawPivot as PrimaryPivotId;
+  }
+  return biomeId ?? preferredBiome ?? 'temperate_grove';
+}
+
+function sanitizeDiscoveredSpecies(
+  raw: unknown,
+  primaryPivotId: PrimaryPivotId,
+  nurtureStage: NurtureStage,
+): string[] {
+  const out: string[] = [];
+  if (Array.isArray(raw)) {
+    for (let i = 0; i < raw.length; i++) {
+      const id = raw[i];
+      if (typeof id === 'string' && VALID_SPECIES_IDS.has(id) && !out.includes(id)) {
+        out.push(id);
+      }
+    }
+    return out;
+  }
+  // Backfill earlier-tier species for migrated legacy saves so they aren't locked behind already-passed gates
+  if (nurtureStage >= 1) {
+    for (const sp of SPECIES_CATALOG) {
+      if (!sp.pivotIds.includes(primaryPivotId)) continue;
+      if (sp.tier <= nurtureStage && !out.includes(sp.id)) {
+        out.push(sp.id);
+      }
+    }
+  }
+  return out;
+}
 
 function sanitizeStartingRelic(rawRelic: unknown, seed: number): StartingRelicId {
   if (typeof rawRelic === 'string' && VALID_STARTING_RELICS.has(rawRelic as StartingRelicId)) {
@@ -321,6 +366,41 @@ function sanitizeIsland(
     selectedOptions[10],
   );
 
+  const rawNurtureStage = (raw as { nurtureStage?: unknown }).nurtureStage;
+  const nurtureStage: NurtureStage =
+    rawNurtureStage === 0 || rawNurtureStage === 1 || rawNurtureStage === 2 || rawNurtureStage === 3
+      ? rawNurtureStage
+      : unlockedLayer >= 10
+        ? 3
+        : unlockedLayer >= 9
+          ? 2
+          : unlockedLayer >= 7
+            ? 1
+            : 0;
+
+  const primaryPivotId = sanitizePrimaryPivotId(
+    (raw as { primaryPivotId?: unknown }).primaryPivotId,
+    biomeId,
+    preferredBiome,
+  );
+  const rawPivotChosen = (raw as { pivotChosen?: unknown }).pivotChosen;
+  const pivotChosen = typeof rawPivotChosen === 'boolean' ? rawPivotChosen : true;
+
+  const rawGp =
+    typeof raw.growthPoints === 'number' && Number.isFinite(raw.growthPoints) && raw.growthPoints >= 0
+      ? raw.growthPoints
+      : fallback.growthPoints;
+  const migratedGrowthPoints =
+    typeof rawNurtureStage !== 'number' && rawGp > 100
+      ? Math.min(100, Math.round(((rawGp / 108) * 100) * 100) / 100)
+      : Math.min(100, rawGp);
+
+  const discoveredSpecies = sanitizeDiscoveredSpecies(
+    (raw as { discoveredSpecies?: unknown }).discoveredSpecies,
+    primaryPivotId,
+    nurtureStage,
+  );
+
   return {
     islandId: typeof raw.islandId === 'string' && raw.islandId ? raw.islandId : fallback.islandId,
     islandName:
@@ -331,13 +411,14 @@ function sanitizeIsland(
     startingRelic: sanitizeStartingRelic(raw.startingRelic, seed),
     relicPosition,
     stackId,
+    primaryPivotId,
+    pivotChosen,
     preferredBiome,
     biomeId,
     unlockedLayer,
-    growthPoints:
-      typeof raw.growthPoints === 'number' && raw.growthPoints >= 0
-        ? raw.growthPoints
-        : fallback.growthPoints,
+    nurtureStage,
+    growthPoints: migratedGrowthPoints,
+    discoveredSpecies,
     tendCharges,
     lastTendChargeAt:
       typeof raw.lastTendChargeAt === 'number' ? raw.lastTendChargeAt : nowMs,
@@ -385,6 +466,16 @@ export function loadTerrariumState(nowMs: number = Date.now()): TerrariumAppStat
     const archipelagoSet = new Set<string>(sanitizeMilestones(parsed.archipelagoMilestones));
     islands.forEach((isle) => isle.discoveredMilestones.forEach((m) => archipelagoSet.add(m)));
 
+    const rawUnlockedStructures = Array.isArray(parsed.unlockedUniqueStructures)
+      ? parsed.unlockedUniqueStructures.filter(
+          (id): id is string => typeof id === 'string' && Boolean(getOptionById(id)),
+        )
+      : [];
+    const unlockedUniqueStructures = mergeUnlockedUniqueStructures(
+      rawUnlockedStructures,
+      islands,
+    );
+
     const activeIslandId =
       typeof parsed.activeIslandId === 'string' &&
       islands.some((i) => i.islandId === parsed.activeIslandId)
@@ -394,6 +485,7 @@ export function loadTerrariumState(nowMs: number = Date.now()): TerrariumAppStat
     const restored: TerrariumAppState = {
       activeIslandId,
       archipelagoMilestones: Array.from(archipelagoSet),
+      unlockedUniqueStructures,
       islands,
     };
     const advanced = advanceAppState(restored, nowMs);

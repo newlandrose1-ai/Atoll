@@ -4,14 +4,20 @@ import {
   EXCAVATION_INITIAL_DELAY_MS,
   EXCAVATION_REVEAL_INTERVAL_MS,
   EXCAVATION_TREASURE_CATALOG,
+  getActiveSpeciesForIsland,
   getBiomeDroughtThreshold,
   getCompatibleOptionsForSlot,
+  getCurrentNurtureTierTarget,
   getDefaultVillageBuilds,
   getMaxSubIslands,
   getMoonTideInfo,
   getOptionById,
+  getPrimaryPivotDef,
+  getRequiredTierSpecies,
+  getSubLayerSummaryLabel,
   getVillageBuildLimit,
   inferBiomeFromConditions,
+  isSpeciesActiveOnIsland,
   LAYER_CATALOG,
   LAYER_SLOTS,
   LAYER_THRESHOLDS,
@@ -19,8 +25,11 @@ import {
   MILESTONE_CATALOG,
   MIN_LAYER,
   MOSS_LIBRARY_BONUS_SLOTS,
+  NURTURE_MILESTONE_PCTS,
   pickRandomStartingRelic,
+  PRIMAL_SETTLEMENT_GROWTH_PCT,
   resolveOptionForSlot,
+  SPECIES_CATALOG,
   STACK_DEFS,
   SUB_ISLAND_CATALOG,
   SUB_ISLAND_UNLOCK_MS,
@@ -45,6 +54,12 @@ import {
   LayerOptionDef,
   LayerSlot,
   MilestoneDef,
+  NurtureGateStatus,
+  NurtureStage,
+  OptimalBand,
+  PrimaryPivotId,
+  PrimaryPivotOptimalBands,
+  SpeciesDef,
   StabilityPhase,
   StackId,
   StartingRelicId,
@@ -272,6 +287,111 @@ export function nextThresholdForLayer(layer: LayerSlot): number | null {
   return LAYER_THRESHOLDS[layer];
 }
 
+export function getPivotOptimalBands(
+  island: Pick<TerrariumIslandState, 'primaryPivotId' | 'biomeId' | 'preferredBiome'>,
+): PrimaryPivotOptimalBands {
+  const pivotId = island.primaryPivotId ?? island.biomeId ?? island.preferredBiome ?? 'temperate_grove';
+  return getPrimaryPivotDef(pivotId).optimalBands;
+}
+
+export function isValueInOptimalBand(value: number, band: OptimalBand): boolean {
+  const rounded = Math.round(value);
+  return rounded >= band.min && rounded <= band.max;
+}
+
+export function getMaxGrowthForStage(stage: NurtureStage): number {
+  if (stage === 0) return 33;
+  if (stage === 1) return 66;
+  return 100;
+}
+
+export function isPrimalSettlementActive(island: TerrariumIslandState): boolean {
+  return (
+    island.nurtureStage >= 1 &&
+    island.nurtureStage < 2 &&
+    island.unlockedLayer >= 7 &&
+    island.unlockedLayer < 9 &&
+    island.growthPoints >= PRIMAL_SETTLEMENT_GROWTH_PCT
+  );
+}
+
+export function getIslandGrowthPct(island: TerrariumIslandState): number {
+  return Math.max(0, Math.min(100, Math.round(island.growthPoints)));
+}
+
+export function getNurtureGateStatus(island: TerrariumIslandState): NurtureGateStatus {
+  const stage = island.nurtureStage ?? 0;
+  const pivotId = island.primaryPivotId ?? island.biomeId ?? island.preferredBiome ?? 'temperate_grove';
+  const currentPct = getIslandGrowthPct(island);
+
+  if (stage >= 3 || island.unlockedLayer >= MAX_LAYER) {
+    const activeAll = getActiveSpeciesForIsland(pivotId, island.unlockedLayer, island.growthPoints);
+    const loggedCount = activeAll.filter((s) => island.discoveredSpecies?.includes(s.id)).length;
+    return {
+      stage: 3,
+      targetPct: null,
+      currentPct: 100,
+      thresholdMet: true,
+      checklistComplete: true,
+      discoveredCount: loggedCount,
+      requiredCount: activeAll.length,
+      remainingCount: 0,
+      readyToNurture: false,
+      ctaLabel: 'Unique Structure Awakened',
+      hintText: 'All tiers complete · Swap unique structures anytime',
+    };
+  }
+
+  const activeStage = (stage >= 3 ? 2 : stage) as 0 | 1 | 2;
+  const targetPct = NURTURE_MILESTONE_PCTS[activeStage];
+  const tierNum = (activeStage + 1) as 1 | 2 | 3;
+  const requiredSpecies = getRequiredTierSpecies(pivotId, tierNum);
+  const discoveredSet = new Set(island.discoveredSpecies ?? []);
+  const discoveredCount = requiredSpecies.filter((s) => discoveredSet.has(s.id)).length;
+  const requiredCount = requiredSpecies.length;
+  const remainingCount = Math.max(0, requiredCount - discoveredCount);
+  const thresholdMet = island.growthPoints + 1e-6 >= targetPct;
+  const checklistComplete = remainingCount === 0;
+  const readyToNurture = thresholdMet && checklistComplete;
+
+  const ctaLabel =
+    stage === 0
+      ? 'Nurture · Tier 2'
+      : stage === 1
+        ? 'Nurture · Tier 3'
+        : 'Final Nurture';
+
+  let hintText = '';
+  if (readyToNurture) {
+    hintText =
+      stage === 0
+        ? '33% & Tier 1 Notebook complete — awaken Tier 2 animals & primal villagers'
+        : stage === 1
+          ? '66% & Tier 2 Notebook complete — awaken Tier 3 structures & buildings'
+          : '100% & Tier 3 Notebook complete — awaken Unique Village Structure';
+  } else if (checklistComplete && !thresholdMet) {
+    hintText = `Checklist ready (${discoveredCount}/${requiredCount}) · Grow to ${targetPct}% for ${ctaLabel}`;
+  } else if (thresholdMet && !checklistComplete) {
+    hintText = `Held at ${targetPct}% · Log ${remainingCount} more ${remainingCount === 1 ? 'species' : 'species'} in Notebook`;
+  } else {
+    hintText = `${getSubLayerSummaryLabel(stage, island.unlockedLayer, island.growthPoints)} · Next gate ${targetPct}%`;
+  }
+
+  return {
+    stage,
+    targetPct,
+    currentPct,
+    thresholdMet,
+    checklistComplete,
+    discoveredCount,
+    requiredCount,
+    remainingCount,
+    readyToNurture,
+    ctaLabel,
+    hintText,
+  };
+}
+
 export function getAmbientTargets(
   biomeId: BiomeId | null,
   villageBuilds: readonly VillageBuildId[] = [],
@@ -466,26 +586,35 @@ export function computeGrowthRatePerMinute(
   unlockedLayer: LayerSlot = 1,
   villageBuilds: readonly VillageBuildId[] = [],
   selectedOptions?: Partial<Record<LayerSlot, string>>,
+  primaryPivotId?: PrimaryPivotId,
 ): number {
+  const pivotDef = getPrimaryPivotDef(primaryPivotId ?? biomeId ?? 'temperate_grove');
+  const bands = pivotDef.optimalBands;
   const targets = getAmbientTargets(
-    biomeId,
+    biomeId ?? pivotDef.biomeId,
     villageBuilds,
     unlockedLayer,
     Date.now(),
     null,
     selectedOptions,
   );
-  const mFit = 1 - Math.min(1, Math.abs(conditions.moisture - targets.moisture) / 62);
-  const sFit = 1 - Math.min(1, Math.abs(conditions.shelter - targets.shelter) / 62);
-  const fFit = 0.42 + 0.58 * (conditions.fertility / 100);
+  const mFit = 1 - Math.min(1, Math.abs(conditions.moisture - targets.moisture) / 58);
+  const sFit = 1 - Math.min(1, Math.abs(conditions.shelter - targets.shelter) / 58);
+  const fFit = 0.44 + 0.56 * (conditions.fertility / 100);
+  const inBandCount =
+    (isValueInOptimalBand(conditions.moisture, bands.moisture) ? 1 : 0) +
+    (isValueInOptimalBand(conditions.shelter, bands.shelter) ? 1 : 0) +
+    (isValueInOptimalBand(conditions.fertility, bands.fertility) ? 1 : 0);
+  const bandMult = 1 + inBandCount * 0.1;
+
   const alignment = computeConditionPreferenceAlignment(conditions, selectedOptions);
-  const alignmentWeight = alignment.count > 0 ? 0.14 : 0;
+  const alignmentWeight = alignment.count > 0 ? 0.12 : 0;
   const synergy =
     (mFit * 0.35 + sFit * 0.33 + fFit * 0.32) * (1 - alignmentWeight) +
     alignment.fit01 * alignmentWeight;
-  const baseRate = Math.max(0.24, 0.32 + synergy * 1.18);
+  const baseRate = Math.max(0.45, 0.58 + synergy * 1.45);
   const stackMult = STACK_DEFS[stackId].growthMultiplier;
-  const recoveryMult = recoveryActive ? (stackId === 'wildfire' ? 1.16 : 0.88) : 1.0;
+  const recoveryMult = recoveryActive ? (stackId === 'wildfire' ? 1.14 : 0.9) : 1.0;
 
   let perkMult = 1.0;
   if (unlockedLayer < 3 && hasPerk(archipelagoMilestones, 'perk_swift_awakening')) {
@@ -496,9 +625,11 @@ export function computeGrowthRatePerMinute(
   }
 
   const harmonyMult =
-    !recoveryActive && mFit >= 0.72 && sFit >= 0.72 && conditions.fertility >= 68
-      ? 1.15
-      : 1.0;
+    !recoveryActive && inBandCount === 3
+      ? 1.18
+      : !recoveryActive && mFit >= 0.72 && sFit >= 0.72 && conditions.fertility >= 68
+        ? 1.12
+        : 1.0;
   const alignmentMult =
     !recoveryActive && alignment.count >= 2 && alignment.fit01 >= 0.74 ? 1.08 : 1.0;
   const villageMult =
@@ -509,6 +640,7 @@ export function computeGrowthRatePerMinute(
   return (
     Math.round(
       baseRate *
+        bandMult *
         stackMult *
         recoveryMult *
         perkMult *
@@ -627,13 +759,11 @@ function createBiomePressure(
   };
 }
 
-/**
- * Computes threshold-gated succession requirements for the island's next developing layer.
- */
 export function getLayerGateStatus(
   island: TerrariumIslandState,
-  nowMs: number = Date.now(),
+  _nowMs: number = Date.now(),
 ): LayerGateStatus {
+  const nurtureGate = getNurtureGateStatus(island);
   if (island.unlockedLayer >= MAX_LAYER) {
     return {
       nextSlot: null,
@@ -649,450 +779,56 @@ export function getLayerGateStatus(
   const nextSlot = (island.unlockedLayer + 1) as LayerSlot;
   const thresholdPoints = LAYER_THRESHOLDS[nextSlot - 1];
   const growthReady = island.growthPoints >= thresholdPoints;
-  const { moisture, shelter, fertility } = island.conditions;
-  const effectiveBiome = getEffectiveBiome(island);
-  const health = getIslandHealthSummary(island, nowMs);
-  const recovered = island.recoveryUntilMs === null || nowMs >= island.recoveryUntilMs;
-  const noDrought = island.weather !== 'drought';
 
-  const mPct = Math.round(moisture);
-  const sPct = Math.round(shelter);
-  const fPct = Math.round(fertility);
-  const ambient = getAmbientTargets(
-    effectiveBiome,
-    island.villageBuilds,
-    island.unlockedLayer,
-    nowMs,
-    null,
-    island.selectedOptions,
-  );
-  // Pick the most helpful tend action when a composite health requirement isn't yet met
-  const weakestStatForHealth: TendAction = (() => {
-    const mGap = ambient.moisture - moisture;
-    const sGap = ambient.shelter - shelter;
-    const fGap = Math.max(0, 72 - fertility);
-    if (fGap >= mGap && fGap >= sGap && fGap > 4) return 'soil';
-    if (sGap >= mGap && sGap > 4) return 'shelter';
-    if (mGap > 4) return 'moisture';
-    return fertility <= shelter && fertility <= moisture ? 'soil' : shelter <= moisture ? 'shelter' : 'moisture';
-  })();
+  // Tier Nurture Gates at 33% (before Layer 7 / Tier 2), 66% (before Layer 9 / Tier 3), and 100% (before Layer 10 / Unique Structure)
+  const isTierNurtureBoundary =
+    (nextSlot === 7 && island.nurtureStage < 1) ||
+    (nextSlot === 9 && island.nurtureStage < 2) ||
+    (nextSlot === 10 && island.nurtureStage < 3);
 
   const requirements: GateRequirementItem[] = [];
-
-  if (nextSlot === 2) {
+  if (isTierNurtureBoundary) {
     requirements.push(
       {
-        id: 'l2_m',
-        label: 'Moisture ≥ 34%',
-        met: moisture >= 34,
-        stat: 'moisture',
-        currentValue: `${mPct}%`,
-        tendHint: moisture < 34 ? 'moisture' : undefined,
-      },
-      {
-        id: 'l2_f',
-        label: 'Fertility ≥ 44%',
-        met: fertility >= 44,
-        stat: 'fertility',
-        currentValue: `${fPct}%`,
-        tendHint: fertility < 44 ? 'soil' : undefined,
-      },
-    );
-  } else if (nextSlot === 3) {
-    const targetBiome = island.preferredBiome ?? effectiveBiome;
-    if (targetBiome === 'coastal_marsh') {
-      requirements.push({
-        id: 'l3_cm',
-        label: 'Moisture ≥ 64%',
-        met: moisture >= 64,
-        stat: 'moisture',
-        currentValue: `${mPct}%`,
-        tendHint: moisture < 64 ? 'moisture' : undefined,
-      });
-    } else if (targetBiome === 'volcanic_ashland') {
-      requirements.push(
-        {
-          id: 'l3_va_f',
-          label: 'Fertility ≥ 56%',
-          met: fertility >= 56,
-          stat: 'fertility',
-          currentValue: `${fPct}%`,
-          tendHint: fertility < 56 ? 'soil' : undefined,
-        },
-        {
-          id: 'l3_va_m',
-          label: 'Moisture ≤ 58%',
-          met: moisture <= 58,
-          stat: 'moisture',
-          currentValue: `${mPct}%`,
-          tendHint: moisture > 58 ? 'nurture' : undefined,
-        },
-      );
-    } else if (targetBiome === 'dry_steppe') {
-      requirements.push(
-        {
-          id: 'l3_ds_m',
-          label: 'Moisture ≤ 48%',
-          met: moisture <= 48,
-          stat: 'moisture',
-          currentValue: `${mPct}%`,
-          tendHint: moisture > 48 ? 'nurture' : undefined,
-        },
-        {
-          id: 'l3_ds_s',
-          label: 'Shelter ≥ 36%',
-          met: shelter >= 36,
-          stat: 'shelter',
-          currentValue: `${sPct}%`,
-          tendHint: shelter < 36 ? 'shelter' : undefined,
-        },
-      );
-    } else if (targetBiome === 'fungal_hollow') {
-      requirements.push(
-        {
-          id: 'l3_fh_s',
-          label: 'Shelter ≥ 62%',
-          met: shelter >= 62,
-          stat: 'shelter',
-          currentValue: `${sPct}%`,
-          tendHint: shelter < 62 ? 'shelter' : undefined,
-        },
-        {
-          id: 'l3_fh_m',
-          label: 'Moisture ≥ 58%',
-          met: moisture >= 58,
-          stat: 'moisture',
-          currentValue: `${mPct}%`,
-          tendHint: moisture < 58 ? 'moisture' : undefined,
-        },
-      );
-    } else {
-      requirements.push(
-        {
-          id: 'l3_tg_m',
-          label: 'Moisture ≥ 48%',
-          met: moisture >= 48,
-          stat: 'moisture',
-          currentValue: `${mPct}%`,
-          tendHint: moisture < 48 ? 'moisture' : undefined,
-        },
-        {
-          id: 'l3_tg_s',
-          label: 'Shelter ≥ 48%',
-          met: shelter >= 48,
-          stat: 'shelter',
-          currentValue: `${sPct}%`,
-          tendHint: shelter < 48 ? 'shelter' : undefined,
-        },
-      );
-    }
-  } else if (nextSlot === 4) {
-    requirements.push({
-      id: 'l4_nodry',
-      label: 'No active drought',
-      met: noDrought,
-      stat: 'moisture',
-      currentValue: noDrought ? 'Clear' : 'Drought',
-      tendHint: !noDrought ? 'moisture' : undefined,
-    });
-    if (effectiveBiome === 'dry_steppe') {
-      requirements.push(
-        {
-          id: 'l4_ds_m',
-          label: 'Moisture 24–56%',
-          met: moisture >= 24 && moisture <= 56,
-          stat: 'moisture',
-          currentValue: `${mPct}%`,
-          tendHint: moisture < 24 ? 'moisture' : moisture > 56 ? 'nurture' : undefined,
-        },
-        {
-          id: 'l4_ds_f',
-          label: 'Fertility ≥ 40%',
-          met: fertility >= 40,
-          stat: 'fertility',
-          currentValue: `${fPct}%`,
-          tendHint: fertility < 40 ? 'soil' : undefined,
-        },
-      );
-    } else if (effectiveBiome === 'coastal_marsh') {
-      requirements.push(
-        {
-          id: 'l4_cm_m',
-          label: 'Moisture ≥ 62%',
-          met: moisture >= 62,
-          stat: 'moisture',
-          currentValue: `${mPct}%`,
-          tendHint: moisture < 62 ? 'moisture' : undefined,
-        },
-        {
-          id: 'l4_cm_s',
-          label: 'Shelter ≥ 40%',
-          met: shelter >= 40,
-          stat: 'shelter',
-          currentValue: `${sPct}%`,
-          tendHint: shelter < 40 ? 'shelter' : undefined,
-        },
-      );
-    } else if (effectiveBiome === 'volcanic_ashland') {
-      requirements.push(
-        {
-          id: 'l4_va_f',
-          label: 'Fertility ≥ 56%',
-          met: fertility >= 56,
-          stat: 'fertility',
-          currentValue: `${fPct}%`,
-          tendHint: fertility < 56 ? 'soil' : undefined,
-        },
-        {
-          id: 'l4_va_m',
-          label: 'Moisture ≥ 28%',
-          met: moisture >= 28,
-          stat: 'moisture',
-          currentValue: `${mPct}%`,
-          tendHint: moisture < 28 ? 'moisture' : undefined,
-        },
-      );
-    } else if (effectiveBiome === 'fungal_hollow') {
-      requirements.push(
-        {
-          id: 'l4_fh_s',
-          label: 'Shelter ≥ 60%',
-          met: shelter >= 60,
-          stat: 'shelter',
-          currentValue: `${sPct}%`,
-          tendHint: shelter < 60 ? 'shelter' : undefined,
-        },
-        {
-          id: 'l4_fh_m',
-          label: 'Moisture ≥ 56%',
-          met: moisture >= 56,
-          stat: 'moisture',
-          currentValue: `${mPct}%`,
-          tendHint: moisture < 56 ? 'moisture' : undefined,
-        },
-      );
-    } else {
-      requirements.push(
-        {
-          id: 'l4_tg_m',
-          label: 'Moisture ≥ 48%',
-          met: moisture >= 48,
-          stat: 'moisture',
-          currentValue: `${mPct}%`,
-          tendHint: moisture < 48 ? 'moisture' : undefined,
-        },
-        {
-          id: 'l4_tg_f',
-          label: 'Fertility ≥ 50%',
-          met: fertility >= 50,
-          stat: 'fertility',
-          currentValue: `${fPct}%`,
-          tendHint: fertility < 50 ? 'soil' : undefined,
-        },
-      );
-    }
-  } else if (nextSlot === 5) {
-    requirements.push({
-      id: 'l5_health',
-      label: 'Flora health ≥ 56%',
-      met: health.score >= 56,
-      stat: 'health',
-      currentValue: `${health.score}%`,
-      tendHint: health.score < 56 ? weakestStatForHealth : undefined,
-    });
-    if (effectiveBiome === 'coastal_marsh') {
-      requirements.push({
-        id: 'l5_m',
-        label: 'Moisture ≥ 64%',
-        met: moisture >= 64,
-        stat: 'moisture',
-        currentValue: `${mPct}%`,
-        tendHint: moisture < 64 ? 'moisture' : undefined,
-      });
-    } else if (effectiveBiome === 'dry_steppe') {
-      requirements.push({
-        id: 'l5_m',
-        label: 'Moisture 24–56%',
-        met: moisture >= 24 && moisture <= 56,
-        stat: 'moisture',
-        currentValue: `${mPct}%`,
-        tendHint: moisture < 24 ? 'moisture' : moisture > 56 ? 'nurture' : undefined,
-      });
-    } else if (effectiveBiome === 'volcanic_ashland') {
-      requirements.push({
-        id: 'l5_m',
-        label: 'Moisture ≥ 30%',
-        met: moisture >= 30,
-        stat: 'moisture',
-        currentValue: `${mPct}%`,
-        tendHint: moisture < 30 ? 'moisture' : undefined,
-      });
-    } else if (effectiveBiome === 'fungal_hollow') {
-      requirements.push({
-        id: 'l5_m',
-        label: 'Moisture ≥ 58%',
-        met: moisture >= 58,
-        stat: 'moisture',
-        currentValue: `${mPct}%`,
-        tendHint: moisture < 58 ? 'moisture' : undefined,
-      });
-    } else {
-      requirements.push({
-        id: 'l5_m',
-        label: 'Moisture ≥ 50%',
-        met: moisture >= 50,
-        stat: 'moisture',
-        currentValue: `${mPct}%`,
-        tendHint: moisture < 50 ? 'moisture' : undefined,
-      });
-    }
-  } else if (nextSlot === 6) {
-    const minShelter =
-      effectiveBiome === 'volcanic_ashland'
-        ? 38
-        : island.stackId === 'wildfire'
-          ? 44
-          : 52;
-    requirements.push(
-      {
-        id: 'l6_health',
-        label: 'Ecosystem health ≥ 62%',
-        met: health.score >= 62,
+        id: 'nurture_pct',
+        label: `Reach ${nurtureGate.targetPct ?? thresholdPoints}% growth`,
+        met: nurtureGate.thresholdMet,
         stat: 'health',
-        currentValue: `${health.score}%`,
-        tendHint: health.score < 62 ? weakestStatForHealth : undefined,
+        currentValue: `${nurtureGate.currentPct}%`,
       },
       {
-        id: 'l6_s',
-        label: `Shelter ≥ ${minShelter}%`,
-        met: shelter >= minShelter,
-        stat: 'shelter',
-        currentValue: `${sPct}%`,
-        tendHint: shelter < minShelter ? 'shelter' : undefined,
-      },
-      {
-        id: 'l6_nodry',
-        label: 'No active drought',
-        met: noDrought,
-        stat: 'moisture',
-        currentValue: noDrought ? 'Clear' : 'Drought',
-        tendHint: !noDrought ? 'moisture' : undefined,
-      },
-    );
-  } else if (nextSlot === 7) {
-    const minFert = effectiveBiome === 'dry_steppe' ? 46 : 54;
-    const minShelt =
-      effectiveBiome === 'volcanic_ashland' || effectiveBiome === 'dry_steppe' ? 44 : 54;
-    requirements.push(
-      {
-        id: 'l7_calm',
-        label: 'Calm weather (no active surge)',
-        met: recovered,
-        stat: 'calm',
-        currentValue: recovered ? 'Calm' : 'Surge',
-        tendHint: !recovered ? 'shelter' : undefined,
-      },
-      {
-        id: 'l7_f',
-        label: `Fertility ≥ ${minFert}%`,
-        met: fertility >= minFert,
-        stat: 'fertility',
-        currentValue: `${fPct}%`,
-        tendHint: fertility < minFert ? 'soil' : undefined,
-      },
-      {
-        id: 'l7_s',
-        label: `Shelter ≥ ${minShelt}%`,
-        met: shelter >= minShelt,
-        stat: 'shelter',
-        currentValue: `${sPct}%`,
-        tendHint: shelter < minShelt ? 'shelter' : undefined,
-      },
-    );
-  } else if (nextSlot === 8) {
-    const minFert = effectiveBiome === 'dry_steppe' ? 48 : 56;
-    requirements.push(
-      {
-        id: 'l8_health',
-        label: 'Ecosystem health ≥ 68%',
-        met: health.score >= 68,
-        stat: 'health',
-        currentValue: `${health.score}%`,
-        tendHint: health.score < 68 ? weakestStatForHealth : undefined,
-      },
-      {
-        id: 'l8_f',
-        label: `Fertility ≥ ${minFert}%`,
-        met: fertility >= minFert,
-        stat: 'fertility',
-        currentValue: `${fPct}%`,
-        tendHint: fertility < minFert ? 'soil' : undefined,
-      },
-    );
-  } else if (nextSlot === 9) {
-    requirements.push(
-      {
-        id: 'l9_health',
-        label: 'Thriving health ≥ 74%',
-        met: health.score >= 74,
-        stat: 'health',
-        currentValue: `${health.score}%`,
-        tendHint: health.score < 74 ? weakestStatForHealth : undefined,
-      },
-      {
-        id: 'l9_calm',
-        label: 'Stable climate',
-        met: noDrought && recovered,
-        stat: 'calm',
-        currentValue: !noDrought ? 'Drought' : !recovered ? 'Surge' : 'Calm',
-        tendHint: !noDrought ? 'moisture' : !recovered ? 'shelter' : undefined,
-      },
-    );
-  } else {
-    requirements.push(
-      {
-        id: 'l10_health',
-        label: 'Thriving health ≥ 78%',
-        met: health.score >= 78,
-        stat: 'health',
-        currentValue: `${health.score}%`,
-        tendHint: health.score < 78 ? weakestStatForHealth : undefined,
-      },
-      {
-        id: 'l10_f',
-        label: 'Fertility ≥ 62%',
-        met: fertility >= 62,
-        stat: 'fertility',
-        currentValue: `${fPct}%`,
-        tendHint: fertility < 62 ? 'soil' : undefined,
-      },
-      {
-        id: 'l10_disc',
-        label: '1+ Field Journal discovery',
-        met: island.discoveredMilestones.length >= 1,
+        id: 'nurture_species',
+        label: `Log ${nurtureGate.requiredCount} active species in Notebook`,
+        met: nurtureGate.checklistComplete,
         stat: 'discovery',
-        currentValue: `${island.discoveredMilestones.length}/3`,
+        currentValue: `${nurtureGate.discoveredCount}/${nurtureGate.requiredCount}`,
+        tendHint: 'nurture',
       },
     );
+    const gateMet = false; // Explicitly unlocked by triggering Nurture button
+    const blockedByThreshold = growthReady && !nurtureGate.checklistComplete;
+    return {
+      nextSlot,
+      thresholdPoints,
+      growthReady,
+      gateMet,
+      blockedByThreshold,
+      requirements,
+      summaryText: nurtureGate.hintText,
+    };
   }
 
-  const gateMet = requirements.every((r) => r.met);
-  const unmet = requirements.filter((r) => !r.met);
-  const blockedByThreshold = growthReady && !gateMet;
-  const summaryText = gateMet
-    ? growthReady
-      ? 'Threshold met — emerging'
-      : 'Habitat ready for emergence'
-    : `Needs ${unmet.map((u) => (u.currentValue ? `${u.label} (${u.currentValue})` : u.label)).join(' & ')}`;
-
+  // Within-tier sub-layers emerge smoothly as percentage advances
   return {
     nextSlot,
     thresholdPoints,
     growthReady,
-    gateMet,
-    blockedByThreshold,
+    gateMet: true,
+    blockedByThreshold: false,
     requirements,
-    summaryText,
+    summaryText: growthReady
+      ? 'Threshold met — emerging'
+      : `Growing toward ${thresholdPoints}% (${LAYER_SLOTS[nextSlot - 1].name})`,
   };
 }
 
@@ -1140,7 +876,7 @@ export function evaluateIslandMilestones(
 
   const hasBonusPerk = hasPerk(appMilestones, 'perk_weather_attunement');
   const growthBonusPer = hasBonusPerk ? 2.0 : 1.0;
-  const maxAllowedGrowth = LAYER_THRESHOLDS[MAX_LAYER - 1] + 24;
+  const maxAllowedGrowth = getMaxGrowthForStage(island.nurtureStage ?? 0);
   const nextGrowth = Math.min(
     maxAllowedGrowth,
     island.growthPoints + newlyDiscovered.length * growthBonusPer,
@@ -1238,6 +974,8 @@ export function getVitalityFactor(
 }
 
 export function createIsland(options?: {
+  primaryPivotId?: PrimaryPivotId;
+  pivotChosen?: boolean;
   stackId?: StackId;
   preferredBiome?: BiomeId | null;
   foundationId?: string;
@@ -1252,8 +990,12 @@ export function createIsland(options?: {
   const nowMs = options?.nowMs ?? Date.now();
   const seed =
     options?.seed ?? Math.floor((nowMs % 100000) + Math.random() * 90000);
-  const stackId: StackId = options?.stackId ?? 'stillwater';
-  const preferredBiome: BiomeId | null = options?.preferredBiome ?? null;
+  const resolvedPivotId: PrimaryPivotId =
+    options?.primaryPivotId ?? options?.preferredBiome ?? 'temperate_grove';
+  const pivotDef = getPrimaryPivotDef(resolvedPivotId);
+  const stackId: StackId = options?.stackId ?? pivotDef.defaultStackId;
+  const preferredBiome: BiomeId | null = options?.preferredBiome ?? pivotDef.biomeId;
+  const pivotChosen = options?.pivotChosen ?? false;
   const startingRelic: StartingRelicId = options?.startingRelic ?? pickRandomStartingRelic();
   const islandName =
     options?.name?.trim() ||
@@ -1264,46 +1006,35 @@ export function createIsland(options?: {
     options?.foundationId &&
     LAYER_CATALOG.find((o) => o.slot === 1 && o.id === options.foundationId);
   const foundation =
-    validFoundation || LAYER_CATALOG.find((o) => o.id === 'foundation_basalt')!;
+    validFoundation ||
+    LAYER_CATALOG.find((o) => o.slot === 1 && o.id === pivotDef.defaultFoundationId) ||
+    LAYER_CATALOG.find((o) => o.id === 'foundation_basalt')!;
 
+  const bands = pivotDef.optimalBands;
   let conditions: ConditionSnapshot = {
-    moisture: 56,
-    shelter: 58,
-    fertility: 54,
+    moisture: Math.round((bands.moisture.min + bands.moisture.max) * 0.5),
+    shelter: Math.round((bands.shelter.min + bands.shelter.max) * 0.5),
+    fertility: Math.round((bands.fertility.min + bands.fertility.max) * 0.5),
   };
-  if (preferredBiome === 'coastal_marsh') {
-    conditions = { moisture: 78, shelter: 50, fertility: 50 };
-  } else if (preferredBiome === 'volcanic_ashland') {
-    conditions = { moisture: 36, shelter: 34, fertility: 66 };
-  } else if (preferredBiome === 'dry_steppe') {
-    conditions = { moisture: 30, shelter: 44, fertility: 40 };
-  } else if (preferredBiome === 'fungal_hollow') {
-    conditions = { moisture: 70, shelter: 78, fertility: 72 };
-  } else if (preferredBiome === 'temperate_grove') {
-    conditions = { moisture: 60, shelter: 64, fertility: 62 };
-  } else if (foundation.id === 'foundation_limestone') {
-    conditions = { moisture: 64, shelter: 58, fertility: 54 };
-  } else if (foundation.id === 'foundation_sandstone') {
-    conditions = { moisture: 44, shelter: 56, fertility: 50 };
-  } else if (foundation.id === 'foundation_basalt') {
-    conditions = { moisture: 54, shelter: 56, fertility: 60 };
-  }
 
   if (hasPerk(perks, 'perk_seeded_resilience')) {
     conditions = {
       ...conditions,
-      fertility: clampStat(conditions.fertility + 6),
+      fertility: clampStat(conditions.fertility + 4),
     };
   }
 
-  const startCharges = hasPerk(perks, 'perk_seeded_resilience')
-    ? MAX_TEND_CHARGES
-    : MAX_TEND_CHARGES - 1;
+  const startCharges = MAX_TEND_CHARGES;
+  const biomeOpt = LAYER_CATALOG.find((o) => o.slot === 3 && o.biomeForkId === pivotDef.biomeId);
 
   return {
     islandId: `isle_${nowMs.toString(36)}_${(seed % 9973).toString(36)}`,
     islandName,
     seed,
+    primaryPivotId: resolvedPivotId,
+    pivotChosen,
+    nurtureStage: 0,
+    discoveredSpecies: [],
     startingRelic,
     relicPosition: { ...DEFAULT_RELIC_POSITION },
     stackId,
@@ -1317,7 +1048,11 @@ export function createIsland(options?: {
     selectedOptions: {
       1: foundation.id,
     },
-    queuedBranchChoices: {},
+    queuedBranchChoices: {
+      2: pivotDef.defaultSoilId,
+      ...(biomeOpt ? { 3: biomeOpt.id } : {}),
+      10: pivotDef.signatureLandmarkId,
+    },
     villageBuilds: [],
     starryNightFx: false,
     maxLayerThrivingMs: 0,
@@ -1340,7 +1075,7 @@ export function createIsland(options?: {
         timestampMs: nowMs,
         slot: 1,
         title: `${foundation.title} Adrift`,
-        detail: `${islandName} rose on ${foundation.title} along the ${STACK_DEFS[stackId].name} route. ${foundation.enablesNote}`,
+        detail: `${islandName} rose on ${foundation.title} (${pivotDef.name}). Tend its meters inside the green bands and log living species as they appear.`,
         kind: 'emerge',
       },
     ],
@@ -1348,7 +1083,64 @@ export function createIsland(options?: {
 }
 
 /**
- * Advances unlocked layers one slot at a time ONLY when both growthPoints and Living Gate thresholds are met.
+ * Lets a player pick or confirm their Primary Pivot cleanly during onboarding (NPE).
+ */
+export function choosePrimaryPivot(
+  island: TerrariumIslandState,
+  pivotId: PrimaryPivotId,
+  nowMs: number = Date.now(),
+): TerrariumIslandState {
+  const pivotDef = getPrimaryPivotDef(pivotId);
+  const bands = pivotDef.optimalBands;
+  const foundationId =
+    island.unlockedLayer <= 1 ? pivotDef.defaultFoundationId : (island.selectedOptions[1] ?? pivotDef.defaultFoundationId);
+  const biomeOpt = LAYER_CATALOG.find((o) => o.slot === 3 && o.biomeForkId === pivotDef.biomeId);
+
+  const nextSelected: Partial<Record<LayerSlot, string>> = {
+    ...island.selectedOptions,
+    1: foundationId,
+  };
+  if (island.unlockedLayer >= 3 && biomeOpt) {
+    nextSelected[3] = biomeOpt.id;
+  }
+
+  const conditions: ConditionSnapshot = {
+    moisture: Math.round((bands.moisture.min + bands.moisture.max) * 0.5),
+    shelter: Math.round((bands.shelter.min + bands.shelter.max) * 0.5),
+    fertility: Math.round((bands.fertility.min + bands.fertility.max) * 0.5),
+  };
+
+  const entry: ChronicleEntry = {
+    id: `pivot_${nowMs}_${pivotId}`,
+    timestampMs: nowMs,
+    slot: island.unlockedLayer,
+    title: `Primary Pivot · ${pivotDef.name}`,
+    detail: `${pivotDef.description} Green optimal bands set for Moisture, Shelter, and Soil.`,
+    kind: 'biome',
+  };
+
+  return {
+    ...island,
+    primaryPivotId: pivotId,
+    pivotChosen: true,
+    stackId: pivotDef.defaultStackId,
+    preferredBiome: pivotDef.biomeId,
+    biomeId: island.unlockedLayer >= 3 ? pivotDef.biomeId : null,
+    selectedOptions: nextSelected,
+    queuedBranchChoices: {
+      ...island.queuedBranchChoices,
+      2: pivotDef.defaultSoilId,
+      ...(biomeOpt ? { 3: biomeOpt.id } : {}),
+      10: pivotDef.signatureLandmarkId,
+    },
+    conditions,
+    weather: deriveWeatherState(conditions, island.biomeId, null, null, nowMs, island.seed, island.weatherClockOffsetMs ?? 0),
+    chronicle: [entry, ...island.chronicle].slice(0, 40),
+  };
+}
+
+/**
+ * Advances unlocked layers smoothly within the current Tier while holding at Tier Nurture boundaries (33% / 66% / 100%).
  */
 function unlockGatedLayers(
   island: TerrariumIslandState,
@@ -1356,22 +1148,25 @@ function unlockGatedLayers(
   bypassGates = false,
 ): TerrariumIslandState {
   let current = island;
+  const maxGrowthForStage = bypassGates ? 100 : getMaxGrowthForStage(current.nurtureStage);
+  if (!bypassGates && current.growthPoints > maxGrowthForStage) {
+    current = { ...current, growthPoints: maxGrowthForStage };
+  }
 
-  while (current.unlockedLayer < MAX_LAYER) {
+  const maxLayerForStage: LayerSlot = bypassGates
+    ? MAX_LAYER
+    : current.nurtureStage === 0
+      ? 6
+      : current.nurtureStage === 1
+        ? 8
+        : current.nurtureStage === 2
+          ? 9
+          : 10;
+
+  while (current.unlockedLayer < maxLayerForStage) {
     const nextSlot = (current.unlockedLayer + 1) as LayerSlot;
     const threshold = LAYER_THRESHOLDS[nextSlot - 1];
-    if (current.growthPoints < threshold) break;
-
-    if (!bypassGates) {
-      const gate = getLayerGateStatus(current, eventTimeMs);
-      if (!gate.gateMet) {
-        // Hold growth at threshold until habitat conditions are met
-        if (current.growthPoints > threshold) {
-          current = { ...current, growthPoints: threshold };
-        }
-        break;
-      }
-    }
+    if (current.growthPoints + 1e-6 < threshold) break;
 
     const nextSelected: Partial<Record<LayerSlot, string>> = { ...current.selectedOptions };
     const nextQueued: Partial<Record<LayerSlot, string>> = { ...current.queuedBranchChoices };
@@ -1379,7 +1174,7 @@ function unlockGatedLayers(
       nextSlot,
       current.stackId,
       current.biomeId,
-      current.preferredBiome,
+      current.preferredBiome ?? getPrimaryPivotDef(current.primaryPivotId).biomeId,
       current.conditions,
       nextSelected,
       current.seed,
@@ -1408,7 +1203,7 @@ function unlockGatedLayers(
         slot: nextSlot,
         title:
           nextSlot === MAX_LAYER
-            ? `Unique Landmark: ${chosen.title}`
+            ? `Unique Structure: ${chosen.title}`
             : `${slotMeta.name}: ${chosen.title}`,
         detail: monumentDetail ?? `${continuityLead}${chosen.ecologyNote} ${chosen.enablesNote}`,
         kind: (nextSlot === 3 ? 'biome' : 'emerge') as ChronicleEntry['kind'],
@@ -1430,10 +1225,21 @@ function unlockGatedLayers(
           }
         : current.excavationState;
 
+    const nextNurtureStage: NurtureStage = bypassGates
+      ? nextSlot >= 10
+        ? 3
+        : nextSlot >= 9
+          ? 2
+          : nextSlot >= 7
+            ? 1
+            : 0
+      : current.nurtureStage;
+
     current = {
       ...current,
       biomeId: nextBiomeId,
       unlockedLayer: nextSlot,
+      nurtureStage: nextNurtureStage,
       selectedOptions: nextSelected,
       queuedBranchChoices: nextQueued,
       villageBuilds: nextVillageBuilds,
@@ -1444,6 +1250,178 @@ function unlockGatedLayers(
   }
 
   return current !== island ? ensureValidRelicPosition(current) : current;
+}
+
+export interface LogSpeciesOutcome {
+  island: TerrariumIslandState;
+  logged: boolean;
+  alreadyLogged: boolean;
+  species: SpeciesDef | null;
+  completedTierChecklist: boolean;
+  growthAdded: number;
+}
+
+/**
+ * Logs an observed species into the island's Notebook at any time once its layer/sub-layer is active.
+ */
+export function logDiscoveredSpecies(
+  island: TerrariumIslandState,
+  speciesId: string,
+  nowMs: number = Date.now(),
+): LogSpeciesOutcome {
+  const species = SPECIES_CATALOG.find((s) => s.id === speciesId) ?? null;
+  if (!species) {
+    return { island, logged: false, alreadyLogged: false, species: null, completedTierChecklist: false, growthAdded: 0 };
+  }
+  const pivotId = island.primaryPivotId ?? island.biomeId ?? island.preferredBiome ?? 'temperate_grove';
+  if (!isSpeciesActiveOnIsland(species, pivotId, island.unlockedLayer, island.growthPoints)) {
+    return { island, logged: false, alreadyLogged: false, species, completedTierChecklist: false, growthAdded: 0 };
+  }
+  const existing = island.discoveredSpecies ?? [];
+  if (existing.includes(species.id)) {
+    return { island, logged: false, alreadyLogged: true, species, completedTierChecklist: false, growthAdded: 0 };
+  }
+
+  const nextDiscovered = [...existing, species.id];
+  const stageCap = getMaxGrowthForStage(island.nurtureStage);
+  const nextGrowth = Math.min(stageCap, Math.round((island.growthPoints + 1.5) * 100) / 100);
+  const growthAdded = Math.max(0, Math.round((nextGrowth - island.growthPoints) * 10) / 10);
+
+  const entry: ChronicleEntry = {
+    id: `spec_${nowMs}_${species.id}`,
+    timestampMs: nowMs,
+    slot: species.layerSlot,
+    title: `Spotted · ${species.name}`,
+    detail: `${species.note} Logged in Notebook (${species.subLayerLabel}).`,
+    kind: 'milestone',
+  };
+
+  let nextIsland: TerrariumIslandState = {
+    ...island,
+    discoveredSpecies: nextDiscovered,
+    growthPoints: nextGrowth,
+    chronicle: [entry, ...island.chronicle].slice(0, 40),
+  };
+
+  nextIsland = unlockGatedLayers(nextIsland, nowMs);
+  const targetTier = getCurrentNurtureTierTarget(nextIsland.nurtureStage);
+  const gateAfter = getNurtureGateStatus(nextIsland);
+  const completedTierChecklist =
+    targetTier !== null &&
+    species.tier === targetTier &&
+    gateAfter.checklistComplete;
+
+  return {
+    island: nextIsland,
+    logged: true,
+    alreadyLogged: false,
+    species,
+    completedTierChecklist,
+    growthAdded,
+  };
+}
+
+export interface NurtureMilestoneOutcome {
+  state: TerrariumAppState;
+  triggered: boolean;
+  stageAwarded: 1 | 2 | 3 | null;
+  awardedUniqueStructureId: string | null;
+  title: string;
+  detail: string;
+}
+
+/**
+ * Triggers the gated 33% / 66% / 100% Nurture milestone once both percentage AND active Notebook checklist are met.
+ */
+export function triggerNurtureMilestoneInApp(
+  state: TerrariumAppState,
+  nowMs: number = Date.now(),
+): NurtureMilestoneOutcome {
+  const island = getActiveIsland(state);
+  const gate = getNurtureGateStatus(island);
+  if (!gate.readyToNurture || gate.stage >= 3) {
+    return {
+      state,
+      triggered: false,
+      stageAwarded: null,
+      awardedUniqueStructureId: null,
+      title: 'Nurture Not Ready',
+      detail: gate.hintText,
+    };
+  }
+
+  const nextStage = (gate.stage + 1) as 1 | 2 | 3;
+  const pivotDef = getPrimaryPivotDef(island.primaryPivotId);
+  let nextQueued = { ...island.queuedBranchChoices };
+  let awardedUniqueStructureId: string | null = null;
+
+  // On Final Nurture (100%), award this Pivot's signature Unique Structure (or the next unowned landmark if already unlocked globally)
+  if (nextStage === 3) {
+    const ownedSet = new Set(state.unlockedUniqueStructures ?? []);
+    const allMonuments = LAYER_CATALOG.filter((o) => o.slot === 10).map((o) => o.id);
+    const preferredMonument = nextQueued[10] ?? pivotDef.signatureLandmarkId;
+    awardedUniqueStructureId =
+      !ownedSet.has(preferredMonument)
+        ? preferredMonument
+        : (allMonuments.find((id) => !ownedSet.has(id)) ?? preferredMonument);
+    nextQueued[10] = awardedUniqueStructureId;
+  }
+
+  let promoted: TerrariumIslandState = {
+    ...island,
+    nurtureStage: nextStage,
+    queuedBranchChoices: nextQueued,
+    lastTendedAt: nowMs,
+    lastSimulatedAt: nowMs,
+  };
+  promoted = unlockGatedLayers(promoted, nowMs);
+
+  const nextIslands = state.islands.map((i) =>
+    i.islandId === promoted.islandId ? promoted : i,
+  );
+  const nextUnlockedStructures = mergeUnlockedUniqueStructures(
+    state.unlockedUniqueStructures ?? [],
+    nextIslands,
+  );
+  if (awardedUniqueStructureId && !nextUnlockedStructures.includes(awardedUniqueStructureId)) {
+    nextUnlockedStructures.push(awardedUniqueStructureId);
+  }
+
+  const nextApp: TerrariumAppState = {
+    ...state,
+    unlockedUniqueStructures: nextUnlockedStructures,
+    islands: nextIslands,
+  };
+
+  if (nextStage === 1) {
+    return {
+      state: nextApp,
+      triggered: true,
+      stageAwarded: 1,
+      awardedUniqueStructureId: null,
+      title: 'Tier 2 Awakened',
+      detail: 'Canopy trees, island birds, anchor fauna & primal villagers emerge as the island grows toward 66%.',
+    };
+  }
+  if (nextStage === 2) {
+    return {
+      state: nextApp,
+      triggered: true,
+      stageAwarded: 2,
+      awardedUniqueStructureId: null,
+      title: 'Tier 3 Awakened',
+      detail: 'Village structures, craft plots & garden companions awaken as the settlement grows toward 100%.',
+    };
+  }
+  const landmarkTitle = getOptionById(awardedUniqueStructureId)?.title ?? 'Unique Village Structure';
+  return {
+    state: nextApp,
+    triggered: true,
+    stageAwarded: 3,
+    awardedUniqueStructureId,
+    title: `Awakened · ${landmarkTitle}`,
+    detail: 'Saved to your Archipelago Pool — you can swap unique structures across matured islands anytime.',
+  };
 }
 
 /**
@@ -1578,9 +1556,10 @@ export function advanceIslandByTime(
     chargeSynced.unlockedLayer,
     chargeSynced.villageBuilds,
     chargeSynced.selectedOptions,
+    chargeSynced.primaryPivotId,
   );
-  const maxGrowth = LAYER_THRESHOLDS[MAX_LAYER - 1] + 24;
-  const nextGrowth = Math.min(maxGrowth, chargeSynced.growthPoints + dtMinutes * avgRate);
+  const stageCap = getMaxGrowthForStage(chargeSynced.nurtureStage ?? 0);
+  const nextGrowth = Math.min(stageCap, chargeSynced.growthPoints + dtMinutes * avgRate);
 
   const clearedBoost =
     chargeSynced.weatherBoostUntilMs !== null && nowMs >= chargeSynced.weatherBoostUntilMs
@@ -1956,6 +1935,31 @@ export function selectUniqueMonument(
   });
 }
 
+/**
+ * Swaps an island's Layer 10 Unique Village Structure strictly among structures unlocked
+ * via Final Nurture across the archipelago (or queues preference prior to Layer 10).
+ */
+export function swapUniqueStructureInApp(
+  state: TerrariumAppState,
+  optionId: string,
+  nowMs: number = Date.now(),
+): TerrariumAppState {
+  const opt = getOptionById(optionId);
+  if (!opt || opt.slot !== 10) return state;
+
+  const active = getActiveIsland(state);
+  if (active.unlockedLayer < MAX_LAYER) {
+    return updateActiveIsland(state, (isle) => setBranchChoice(isle, 10, optionId));
+  }
+
+  const unlockedSet = new Set(mergeUnlockedUniqueStructures(state.unlockedUniqueStructures ?? [], state.islands));
+  if (!unlockedSet.has(optionId)) {
+    return state;
+  }
+
+  return updateActiveIsland(state, (isle) => selectUniqueMonument(isle, optionId, nowMs));
+}
+
 function ensureValidRelicPosition(island: TerrariumIslandState): TerrariumIslandState {
   const cur = island.relicPosition ?? DEFAULT_RELIC_POSITION;
   const resolved = resolveRelicPosition(
@@ -2178,18 +2182,18 @@ export function tendIslandWithReport(
   let clearedSurge = false;
   let tendSummary = '';
   let tendTitle = '';
-  let bonusGrowth = 2.4;
+  let bonusGrowth = 3.0;
   let nurturedTargetName: string | null = null;
 
   if (action === 'moisture') {
-    nextCond.moisture = clampStat(nextCond.moisture + 18);
+    nextCond.moisture = clampStat(nextCond.moisture + 14);
     nextCond.shelter = clampStat(nextCond.shelter - 2);
     weatherBoostUntilMs = nowMs + 35_000;
     tendTitle = 'Misted Island';
     tendSummary = 'Gentle rain shower replenished ground moisture and cooled dry air.';
   } else if (action === 'shelter') {
-    nextCond.shelter = clampStat(nextCond.shelter + 18);
-    nextCond.fertility = clampStat(nextCond.fertility + 4);
+    nextCond.shelter = clampStat(nextCond.shelter + 14);
+    nextCond.fertility = clampStat(nextCond.fertility + 3);
     weatherBoostUntilMs = null;
     if (recoveryUntilMs !== null) {
       recoveryUntilMs = null;
@@ -2199,9 +2203,9 @@ export function tendIslandWithReport(
     tendTitle = 'Settled Shelter';
     tendSummary = 'Woven windbreaks and canopy calm steadied micro-climate shelter.';
   } else if (action === 'soil') {
-    nextCond.fertility = clampStat(nextCond.fertility + 20);
-    nextCond.moisture = clampStat(nextCond.moisture + 3);
-    bonusGrowth = 2.7;
+    nextCond.fertility = clampStat(nextCond.fertility + 15);
+    nextCond.moisture = clampStat(nextCond.moisture + 2);
+    bonusGrowth = 3.2;
     tendTitle = 'Enriched Soil';
     tendSummary = 'Leaf litter and mineral humus nourished the living soil.';
   } else {
@@ -2215,45 +2219,29 @@ export function tendIslandWithReport(
         ? BIOME_DEFS[targetOpt.biomeForkId].name
         : targetOpt.title
       : null;
-    if (targetOpt?.conditionPreference) {
-      const p = targetOpt.conditionPreference;
-      if (p.idealMoisture !== undefined) {
-        nextCond.moisture = clampStat(
-          nextCond.moisture + (p.idealMoisture - nextCond.moisture) * 0.28,
-        );
-      }
-      if (p.idealShelter !== undefined) {
-        nextCond.shelter = clampStat(
-          nextCond.shelter + (p.idealShelter - nextCond.shelter) * 0.28,
-        );
-      }
-      if (p.idealFertility !== undefined) {
-        nextCond.fertility = clampStat(
-          nextCond.fertility + (p.idealFertility - nextCond.fertility) * 0.28,
-        );
-      }
-    } else {
-      nextCond.fertility = clampStat(nextCond.fertility + 7);
-      nextCond.shelter = clampStat(nextCond.shelter + 5);
-    }
+    const pivotDef = getPrimaryPivotDef(settled.primaryPivotId);
+    const bands = pivotDef.optimalBands;
+    nextCond.moisture = clampStat(
+      nextCond.moisture + ((bands.moisture.min + bands.moisture.max) * 0.5 - nextCond.moisture) * 0.35,
+    );
+    nextCond.shelter = clampStat(
+      nextCond.shelter + ((bands.shelter.min + bands.shelter.max) * 0.5 - nextCond.shelter) * 0.35,
+    );
+    nextCond.fertility = clampStat(
+      nextCond.fertility + ((bands.fertility.min + bands.fertility.max) * 0.5 - nextCond.fertility) * 0.35,
+    );
     if (recoveryUntilMs !== null) {
       clearedSurge = true;
     }
     recoveryUntilMs = null;
     activePressureLabel = null;
-    bonusGrowth = 4.2;
-    const nextSlotMeta =
-      settled.unlockedLayer < MAX_LAYER
-        ? LAYER_SLOTS[settled.unlockedLayer]
-        : LAYER_SLOTS[MAX_LAYER - 1];
-    tendTitle = `Nurtured ${nextSlotMeta.name}`;
-    tendSummary = `Tended habitat conditions to encourage ${nextSlotMeta.name} emergence.`;
+    bonusGrowth = 4.5;
+    tendTitle = `Nurtured ${pivotDef.name}`;
+    tendSummary = `Balanced Moisture, Shelter & Soil inside ${pivotDef.name}'s green bands.`;
   }
 
-  const nextGrowth = Math.min(
-    LAYER_THRESHOLDS[MAX_LAYER - 1] + 24,
-    settled.growthPoints + bonusGrowth,
-  );
+  const stageCap = getMaxGrowthForStage(settled.nurtureStage ?? 0);
+  const nextGrowth = Math.min(stageCap, settled.growthPoints + bonusGrowth);
   const nextWeather = deriveWeatherState(
     nextCond,
     settled.biomeId,
@@ -2326,18 +2314,15 @@ export function tendIslandWithReport(
             : `Steadied ${nextSlotName}`;
 
   if (gateAfter.blockedByThreshold && !unlockedNewLayer) {
-    if (action === 'nurture') {
-      cueTitle = `Paused at Layer ${developingSlot} Gate`;
-      cueDetail = gateAfter.summaryText;
-    } else {
-      cueTitle =
-        action === 'moisture'
-          ? `Mist Settled · Layer ${developingSlot} Gate`
-          : action === 'shelter'
-            ? `Shelter Steadied · Layer ${developingSlot} Gate`
-            : `Soil Enriched · Layer ${developingSlot} Gate`;
-      cueDetail = `${primaryStatText} · ${unmet.length > 0 ? `Still needs ${unmet.map((u) => u.label).join(' & ')}` : gateAfter.summaryText}`;
-    }
+    cueTitle =
+      action === 'moisture'
+        ? `Water ${Math.round(next.conditions.moisture)}% · Held at Gate`
+        : action === 'shelter'
+          ? `Shelter ${Math.round(next.conditions.shelter)}% · Held at Gate`
+          : action === 'soil'
+            ? `Soil ${Math.round(next.conditions.fertility)}% · Held at Gate`
+            : 'Explore Notebook to Unlock Nurture';
+    cueDetail = gateAfter.summaryText;
   } else if (next.unlockedLayer >= MAX_LAYER) {
     cueTitle =
       action === 'moisture'
@@ -2358,9 +2343,9 @@ export function tendIslandWithReport(
           : action === 'soil'
             ? 'Soil Enriched'
             : `Nurtured ${nextSlotName}`;
-    const thr = gateAfter.thresholdPoints ?? LAYER_THRESHOLDS[developingSlot - 1];
-    const ptsText = `${Math.floor(next.growthPoints)}/${thr} pts`;
-    cueDetail = `${primaryStatText} · +${growthAdded.toFixed(1)} growth (${ptsText})`;
+    const pctNow = Math.round(next.growthPoints);
+    const ng = getNurtureGateStatus(next);
+    cueDetail = `${primaryStatText} · +${growthAdded.toFixed(1)}% (${pctNow}% / ${ng.targetPct ?? 100}%)`;
   }
 
   return {
@@ -2568,6 +2553,7 @@ export function debugSetLayer(
   if (targetLayer >= island.unlockedLayer) {
     const grown: TerrariumIslandState = {
       ...island,
+      pivotChosen: true,
       growthPoints: Math.max(island.growthPoints, threshold),
       lastSimulatedAt: nowMs,
     };
@@ -2581,9 +2567,13 @@ export function debugSetLayer(
       trimmedSelected[slot] = island.selectedOptions[slot];
     }
   }
+  const nextStage: NurtureStage =
+    targetLayer >= 10 ? 3 : targetLayer >= 9 ? 2 : targetLayer >= 7 ? 1 : 0;
   return ensureValidRelicPosition({
     ...island,
+    pivotChosen: true,
     unlockedLayer: targetLayer,
+    nurtureStage: nextStage,
     biomeId: targetLayer < 3 ? null : island.biomeId,
     growthPoints: threshold,
     selectedOptions: trimmedSelected,
@@ -2608,10 +2598,24 @@ function mergeArchipelagoMilestones(
   return Array.from(set);
 }
 
+export function mergeUnlockedUniqueStructures(
+  existing: readonly string[],
+  islands: readonly TerrariumIslandState[],
+): string[] {
+  const set = new Set<string>(existing);
+  for (let i = 0; i < islands.length; i++) {
+    const isle = islands[i];
+    if (isle.unlockedLayer >= MAX_LAYER && isle.selectedOptions[10]) {
+      set.add(isle.selectedOptions[10]);
+    }
+  }
+  return Array.from(set);
+}
+
 export function createInitialAppState(nowMs: number = Date.now()): TerrariumAppState {
   const firstIsland = createIsland({
-    stackId: 'stillwater',
-    preferredBiome: null,
+    primaryPivotId: 'temperate_grove',
+    pivotChosen: false,
     name: 'Vesper Isle',
     nowMs,
     indexHint: 0,
@@ -2619,6 +2623,7 @@ export function createInitialAppState(nowMs: number = Date.now()): TerrariumAppS
   return {
     activeIslandId: firstIsland.islandId,
     archipelagoMilestones: [],
+    unlockedUniqueStructures: [],
     islands: [firstIsland],
   };
 }
@@ -2653,9 +2658,14 @@ export function advanceAppState(
   }
   if (!nextIslands) return state;
   const nextMilestones = mergeArchipelagoMilestones(state.archipelagoMilestones, nextIslands);
+  const nextStructures = mergeUnlockedUniqueStructures(
+    state.unlockedUniqueStructures ?? [],
+    nextIslands,
+  );
   return {
     ...state,
     archipelagoMilestones: nextMilestones,
+    unlockedUniqueStructures: nextStructures,
     islands: nextIslands,
   };
 }
@@ -2663,6 +2673,8 @@ export function advanceAppState(
 export function startNewIslandInApp(
   state: TerrariumAppState,
   params: {
+    primaryPivotId?: PrimaryPivotId;
+    pivotChosen?: boolean;
     stackId?: StackId;
     preferredBiome?: BiomeId | null;
     foundationId?: string;
@@ -2673,14 +2685,16 @@ export function startNewIslandInApp(
   if (state.islands.length >= MAX_SAVED_ISLANDS) {
     return state;
   }
-  const current = getActiveIsland(state);
-  const altStack: StackId = current.stackId === 'stillwater' ? 'wildfire' : 'stillwater';
-  const stackId = params.stackId ?? altStack;
+  const pivotId: PrimaryPivotId =
+    params.primaryPivotId ?? params.preferredBiome ?? 'temperate_grove';
+  const pivotDef = getPrimaryPivotDef(pivotId);
 
   const newIsland = createIsland({
-    stackId,
-    preferredBiome: params.preferredBiome ?? null,
-    foundationId: params.foundationId,
+    primaryPivotId: pivotId,
+    pivotChosen: params.pivotChosen ?? true,
+    stackId: params.stackId ?? pivotDef.defaultStackId,
+    preferredBiome: params.preferredBiome ?? pivotDef.biomeId,
+    foundationId: params.foundationId ?? pivotDef.defaultFoundationId,
     name: params.name,
     nowMs,
     indexHint: state.islands.length,
@@ -2692,6 +2706,10 @@ export function startNewIslandInApp(
   return {
     ...state,
     activeIslandId: newIsland.islandId,
+    unlockedUniqueStructures: mergeUnlockedUniqueStructures(
+      state.unlockedUniqueStructures ?? [],
+      nextIslands,
+    ),
     islands: nextIslands,
   };
 }
@@ -2736,6 +2754,8 @@ export function deleteIslandInApp(
   const remaining = state.islands.filter((i) => i.islandId !== islandId);
   if (remaining.length === 0) {
     const fresh = createIsland({
+      primaryPivotId: 'temperate_grove',
+      pivotChosen: false,
       nowMs,
       indexHint: 0,
       archipelagoMilestones: state.archipelagoMilestones,
@@ -2743,6 +2763,7 @@ export function deleteIslandInApp(
     return {
       activeIslandId: fresh.islandId,
       archipelagoMilestones: state.archipelagoMilestones,
+      unlockedUniqueStructures: state.unlockedUniqueStructures ?? [],
       islands: [fresh],
     };
   }
@@ -2754,6 +2775,7 @@ export function deleteIslandInApp(
     {
       activeIslandId: nextActiveId,
       archipelagoMilestones: state.archipelagoMilestones,
+      unlockedUniqueStructures: state.unlockedUniqueStructures ?? [],
       islands: remaining,
     },
     nowMs,
@@ -2772,7 +2794,16 @@ export function updateActiveIsland(
     const nextIslands = state.islands.slice();
     nextIslands[i] = next;
     const nextMilestones = mergeArchipelagoMilestones(state.archipelagoMilestones, nextIslands);
-    return { ...state, archipelagoMilestones: nextMilestones, islands: nextIslands };
+    const nextStructures = mergeUnlockedUniqueStructures(
+      state.unlockedUniqueStructures ?? [],
+      nextIslands,
+    );
+    return {
+      ...state,
+      archipelagoMilestones: nextMilestones,
+      unlockedUniqueStructures: nextStructures,
+      islands: nextIslands,
+    };
   }
   return state;
 }

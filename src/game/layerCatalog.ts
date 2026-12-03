@@ -9,6 +9,10 @@ import {
   LayerSlotMeta,
   MilestoneDef,
   MoonTideInfo,
+  NurtureStage,
+  PrimaryPivotDef,
+  PrimaryPivotId,
+  SpeciesDef,
   StackDef,
   StackId,
   StartingRelicDef,
@@ -428,7 +432,13 @@ export function describeSettlementIdentity(island: {
   };
 }
 
-export const LAYER_THRESHOLDS: readonly number[] = [0, 3, 8, 15, 24, 35, 48, 64, 84, 108];
+export const LAYER_THRESHOLDS: readonly number[] = [0, 5, 11, 17, 23, 28, 33, 44, 66, 100];
+export const PRIMAL_SETTLEMENT_GROWTH_PCT = 54;
+export const NURTURE_MILESTONE_PCTS: Readonly<Record<0 | 1 | 2, 33 | 66 | 100>> = {
+  0: 33,
+  1: 66,
+  2: 100,
+};
 
 export const LAYER_SLOTS: readonly LayerSlotMeta[] = [
   {
@@ -607,6 +617,690 @@ export const BIOME_DEFS: Record<BiomeId, BiomeDef> = {
 
 export function getBiomeDroughtThreshold(biomeId: BiomeId | null | undefined): number {
   return biomeId ? BIOME_DEFS[biomeId].droughtThreshold : 24;
+}
+
+export const PRIMARY_PIVOT_CATALOG: readonly PrimaryPivotDef[] = [
+  {
+    id: 'temperate_grove',
+    name: 'Meadow Spring',
+    tagline: 'Balanced Loam & Clover',
+    description:
+      'Clear spring basin, wildflowers, koi, songbirds, grazing stags, and sunlit timber harvest.',
+    biomeId: 'temperate_grove',
+    defaultStackId: 'stillwater',
+    defaultFoundationId: 'foundation_limestone',
+    defaultSoilId: 'soil_loam',
+    starterVisualHint: 'Wildflowers, koi, butterflies & meadow stags',
+    signatureLandmarkId: 'legacy_windmill_festival',
+    accentHex: '#63b384',
+    optimalBands: {
+      moisture: { min: 46, max: 74 },
+      shelter: { min: 50, max: 76 },
+      fertility: { min: 52, max: 82 },
+    },
+  },
+  {
+    id: 'coastal_marsh',
+    name: 'Tidal Lagoon',
+    tagline: 'High Moisture & Brine',
+    description:
+      'Shallow reed flats, shore crabs, wading herons, basking terrapins, and moonlit tide gates.',
+    biomeId: 'coastal_marsh',
+    defaultStackId: 'stillwater',
+    defaultFoundationId: 'foundation_limestone',
+    defaultSoilId: 'soil_peat',
+    starterVisualHint: 'Water reeds, shore crabs, dragonflies & white herons',
+    signatureLandmarkId: 'legacy_tide_gate',
+    accentHex: '#4ea7b8',
+    optimalBands: {
+      moisture: { min: 64, max: 88 },
+      shelter: { min: 42, max: 68 },
+      fertility: { min: 46, max: 76 },
+    },
+  },
+  {
+    id: 'volcanic_ashland',
+    name: 'Cinder Caldera',
+    tagline: 'Warm Mineral Soil',
+    description:
+      'Steaming basalt springs, fireweed scrub, ash beetles, ridge falcons, and ancient monoliths.',
+    biomeId: 'volcanic_ashland',
+    defaultStackId: 'wildfire',
+    defaultFoundationId: 'foundation_basalt',
+    defaultSoilId: 'soil_mineral_ash',
+    starterVisualHint: 'Fireweed scrub, cinder beetles, mason bees & stone ibex',
+    signatureLandmarkId: 'legacy_excavation',
+    accentHex: '#c27c63',
+    optimalBands: {
+      moisture: { min: 24, max: 54 },
+      shelter: { min: 28, max: 56 },
+      fertility: { min: 54, max: 84 },
+    },
+  },
+  {
+    id: 'dry_steppe',
+    name: 'Sunlit Mesas',
+    tagline: 'Crisp Winds & Clear Skies',
+    description:
+      'Ochre sandstone terraces, oasis water, burrowing skinks, shore palms, and starlit observatories.',
+    biomeId: 'dry_steppe',
+    defaultStackId: 'wildfire',
+    defaultFoundationId: 'foundation_sandstone',
+    defaultSoilId: 'soil_loam',
+    starterVisualHint: 'Feathergrass, terrace skinks, shore gulls & red foxes',
+    signatureLandmarkId: 'legacy_stone_observatory',
+    accentHex: '#c99c58',
+    optimalBands: {
+      moisture: { min: 20, max: 48 },
+      shelter: { min: 36, max: 62 },
+      fertility: { min: 42, max: 72 },
+    },
+  },
+  {
+    id: 'fungal_hollow',
+    name: 'Twilight Hollow',
+    tagline: 'Sheltered Mist & Spores',
+    description:
+      'Pastel toadstools, luminous glow ferns, brook newts, dusk moths, and serene temple cloisters.',
+    biomeId: 'fungal_hollow',
+    defaultStackId: 'stillwater',
+    defaultFoundationId: 'foundation_basalt',
+    defaultSoilId: 'soil_peat',
+    starterVisualHint: 'Glow ferns, brook newts, dusk moths & barn owls',
+    signatureLandmarkId: 'legacy_temple',
+    accentHex: '#8d7cc4',
+    optimalBands: {
+      moisture: { min: 58, max: 86 },
+      shelter: { min: 64, max: 90 },
+      fertility: { min: 54, max: 84 },
+    },
+  },
+];
+
+export const PRIMARY_PIVOTS: Record<PrimaryPivotId, PrimaryPivotDef> = {
+  temperate_grove: PRIMARY_PIVOT_CATALOG[0],
+  coastal_marsh: PRIMARY_PIVOT_CATALOG[1],
+  volcanic_ashland: PRIMARY_PIVOT_CATALOG[2],
+  dry_steppe: PRIMARY_PIVOT_CATALOG[3],
+  fungal_hollow: PRIMARY_PIVOT_CATALOG[4],
+};
+
+export function getPrimaryPivotDef(pivotId: PrimaryPivotId | BiomeId | null | undefined): PrimaryPivotDef {
+  if (pivotId && PRIMARY_PIVOTS[pivotId]) return PRIMARY_PIVOTS[pivotId];
+  return PRIMARY_PIVOTS.temperate_grove;
+}
+
+export const SPECIES_CATALOG: readonly SpeciesDef[] = [
+  // ============================================================================
+  // TIER 1 SPECIES (Active from 5% -> 28%, unlocks Nurture 1 at 33%)
+  // ============================================================================
+  // Layer 2 Insects (5%)
+  {
+    id: 'sp_loam_ant',
+    name: 'Meadow Loam Ant',
+    category: 'insect',
+    tier: 1,
+    pivotIds: ['temperate_grove'],
+    layerSlot: 2,
+    minGrowthPct: 5,
+    subLayerLabel: 'Layer 2 · Living Soil',
+    hint: 'Patrolling trails near the central earth colony',
+    note: 'Small reddish-brown workers aerating soft clover loam.',
+    worldAnchor: { x: -0.18, yOffset: 0.14, z: 0.64, radius: 0.72 },
+  },
+  {
+    id: 'sp_peat_ant',
+    name: 'Tidal Sand Ant',
+    category: 'insect',
+    tier: 1,
+    pivotIds: ['coastal_marsh'],
+    layerSlot: 2,
+    minGrowthPct: 5,
+    subLayerLabel: 'Layer 2 · Living Soil',
+    hint: 'Foraging across warm central shell-sand trails',
+    note: 'Quick coastal workers carrying shell crumbs beneath damp peat.',
+    worldAnchor: { x: -0.18, yOffset: 0.14, z: 0.64, radius: 0.72 },
+  },
+  {
+    id: 'sp_cinder_ant',
+    name: 'Ashland Miner Ant',
+    category: 'insect',
+    tier: 1,
+    pivotIds: ['volcanic_ashland'],
+    layerSlot: 2,
+    minGrowthPct: 5,
+    subLayerLabel: 'Layer 2 · Living Soil',
+    hint: 'Carrying warm mineral grains near the earth mound',
+    note: 'Heat-tolerant ants nesting beneath porous basalt soil.',
+    worldAnchor: { x: -0.18, yOffset: 0.14, z: 0.64, radius: 0.72 },
+  },
+  {
+    id: 'sp_steppe_ant',
+    name: 'Steppe Harvester Ant',
+    category: 'insect',
+    tier: 1,
+    pivotIds: ['dry_steppe'],
+    layerSlot: 2,
+    minGrowthPct: 5,
+    subLayerLabel: 'Layer 2 · Living Soil',
+    hint: 'Harvesting seeds along the sunlit earth trails',
+    note: 'Amber desert workers storing grass seeds deep below the crust.',
+    worldAnchor: { x: -0.18, yOffset: 0.14, z: 0.64, radius: 0.72 },
+  },
+  {
+    id: 'sp_spore_ant',
+    name: 'Spore Nurse Ant',
+    category: 'insect',
+    tier: 1,
+    pivotIds: ['fungal_hollow'],
+    layerSlot: 2,
+    minGrowthPct: 5,
+    subLayerLabel: 'Layer 2 · Living Soil',
+    hint: 'Tending pale brood chambers at the hollow center',
+    note: 'Lavender-tinted workers cultivating delicate fungal threads.',
+    worldAnchor: { x: -0.18, yOffset: 0.14, z: 0.64, radius: 0.72 },
+  },
+
+  // Layer 4 Plants (17%)
+  {
+    id: 'sp_wildflowers',
+    name: 'Meadow Clover & Petals',
+    category: 'plant',
+    tier: 1,
+    pivotIds: ['temperate_grove'],
+    layerSlot: 4,
+    minGrowthPct: 17,
+    subLayerLabel: 'Layer 4 · Ground Flora',
+    hint: 'Blooming across the sunny western meadow grass',
+    note: 'Buttercup, rose, and periwinkle petals carpeting fresh topsoil.',
+    worldAnchor: { x: -1.15, yOffset: 0.22, z: 1.45, radius: 1.15 },
+  },
+  {
+    id: 'sp_water_reeds',
+    name: 'Cattails & Water Lotus',
+    category: 'plant',
+    tier: 1,
+    pivotIds: ['coastal_marsh'],
+    layerSlot: 4,
+    minGrowthPct: 17,
+    subLayerLabel: 'Layer 4 · Ground Flora',
+    hint: 'Swaying in tall clumps along the spring pond edge',
+    note: 'Sturdy marsh reeds anchoring tidal flats with floating lotus pads.',
+    worldAnchor: { x: 0.55, yOffset: 0.26, z: 0.95, radius: 1.05 },
+  },
+  {
+    id: 'sp_cinder_scrub',
+    name: 'Violet Fireweed Scrub',
+    category: 'plant',
+    tier: 1,
+    pivotIds: ['volcanic_ashland'],
+    layerSlot: 4,
+    minGrowthPct: 17,
+    subLayerLabel: 'Layer 4 · Ground Flora',
+    hint: 'Rooted in warm basalt ridges west of the spring',
+    note: 'First violet pioneer spires stabilizing fresh volcanic ash.',
+    worldAnchor: { x: -2.45, yOffset: 0.24, z: -1.15, radius: 1.15 },
+  },
+  {
+    id: 'sp_steppe_grass',
+    name: 'Golden Feathergrass',
+    category: 'plant',
+    tier: 1,
+    pivotIds: ['dry_steppe'],
+    layerSlot: 4,
+    minGrowthPct: 17,
+    subLayerLabel: 'Layer 4 · Ground Flora',
+    hint: 'Sun-bleached tufts swaying near the western mesas',
+    note: 'Resilient sage and feathergrass catching morning dew in dry winds.',
+    worldAnchor: { x: -2.2, yOffset: 0.22, z: 0.95, radius: 1.15 },
+  },
+  {
+    id: 'sp_glow_ferns',
+    name: 'Luminous Glow Ferns',
+    category: 'plant',
+    tier: 1,
+    pivotIds: ['fungal_hollow'],
+    layerSlot: 4,
+    minGrowthPct: 17,
+    subLayerLabel: 'Layer 4 · Ground Flora',
+    hint: 'Unfurling softly across damp moss clearings',
+    note: 'Fronds holding tiny glowing spore-buds inside sheltered shade.',
+    worldAnchor: { x: -1.45, yOffset: 0.24, z: 1.55, radius: 1.15 },
+  },
+
+  // Layer 5 Creatures (23%)
+  {
+    id: 'sp_pond_koi',
+    name: 'Spring Koi',
+    category: 'creature',
+    tier: 1,
+    pivotIds: ['temperate_grove'],
+    layerSlot: 5,
+    minGrowthPct: 23,
+    subLayerLabel: 'Layer 5 · Pond Life',
+    hint: 'Gliding slowly in circles beneath the spring lilypads',
+    note: 'Coral and pearl carp thriving in calm freshwater shallows.',
+    worldAnchor: { x: 1.48, yOffset: 0.14, z: 0.92, radius: 1.25 },
+  },
+  {
+    id: 'sp_marsh_crab',
+    name: 'Tidepool Coral Crab',
+    category: 'creature',
+    tier: 1,
+    pivotIds: ['coastal_marsh'],
+    layerSlot: 5,
+    minGrowthPct: 23,
+    subLayerLabel: 'Layer 5 · Shore Life',
+    hint: 'Scuttling over wet sandbars southeast of the pond',
+    note: 'Bright coral shell-crabs sharing tidal flats with sea stars.',
+    worldAnchor: { x: 2.75, yOffset: 0.14, z: 1.95, radius: 1.05 },
+  },
+  {
+    id: 'sp_ash_beetle',
+    name: 'Ember Ridge Beetle',
+    category: 'creature',
+    tier: 1,
+    pivotIds: ['volcanic_ashland'],
+    layerSlot: 5,
+    minGrowthPct: 23,
+    subLayerLabel: 'Layer 5 · Stone Life',
+    hint: 'Patrolling dark warm stones near the western crater',
+    note: 'Armored mineral beetles warmed by geothermal stone crevices.',
+    worldAnchor: { x: -3.65, yOffset: 0.14, z: -0.45, radius: 1.05 },
+  },
+  {
+    id: 'sp_steppe_skink',
+    name: 'Collared Terrace Skink',
+    category: 'creature',
+    tier: 1,
+    pivotIds: ['dry_steppe'],
+    layerSlot: 5,
+    minGrowthPct: 23,
+    subLayerLabel: 'Layer 5 · Terrace Life',
+    hint: 'Sunning along warm ochre stones near the western bluffs',
+    note: 'Nimble desert lizards resting near tussock burrows.',
+    worldAnchor: { x: -3.55, yOffset: 0.14, z: -1.15, radius: 1.05 },
+  },
+  {
+    id: 'sp_moss_newt',
+    name: 'Amber Brook Newt',
+    category: 'creature',
+    tier: 1,
+    pivotIds: ['fungal_hollow'],
+    layerSlot: 5,
+    minGrowthPct: 23,
+    subLayerLabel: 'Layer 5 · Moss Shallows',
+    hint: 'Slipping across damp stones near the mossy pool rim',
+    note: 'Gentle amber-bellied amphibians sheltered beneath soft ferns.',
+    worldAnchor: { x: 0.68, yOffset: 0.14, z: 0.25, radius: 0.95 },
+  },
+
+  // Layer 6 Pollinators / Insects (28%)
+  {
+    id: 'sp_butterfly',
+    name: 'Pastel Meadow Butterfly',
+    category: 'insect',
+    tier: 1,
+    pivotIds: ['temperate_grove'],
+    layerSlot: 6,
+    minGrowthPct: 28,
+    subLayerLabel: 'Layer 6 · Pollinators',
+    hint: 'Fluttering gently above open clover near the pond',
+    note: 'Soft-winged pollinators drifting calmly across calm meadow air.',
+    worldAnchor: { x: 1.5, yOffset: 0.65, z: 0.75, radius: 1.05 },
+  },
+  {
+    id: 'sp_dragonfly',
+    name: 'Marsh Teal Dragonfly',
+    category: 'insect',
+    tier: 1,
+    pivotIds: ['coastal_marsh'],
+    layerSlot: 6,
+    minGrowthPct: 28,
+    subLayerLabel: 'Layer 6 · Pollinators',
+    hint: 'Skimming swiftly over water reeds and tidal pools',
+    note: 'Iridescent marsh flyers hovering above cattail stalks.',
+    worldAnchor: { x: 1.5, yOffset: 0.65, z: 0.75, radius: 1.05 },
+  },
+  {
+    id: 'sp_mason_bee',
+    name: 'Hardy Stone Mason Bee',
+    category: 'insect',
+    tier: 1,
+    pivotIds: ['volcanic_ashland'],
+    layerSlot: 6,
+    minGrowthPct: 28,
+    subLayerLabel: 'Layer 6 · Pollinators',
+    hint: 'Buzzing between violet fireweed blooms and warm stone',
+    note: 'Sturdy bees pollinating pioneer scrub even in brisk ember gusts.',
+    worldAnchor: { x: -1.1, yOffset: 0.62, z: 0.25, radius: 1.05 },
+  },
+  {
+    id: 'sp_hoverfly',
+    name: 'Steppe Hoverfly',
+    category: 'insect',
+    tier: 1,
+    pivotIds: ['dry_steppe'],
+    layerSlot: 6,
+    minGrowthPct: 28,
+    subLayerLabel: 'Layer 6 · Pollinators',
+    hint: 'Darting above windswept tussocks and oasis reeds',
+    note: 'Quick sunlit flyers riding dry canyon breezes between blooms.',
+    worldAnchor: { x: -1.1, yOffset: 0.62, z: 0.25, radius: 1.05 },
+  },
+  {
+    id: 'sp_glow_moth',
+    name: 'Twilight Glow Moth',
+    category: 'insect',
+    tier: 1,
+    pivotIds: ['fungal_hollow'],
+    layerSlot: 6,
+    minGrowthPct: 28,
+    subLayerLabel: 'Layer 6 · Pollinators',
+    hint: 'Drifting near misty toadstools and glowing fern fronds',
+    note: 'Softly luminescent pollinators guiding spore blooms after dusk.',
+    worldAnchor: { x: 1.5, yOffset: 0.65, z: 0.75, radius: 1.05 },
+  },
+
+  // ============================================================================
+  // TIER 2 SPECIES (Unlocked via Nurture 1 at 33%, active 33% -> 54%, gates 66%)
+  // ============================================================================
+  // Layer 7 Trees (33%)
+  {
+    id: 'sp_blossom_tree',
+    name: 'Blossom Broadleaf Oak',
+    category: 'plant',
+    tier: 2,
+    pivotIds: ['temperate_grove'],
+    layerSlot: 7,
+    minGrowthPct: 33,
+    subLayerLabel: 'Layer 7 · Canopy Trees',
+    hint: 'Spreading pastel blossom crowns along the northeast grove',
+    note: 'Flowering canopies giving shade to songbirds and woodland deer.',
+    worldAnchor: { x: 3.45, yOffset: 1.1, z: -3.45, radius: 1.15 },
+  },
+  {
+    id: 'sp_wetland_pine',
+    name: 'Waterside Marsh Pine',
+    category: 'plant',
+    tier: 2,
+    pivotIds: ['coastal_marsh'],
+    layerSlot: 7,
+    minGrowthPct: 33,
+    subLayerLabel: 'Layer 7 · Canopy Trees',
+    hint: 'Tall layered evergreens standing over the northern ridge',
+    note: 'Salt-tolerant coastal trees offering high lookouts for herons.',
+    worldAnchor: { x: 0.75, yOffset: 1.15, z: -3.95, radius: 1.15 },
+  },
+  {
+    id: 'sp_charred_pine',
+    name: 'Fire-Resilient Pine',
+    category: 'plant',
+    tier: 2,
+    pivotIds: ['volcanic_ashland'],
+    layerSlot: 7,
+    minGrowthPct: 33,
+    subLayerLabel: 'Layer 7 · Canopy Trees',
+    hint: 'Thick-barked conifers crowning the dark outer ridges',
+    note: 'Heat-hardened pines protecting young seedlings beneath steep rock.',
+    worldAnchor: { x: 0.75, yOffset: 1.15, z: -3.95, radius: 1.15 },
+  },
+  {
+    id: 'sp_shore_palm',
+    name: 'Wind-Bent Steppe Palm',
+    category: 'plant',
+    tier: 2,
+    pivotIds: ['dry_steppe'],
+    layerSlot: 7,
+    minGrowthPct: 33,
+    subLayerLabel: 'Layer 7 · Canopy Trees',
+    hint: 'Curved leaning trunks swaying near the southern terrace cliff',
+    note: 'Flexible trunks bending cleanly with canyon gusts.',
+    worldAnchor: { x: -1.65, yOffset: 1.1, z: 4.75, radius: 1.15 },
+  },
+  {
+    id: 'sp_lantern_cypress',
+    name: 'Moss Spire Cypress',
+    category: 'plant',
+    tier: 2,
+    pivotIds: ['fungal_hollow'],
+    layerSlot: 7,
+    minGrowthPct: 33,
+    subLayerLabel: 'Layer 7 · Canopy Trees',
+    hint: 'Slender cypress spires glowing gently along the northwest ridge',
+    note: 'Quiet spire boughs cradling luminous twilight spore-orbs.',
+    worldAnchor: { x: -2.15, yOffset: 1.1, z: -4.45, radius: 1.15 },
+  },
+
+  // Layer 7 Birds (33%)
+  {
+    id: 'sp_songbird',
+    name: 'Meadow Songbird',
+    category: 'creature',
+    tier: 2,
+    pivotIds: ['temperate_grove'],
+    layerSlot: 7,
+    minGrowthPct: 33,
+    subLayerLabel: 'Layer 7 · Island Birds',
+    hint: 'Perched atop blossom boughs and wheeling overhead',
+    note: 'Cheerful blue and amber songbirds nesting in fresh blossom trees.',
+    worldAnchor: { x: -1.65, yOffset: 1.38, z: 4.75, radius: 1.0 },
+  },
+  {
+    id: 'sp_white_heron',
+    name: 'Wading White Heron',
+    category: 'creature',
+    tier: 2,
+    pivotIds: ['coastal_marsh'],
+    layerSlot: 7,
+    minGrowthPct: 33,
+    subLayerLabel: 'Layer 7 · Island Birds',
+    hint: 'Standing poised along the quiet western pond margin',
+    note: 'Long-legged marsh birds watching patiently over tidal crabs.',
+    worldAnchor: { x: 0.72, yOffset: 0.35, z: 1.15, radius: 0.85 },
+  },
+  {
+    id: 'sp_ridge_falcon',
+    name: 'Cinder Ridge Falcon',
+    category: 'creature',
+    tier: 2,
+    pivotIds: ['volcanic_ashland'],
+    layerSlot: 7,
+    minGrowthPct: 33,
+    subLayerLabel: 'Layer 7 · Island Birds',
+    hint: 'Roosting on high pine tips near the western cliff edge',
+    note: 'Sharp-eyed ridge flyers riding warm thermal updrafts.',
+    worldAnchor: { x: -5.55, yOffset: 1.84, z: 0.45, radius: 1.05 },
+  },
+  {
+    id: 'sp_sea_gull',
+    name: 'White Sea Gull',
+    category: 'creature',
+    tier: 2,
+    pivotIds: ['dry_steppe'],
+    layerSlot: 7,
+    minGrowthPct: 33,
+    subLayerLabel: 'Layer 7 · Island Birds',
+    hint: 'Resting atop coastal palm crowns above the cliff',
+    note: 'Crisp white gliders banking smoothly across sunny updrafts.',
+    worldAnchor: { x: 5.15, yOffset: 1.25, z: -1.75, radius: 1.05 },
+  },
+  {
+    id: 'sp_barn_owl',
+    name: 'Twilight Barn Owl',
+    category: 'creature',
+    tier: 2,
+    pivotIds: ['fungal_hollow'],
+    layerSlot: 7,
+    minGrowthPct: 33,
+    subLayerLabel: 'Layer 7 · Island Birds',
+    hint: 'Watching calmly from high eastern cypress boughs',
+    note: 'Cream-feathered owls keeping silent watch over spore clearings.',
+    worldAnchor: { x: 5.15, yOffset: 1.65, z: -1.75, radius: 1.05 },
+  },
+
+  // Layer 8 Larger Fauna (44%)
+  {
+    id: 'sp_meadow_stag',
+    name: 'Grazing Meadow Stag',
+    category: 'creature',
+    tier: 2,
+    pivotIds: ['temperate_grove', 'fungal_hollow'],
+    layerSlot: 8,
+    minGrowthPct: 44,
+    subLayerLabel: 'Layer 8 · Anchor Fauna',
+    hint: 'Browsing calmly across the eastern meadow glade',
+    note: 'Gentle antlered deer signaling a lush balanced grove.',
+    worldAnchor: { x: 2.35, yOffset: 0.42, z: -0.85, radius: 0.95 },
+  },
+  {
+    id: 'sp_marsh_terrapin',
+    name: 'Basking Marsh Terrapin',
+    category: 'creature',
+    tier: 2,
+    pivotIds: ['coastal_marsh'],
+    layerSlot: 8,
+    minGrowthPct: 44,
+    subLayerLabel: 'Layer 8 · Anchor Fauna',
+    hint: 'Resting along warm reed banks east of the pool',
+    note: 'Smooth green-shelled turtles thriving in quiet shallows.',
+    worldAnchor: { x: 2.85, yOffset: 0.2, z: 1.35, radius: 0.95 },
+  },
+  {
+    id: 'sp_stone_ibex',
+    name: 'Highland Stone Ibex',
+    category: 'creature',
+    tier: 2,
+    pivotIds: ['volcanic_ashland'],
+    layerSlot: 8,
+    minGrowthPct: 44,
+    subLayerLabel: 'Layer 8 · Anchor Fauna',
+    hint: 'Perched atop the rocky northwestern stone cairn',
+    note: 'Curved-horn climbers sure-footed across rugged ash ridges.',
+    worldAnchor: { x: -4.95, yOffset: 0.48, z: -2.15, radius: 1.0 },
+  },
+  {
+    id: 'sp_woodland_fox',
+    name: 'Woodland Red Fox',
+    category: 'creature',
+    tier: 2,
+    pivotIds: ['dry_steppe'],
+    layerSlot: 8,
+    minGrowthPct: 44,
+    subLayerLabel: 'Layer 8 · Anchor Fauna',
+    hint: 'Trotting lightly along the eastern sandstone glade',
+    note: 'Rust-coated foragers thriving across breezy sunlit terraces.',
+    worldAnchor: { x: 2.55, yOffset: 0.3, z: -0.62, radius: 0.95 },
+  },
+
+  // ============================================================================
+  // TIER 3 SPECIES (Unlocked via Nurture 2 at 66%, active 66% -> 78%, gates 100%)
+  // ============================================================================
+  // Layer 9A Settlement Pollinators & Cultivated Herbs (66%)
+  {
+    id: 'sp_orchard_honeybee',
+    name: 'Village Orchard Honeybee',
+    category: 'insect',
+    tier: 3,
+    pivotIds: ['temperate_grove', 'coastal_marsh', 'volcanic_ashland', 'dry_steppe', 'fungal_hollow'],
+    layerSlot: 9,
+    minGrowthPct: 66,
+    subLayerLabel: 'Layer 9A · Village Craft & Gardens',
+    hint: 'Hovering softly around the warm crossroads lantern & planters',
+    note: 'Domesticated hive bees tending hearthside herb boxes and blooms.',
+    worldAnchor: { x: -0.06, yOffset: 0.56, z: -0.26, radius: 0.85 },
+  },
+  {
+    id: 'sp_hearth_thyme',
+    name: 'Cultivated Hearth Thyme',
+    category: 'plant',
+    tier: 3,
+    pivotIds: ['temperate_grove', 'coastal_marsh', 'volcanic_ashland', 'dry_steppe', 'fungal_hollow'],
+    layerSlot: 9,
+    minGrowthPct: 66,
+    subLayerLabel: 'Layer 9A · Village Craft & Gardens',
+    hint: 'Tucked into timber planter borders around the village plaza',
+    note: 'Fragrant culinary and medicinal herbs tended beside stone paths.',
+    worldAnchor: { x: -0.92, yOffset: 0.22, z: -0.35, radius: 0.85 },
+  },
+
+  // Layer 9B Village Companions (78%)
+  {
+    id: 'sp_roof_finch',
+    name: 'Lantern Finches',
+    category: 'creature',
+    tier: 3,
+    pivotIds: ['temperate_grove', 'coastal_marsh', 'volcanic_ashland', 'dry_steppe', 'fungal_hollow'],
+    layerSlot: 9,
+    minGrowthPct: 78,
+    subLayerLabel: 'Layer 9B · Settlement Companions',
+    hint: 'Perched beside the welcoming commons lantern post',
+    note: 'Gentle village sparrows keeping friendly company near footpaths.',
+    worldAnchor: { x: -0.1, yOffset: 0.72, z: -0.26, radius: 0.85 },
+  },
+];
+
+export function isSpeciesActiveOnIsland(
+  species: SpeciesDef,
+  pivotId: PrimaryPivotId,
+  unlockedLayer: LayerSlot,
+  growthPoints: number,
+): boolean {
+  if (!species.pivotIds.includes(pivotId)) return false;
+  if (species.layerSlot > unlockedLayer) return false;
+  if (growthPoints + 1e-6 < species.minGrowthPct) return false;
+  return true;
+}
+
+export function getActiveSpeciesForIsland(
+  pivotId: PrimaryPivotId,
+  unlockedLayer: LayerSlot,
+  growthPoints: number,
+): SpeciesDef[] {
+  return SPECIES_CATALOG.filter((sp) =>
+    isSpeciesActiveOnIsland(sp, pivotId, unlockedLayer, growthPoints),
+  );
+}
+
+export function getRequiredTierSpecies(
+  pivotId: PrimaryPivotId,
+  tier: 1 | 2 | 3,
+): SpeciesDef[] {
+  return SPECIES_CATALOG.filter(
+    (sp) => sp.tier === tier && sp.pivotIds.includes(pivotId),
+  );
+}
+
+export function getCurrentNurtureTierTarget(nurtureStage: NurtureStage): 1 | 2 | 3 | null {
+  if (nurtureStage === 0) return 1;
+  if (nurtureStage === 1) return 2;
+  if (nurtureStage === 2) return 3;
+  return null;
+}
+
+export function getSubLayerSummaryLabel(
+  nurtureStage: NurtureStage,
+  unlockedLayer: LayerSlot,
+  growthPct: number,
+): string {
+  if (nurtureStage >= 3 || unlockedLayer >= 10) {
+    return 'Layer 10 · Unique Landmark';
+  }
+  if (nurtureStage === 2 || unlockedLayer >= 9) {
+    return growthPct >= 78
+      ? 'Tier 3 · Village Companions'
+      : 'Tier 3 · Structures & Gardens';
+  }
+  if (nurtureStage === 1 || unlockedLayer >= 7) {
+    if (growthPct >= PRIMAL_SETTLEMENT_GROWTH_PCT) {
+      return 'Tier 2 · Primal Villagers';
+    }
+    if (unlockedLayer >= 8 || growthPct >= 44) {
+      return 'Tier 2 · Anchor Fauna';
+    }
+    return 'Tier 2 · Canopy & Birds';
+  }
+  return `Tier 1 · ${LAYER_SLOTS[unlockedLayer - 1]?.name ?? 'Foundation'}`;
 }
 
 export const LAYER_CATALOG: readonly LayerOptionDef[] = [

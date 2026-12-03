@@ -1,8 +1,13 @@
 import { ArrowLeft, Check, Sparkles, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { BIOME_DEFS, getOptionsForSlot, STACK_DEFS } from '../game/layerCatalog';
+import {
+  getOptionById,
+  getOptionsForSlot,
+  getPrimaryPivotDef,
+  PRIMARY_PIVOT_CATALOG,
+} from '../game/layerCatalog';
 import { MAX_SAVED_ISLANDS } from '../game/terrariumEngine';
-import { ArchipelagoPerkDef, BiomeId, StackId } from '../types/world';
+import { ArchipelagoPerkDef, BiomeId, PrimaryPivotId, StackId } from '../types/world';
 import { useModalFocusTrap } from './useModalFocusTrap';
 
 interface NewIslandModalProps {
@@ -13,7 +18,9 @@ interface NewIslandModalProps {
   islandCount?: number;
   existingNames?: readonly string[];
   unlockedPerks: ArchipelagoPerkDef[];
+  unlockedUniqueStructures?: readonly string[];
   onCreate: (params: {
+    primaryPivotId: PrimaryPivotId;
     stackId: StackId;
     preferredBiome: BiomeId | null;
     foundationId: string;
@@ -21,14 +28,6 @@ interface NewIslandModalProps {
   }) => void;
   onClose: () => void;
 }
-
-const BIOME_LIST: BiomeId[] = [
-  'temperate_grove',
-  'coastal_marsh',
-  'volcanic_ashland',
-  'dry_steppe',
-  'fungal_hollow',
-];
 
 export function NewIslandModal({
   open,
@@ -38,15 +37,16 @@ export function NewIslandModal({
   islandCount = 1,
   existingNames = [],
   unlockedPerks,
+  unlockedUniqueStructures = [],
   onCreate,
   onClose,
 }: NewIslandModalProps) {
   const atCapacity = islandCount >= MAX_SAVED_ISLANDS;
   const foundations = getOptionsForSlot(1);
-  const altStack: StackId = currentStackId === 'stillwater' ? 'wildfire' : 'stillwater';
-  const [stackId, setStackId] = useState<StackId>(altStack);
-  const [foundationId, setFoundationId] = useState<string>(foundations[0]?.id ?? 'foundation_basalt');
-  const [preferredBiome, setPreferredBiome] = useState<BiomeId | null>(null);
+  const [primaryPivotId, setPrimaryPivotId] = useState<PrimaryPivotId>('coastal_marsh');
+  const [foundationId, setFoundationId] = useState<string>(
+    getPrimaryPivotDef('coastal_marsh').defaultFoundationId,
+  );
   const [name, setName] = useState('');
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const nameInputRef = useRef<HTMLInputElement | null>(null);
@@ -54,20 +54,23 @@ export function NewIslandModal({
   const trimmedName = name.trim();
   const hasDuplicateName =
     trimmedName.length > 0 && normalizedExisting.has(trimmedName.toLowerCase());
+  const ownedSet = new Set(unlockedUniqueStructures);
 
   useEffect(() => {
     if (open) {
-      setStackId(currentStackId === 'stillwater' ? 'wildfire' : 'stillwater');
-      setFoundationId('foundation_basalt');
-      setPreferredBiome(null);
+      const nextPivot =
+        PRIMARY_PIVOT_CATALOG[islandCount % PRIMARY_PIVOT_CATALOG.length]?.id ?? 'temperate_grove';
+      setPrimaryPivotId(nextPivot);
+      setFoundationId(getPrimaryPivotDef(nextPivot).defaultFoundationId);
       setName('');
     }
-  }, [open, currentStackId]);
+  }, [open, islandCount]);
 
   useModalFocusTrap(open, dialogRef, nameInputRef);
 
   if (!open) return null;
 
+  const selectedPivot = getPrimaryPivotDef(primaryPivotId);
   const surface = isDarkSky
     ? 'bg-slate-900/96 text-slate-100 border-white/12 shadow-2xl shadow-black/50'
     : 'bg-white/96 text-slate-900 border-slate-900/10 shadow-2xl shadow-slate-900/20';
@@ -96,13 +99,17 @@ export function NewIslandModal({
         onClick={(e) => e.stopPropagation()}
         className={`atoll-enter relative w-full sm:max-w-lg max-h-[88dvh] flex flex-col overflow-hidden rounded-t-3xl sm:rounded-3xl border select-text ${surface}`}
       >
+        <div
+          aria-hidden="true"
+          className="mx-auto mt-2.5 h-1 w-9 shrink-0 rounded-full bg-current/20 sm:hidden"
+        />
         <div className="flex items-start justify-between gap-3 p-5 sm:p-6 pb-3 border-b border-current/10 shrink-0">
           <div className="min-w-0">
             {returnToIslands && (
               <button
                 type="button"
                 onClick={onClose}
-                className={`mb-1.5 min-h-[40px] inline-flex items-center gap-1 rounded-lg px-2.5 py-1 -ml-2 text-xs font-semibold transition-colors ${
+                className={`mb-1.5 min-h-[44px] inline-flex items-center gap-1 rounded-lg px-2.5 py-1 -ml-2 text-xs font-semibold transition-colors ${
                   isDarkSky
                     ? 'text-emerald-300 hover:bg-slate-800'
                     : 'text-emerald-700 hover:bg-slate-100'
@@ -116,7 +123,7 @@ export function NewIslandModal({
               Start New Island
             </h2>
             <p className="mt-1 text-xs opacity-80 leading-snug tabular-nums">
-              World {Math.min(MAX_SAVED_ISLANDS, islandCount + 1)} of {MAX_SAVED_ISLANDS} · Starts at Layer 1 with a random Starting Relic and shares Archipelago Perks.
+              World {Math.min(MAX_SAVED_ISLANDS, islandCount + 1)} of {MAX_SAVED_ISLANDS} · Choose a Primary Pivot and grow a new ecosystem to unlock Unique Structures across your archipelago.
             </p>
           </div>
           <button
@@ -177,30 +184,51 @@ export function NewIslandModal({
 
           <div>
             <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
-              <span className="text-xs font-semibold">Growth Style</span>
+              <span className="text-xs font-semibold">Primary Pivot</span>
+              <span className="text-[11px] opacity-75 tabular-nums">
+                {unlockedUniqueStructures.length} Unique Structure{unlockedUniqueStructures.length === 1 ? '' : 's'} Unlocked
+              </span>
             </div>
             <div className="grid grid-cols-1 gap-2">
-              {(['stillwater', 'wildfire'] as StackId[]).map((id) => {
-                const def = STACK_DEFS[id];
-                const active = stackId === id;
+              {PRIMARY_PIVOT_CATALOG.map((pivot) => {
+                const active = primaryPivotId === pivot.id;
+                const sigLandmark = getOptionById(pivot.signatureLandmarkId);
+                const sigTitle = sigLandmark?.title.split('·')[0].trim() ?? 'Unique Structure';
+                const sigOwned = ownedSet.has(pivot.signatureLandmarkId);
                 return (
                   <button
-                    key={id}
+                    key={pivot.id}
                     type="button"
                     aria-pressed={active}
-                    onClick={() => setStackId(id)}
-                    className={`min-h-[56px] w-full rounded-2xl border p-3 text-left transition-transform duration-150 active:scale-[0.98] motion-reduce:active:scale-100 ${cardBtn(
+                    onClick={() => {
+                      setPrimaryPivotId(pivot.id);
+                      setFoundationId(pivot.defaultFoundationId);
+                    }}
+                    className={`min-h-[58px] w-full rounded-2xl border p-3 text-left transition-transform duration-150 active:scale-[0.98] motion-reduce:active:scale-100 ${cardBtn(
                       active,
                     )}`}
                   >
                     <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
                       <span className="font-display text-sm font-semibold flex items-center gap-1.5">
-                        {active && <Check className="h-3.5 w-3.5 shrink-0 text-emerald-500" aria-hidden="true" />}
-                        {def.name}
+                        {active ? (
+                          <Check className="h-3.5 w-3.5 shrink-0 text-emerald-500" aria-hidden="true" />
+                        ) : (
+                          <span
+                            aria-hidden="true"
+                            className="h-2.5 w-2.5 rounded-sm shrink-0 border border-black/15"
+                            style={{ backgroundColor: pivot.accentHex }}
+                          />
+                        )}
+                        {pivot.name}
                       </span>
-                      <span className="text-xs opacity-75">{def.subtitle}</span>
+                      <span className="text-[11px] opacity-80">
+                        {sigTitle} · {sigOwned ? 'Unlocked' : 'New Reward'}
+                      </span>
                     </div>
-                    <p className="mt-1 text-xs opacity-85 leading-snug">{def.description}</p>
+                    <p className="mt-1 text-xs opacity-85 leading-snug">{pivot.description}</p>
+                    <p className="mt-1 text-[11px] opacity-75 tabular-nums">
+                      Water {pivot.optimalBands.moisture.min}–{pivot.optimalBands.moisture.max}% · Shelter {pivot.optimalBands.shelter.min}–{pivot.optimalBands.shelter.max}% · Soil {pivot.optimalBands.fertility.min}–{pivot.optimalBands.fertility.max}%
+                    </p>
                   </button>
                 );
               })}
@@ -211,7 +239,7 @@ export function NewIslandModal({
             <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
               <span className="text-xs font-semibold">Starting Bedrock (Layer 1)</span>
             </div>
-            <div className="grid grid-cols-1 gap-2">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
               {foundations.map((fOpt) => {
                 const active = foundationId === fOpt.id;
                 return (
@@ -220,78 +248,17 @@ export function NewIslandModal({
                     type="button"
                     aria-pressed={active}
                     onClick={() => setFoundationId(fOpt.id)}
-                    className={`min-h-[54px] w-full rounded-2xl border p-3 text-left transition-transform duration-150 active:scale-[0.98] motion-reduce:active:scale-100 ${cardBtn(
+                    className={`min-h-[50px] w-full rounded-2xl border p-2.5 text-left transition-transform duration-150 active:scale-[0.98] motion-reduce:active:scale-100 ${cardBtn(
                       active,
                     )}`}
                   >
-                    <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
-                      <span className="font-display text-sm font-semibold flex items-center gap-1.5">
-                        {active && <Check className="h-3.5 w-3.5 shrink-0 text-emerald-500" aria-hidden="true" />}
-                        {fOpt.title}
-                      </span>
-                      {fOpt.identityTag && (
-                        <span className="text-xs opacity-75">{fOpt.identityTag}</span>
-                      )}
+                    <div className="font-display text-xs font-semibold flex items-center gap-1.5">
+                      {active && <Check className="h-3.5 w-3.5 shrink-0 text-emerald-500" aria-hidden="true" />}
+                      <span className="truncate">{fOpt.title}</span>
                     </div>
-                    <p className="mt-0.5 text-xs opacity-85 leading-snug">{fOpt.subtitle}</p>
-                    {fOpt.leansToward && (
-                      <p className="mt-1 text-[11px] opacity-70 leading-snug">
-                        Leans toward: {fOpt.leansToward}
-                      </p>
+                    {fOpt.identityTag && (
+                      <div className="text-[10px] opacity-75 mt-0.5 truncate">{fOpt.identityTag}</div>
                     )}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          <div>
-            <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
-              <span className="text-xs font-semibold">Starting Biome Direction</span>
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              <button
-                type="button"
-                aria-pressed={preferredBiome === null}
-                onClick={() => setPreferredBiome(null)}
-                className={`min-h-[52px] rounded-2xl border p-3 text-left transition-transform duration-150 active:scale-[0.98] motion-reduce:active:scale-100 ${cardBtn(
-                  preferredBiome === null,
-                )}`}
-              >
-                <div className="text-xs font-semibold flex items-center gap-1.5">
-                  {preferredBiome === null && <Check className="h-3.5 w-3.5 shrink-0 text-emerald-500" aria-hidden="true" />}
-                  <span>Emerge Naturally</span>
-                </div>
-                <div className="text-xs opacity-75 leading-snug mt-0.5">
-                  Let tending shape Layer 3
-                </div>
-              </button>
-              {BIOME_LIST.map((bid) => {
-                const b = BIOME_DEFS[bid];
-                const active = preferredBiome === bid;
-                return (
-                  <button
-                    key={bid}
-                    type="button"
-                    aria-pressed={active}
-                    onClick={() => setPreferredBiome(bid)}
-                    className={`min-h-[52px] rounded-2xl border p-3 text-left transition-transform duration-150 active:scale-[0.98] motion-reduce:active:scale-100 ${cardBtn(
-                      active,
-                    )}`}
-                  >
-                    <div className="text-xs font-semibold flex items-center gap-1.5">
-                      {active ? (
-                        <Check className="h-3.5 w-3.5 shrink-0 text-emerald-500" aria-hidden="true" />
-                      ) : (
-                        <span
-                          className="h-2.5 w-2.5 rounded-sm shrink-0 border border-black/15"
-                          style={{ backgroundColor: b.accentHex }}
-                          aria-hidden="true"
-                        />
-                      )}
-                      <span>{b.name}</span>
-                    </div>
-                    <div className="text-xs opacity-75 leading-snug mt-0.5">{b.subtitle}</div>
                   </button>
                 );
               })}
@@ -314,12 +281,18 @@ export function NewIslandModal({
             disabled={atCapacity}
             onClick={() => {
               if (atCapacity) return;
-              onCreate({ stackId, preferredBiome, foundationId, name: trimmedName || undefined });
+              onCreate({
+                primaryPivotId,
+                stackId: selectedPivot.defaultStackId ?? currentStackId,
+                preferredBiome: selectedPivot.biomeId,
+                foundationId,
+                name: trimmedName || undefined,
+              });
             }}
-            className={`min-h-[44px] px-5 rounded-xl font-display text-sm font-semibold transition-transform active:scale-95 motion-reduce:active:scale-100 disabled:opacity-50 disabled:pointer-events-none ${
+            className={`min-h-[48px] px-5 rounded-xl font-display text-sm font-semibold transition-transform active:scale-95 motion-reduce:active:scale-100 disabled:opacity-50 disabled:pointer-events-none ${
               isDarkSky
                 ? 'bg-emerald-500 text-slate-950 hover:bg-emerald-400'
-                : 'bg-slate-900 text-white hover:bg-slate-800'
+                : 'bg-emerald-700 text-white hover:bg-emerald-800'
             }`}
           >
             {atCapacity ? 'Archive Full (6/6)' : 'Start Island'}

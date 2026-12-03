@@ -20,6 +20,8 @@ const PENTATONIC_HZ = [
 let audioCtx: AudioContext | null = null;
 let masterGain: GainNode | null = null;
 let cachedMuted: boolean | null = null;
+let cachedAirSwellBuffer: AudioBuffer | null = null;
+let cachedAirSwellSampleRate = 0;
 
 function readInitialMuted(): boolean {
   if (cachedMuted !== null) return cachedMuted;
@@ -172,6 +174,24 @@ function ensureAmbientBed(): boolean {
   }
 }
 
+function getSharedAirSwellBuffer(ctx: AudioContext): AudioBuffer {
+  if (cachedAirSwellBuffer && cachedAirSwellSampleRate === ctx.sampleRate) {
+    return cachedAirSwellBuffer;
+  }
+  const length = Math.max(4096, Math.floor(ctx.sampleRate * 2.0));
+  const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
+  const ch = buffer.getChannelData(0);
+  let last = 0;
+  for (let i = 0; i < length; i++) {
+    const white = Math.random() * 2 - 1;
+    last = (last + 0.04 * white) / 1.04;
+    ch[i] = last * 2.4;
+  }
+  cachedAirSwellBuffer = buffer;
+  cachedAirSwellSampleRate = ctx.sampleRate;
+  return buffer;
+}
+
 function playFilteredAirSwell(
   centerHz: number,
   q: number,
@@ -183,18 +203,10 @@ function playFilteredAirSwell(
   const { ctx, out } = ready;
 
   try {
-    const length = Math.max(1024, Math.floor(ctx.sampleRate * durationSec));
-    const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
-    const ch = buffer.getChannelData(0);
-    let last = 0;
-    for (let i = 0; i < length; i++) {
-      const white = Math.random() * 2 - 1;
-      last = (last + 0.04 * white) / 1.04;
-      ch[i] = last * 2.4;
-    }
-
+    const buffer = getSharedAirSwellBuffer(ctx);
     const src = ctx.createBufferSource();
     src.buffer = buffer;
+    src.loop = true;
 
     const filter = ctx.createBiquadFilter();
     filter.type = 'bandpass';
@@ -210,7 +222,8 @@ function playFilteredAirSwell(
     src.connect(filter);
     filter.connect(gain);
     gain.connect(out);
-    src.start(t0);
+    const offsetSec = Math.random() * Math.max(0.1, buffer.duration - 0.1);
+    src.start(t0, offsetSec);
     src.stop(t0 + durationSec + 0.04);
     src.onended = () => {
       try {
@@ -879,4 +892,106 @@ export function playBellTowerChime(hourChimeCount = 1, isCarillon = false): void
       peak: isCarillon ? 0.022 : 0.028,
     });
   }
+}
+
+let personGreetingPhase = 0;
+
+export function playWorldTouchSound(
+  kind:
+    | 'tent'
+    | 'person'
+    | 'chimney'
+    | 'campfire'
+    | 'anvil'
+    | 'building'
+    | 'windmill'
+    | 'bell'
+    | 'water'
+    | 'monolith'
+    | 'temple'
+    | 'observatory',
+  bellKind?: 'pod' | 'carillon',
+): void {
+  if (isSoundMuted()) return;
+  if (kind === 'tent') {
+    // Soft canvas breeze rustle
+    playFilteredAirSwell(760, 1.1, 0.42, 0.028);
+    playTone(329.63, { type: 'sine', overtoneLevel: 0.04, delay: 0.03, attack: 0.014, decay: 0.24, peak: 0.032 });
+  } else if (kind === 'person') {
+    const pairs: Array<[number, number]> = [
+      [523.25, 659.25],
+      [587.33, 783.99],
+      [659.25, 880.0],
+    ];
+    const [a, b] = pairs[personGreetingPhase % pairs.length];
+    personGreetingPhase++;
+    playTone(a, { type: 'sine', overtoneLevel: 0.08, attack: 0.008, decay: 0.22, peak: 0.055 });
+    playTone(b, { type: 'sine', overtoneLevel: 0.06, delay: 0.065, attack: 0.008, decay: 0.3, peak: 0.052 });
+  } else if (kind === 'chimney') {
+    // Warm rising chimney puff
+    playFilteredAirSwell(440, 0.9, 0.4, 0.024);
+    playTone(293.66, { type: 'triangle', overtoneLevel: 0.05, attack: 0.012, decay: 0.32, peak: 0.045 });
+    playTone(440.0, { type: 'sine', overtoneLevel: 0.04, delay: 0.05, attack: 0.014, decay: 0.36, peak: 0.038 });
+  } else if (kind === 'campfire') {
+    playFilteredAirSwell(520, 0.8, 0.44, 0.028);
+    playTone(261.63, { type: 'triangle', overtoneLevel: 0.06, attack: 0.012, decay: 0.34, peak: 0.048 });
+    playTone(392.0, { type: 'sine', overtoneLevel: 0.06, delay: 0.055, attack: 0.014, decay: 0.4, peak: 0.042 });
+  } else if (kind === 'anvil') {
+    // Soft metallic forge ring + bellows puff
+    playFilteredAirSwell(620, 0.9, 0.35, 0.022);
+    playTone(880.0, { type: 'sine', overtoneType: 'triangle', overtoneRatio: 2.01, overtoneLevel: 0.2, attack: 0.004, decay: 0.72, peak: 0.052 });
+    playTone(1318.51, { type: 'sine', overtoneLevel: 0.08, delay: 0.015, attack: 0.004, decay: 0.45, peak: 0.026 });
+  } else if (kind === 'windmill') {
+    playFilteredAirSwell(740, 0.75, 0.62, 0.03);
+    playTone(392.0, { type: 'triangle', overtoneLevel: 0.06, delay: 0.04, attack: 0.014, decay: 0.42, peak: 0.044 });
+  } else if (kind === 'bell') {
+    playBellTowerChime(1, bellKind === 'carillon');
+  } else if (kind === 'water') {
+    playFilteredAirSwell(900, 1.3, 0.34, 0.02);
+    playTone(587.33, { type: 'sine', overtoneLevel: 0.04, attack: 0.008, decay: 0.36, peak: 0.05, glideTo: 659.25 });
+    playTone(880.0, { type: 'sine', overtoneLevel: 0.04, delay: 0.085, attack: 0.01, decay: 0.42, peak: 0.036 });
+  } else if (kind === 'monolith') {
+    playTone(293.66, { type: 'sine', overtoneLevel: 0.14, attack: 0.02, decay: 0.85, peak: 0.055 });
+    playTone(440.0, { type: 'sine', overtoneLevel: 0.1, delay: 0.06, attack: 0.02, decay: 0.9, peak: 0.048 });
+  } else if (kind === 'temple') {
+    playTone(392.0, { type: 'sine', overtoneLevel: 0.12, attack: 0.018, decay: 0.88, peak: 0.056 });
+    playTone(587.33, { type: 'sine', overtoneLevel: 0.12, delay: 0.07, attack: 0.018, decay: 0.96, peak: 0.052 });
+  } else if (kind === 'building') {
+    playTone(329.63, { type: 'triangle', overtoneLevel: 0.06, attack: 0.01, decay: 0.28, peak: 0.046 });
+    playTone(493.88, { type: 'sine', overtoneLevel: 0.05, delay: 0.05, attack: 0.012, decay: 0.34, peak: 0.04 });
+  } else {
+    playObservatoryToggleSound(true);
+  }
+}
+
+export function playSpeciesSpottedSound(): void {
+  if (isSoundMuted()) return;
+  playTone(587.33, { type: 'sine', overtoneLevel: 0.08, attack: 0.01, decay: 0.28, peak: 0.058 });
+  playTone(880.0, {
+    type: 'sine',
+    overtoneType: 'triangle',
+    overtoneRatio: 2.0,
+    overtoneLevel: 0.14,
+    delay: 0.07,
+    attack: 0.012,
+    decay: 0.54,
+    peak: 0.062,
+  });
+}
+
+export function playNurtureAscendSound(): void {
+  if (isSoundMuted()) return;
+  const chord = [392.0, 493.88, 587.33, 783.99];
+  chord.forEach((hz, i) => {
+    playTone(hz, {
+      type: 'sine',
+      overtoneType: 'triangle',
+      overtoneRatio: 2.0,
+      overtoneLevel: 0.16,
+      delay: i * 0.08,
+      attack: 0.016,
+      decay: 0.85 + i * 0.08,
+      peak: 0.072,
+    });
+  });
 }

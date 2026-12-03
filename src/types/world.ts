@@ -9,6 +9,71 @@ export type BiomeId =
   | 'dry_steppe'
   | 'fungal_hollow';
 
+export type PrimaryPivotId = BiomeId;
+
+export type NurtureStage = 0 | 1 | 2 | 3;
+
+export type SpeciesCategory = 'insect' | 'plant' | 'creature';
+
+export interface OptimalBand {
+  min: number;
+  max: number;
+}
+
+export interface PrimaryPivotOptimalBands {
+  moisture: OptimalBand;
+  shelter: OptimalBand;
+  fertility: OptimalBand;
+}
+
+export interface PrimaryPivotDef {
+  id: PrimaryPivotId;
+  name: string;
+  tagline: string;
+  description: string;
+  biomeId: BiomeId;
+  defaultStackId: StackId;
+  defaultFoundationId: string;
+  defaultSoilId: string;
+  starterVisualHint: string;
+  signatureLandmarkId: string;
+  accentHex: string;
+  optimalBands: PrimaryPivotOptimalBands;
+}
+
+export interface SpeciesDef {
+  id: string;
+  name: string;
+  category: SpeciesCategory;
+  tier: 1 | 2 | 3;
+  pivotIds: PrimaryPivotId[];
+  layerSlot: LayerSlot;
+  minGrowthPct: number;
+  subLayerLabel: string;
+  hint: string;
+  note: string;
+  worldAnchor: {
+    x: number;
+    yOffset: number;
+    z: number;
+    radius: number;
+  };
+}
+
+export interface NurtureGateStatus {
+  stage: NurtureStage;
+  targetPct: 33 | 66 | 100 | null;
+  currentPct: number;
+  thresholdMet: boolean;
+  checklistComplete: boolean;
+  discoveredCount: number;
+  requiredCount: number;
+  remainingCount: number;
+  readyToNurture: boolean;
+  ctaLabel: string;
+  hintText: string;
+}
+
 export type WeatherState =
   | 'clear'
   | 'rain'
@@ -260,13 +325,17 @@ export interface TerrariumIslandState {
   islandId: string;
   islandName: string;
   seed: number;
+  primaryPivotId: PrimaryPivotId;
+  pivotChosen: boolean;
+  nurtureStage: NurtureStage;
+  discoveredSpecies: string[];
   startingRelic: StartingRelicId;
   relicPosition: RelicPosition;
   stackId: StackId;
   preferredBiome: BiomeId | null;
   biomeId: BiomeId | null;
   unlockedLayer: LayerSlot;
-  growthPoints: number;
+  growthPoints: number; // 0 - 100 (% progression)
   tendCharges: number;
   lastTendChargeAt: number;
   discoveredMilestones: string[];
@@ -294,5 +363,6 @@ export interface TerrariumIslandState {
 export interface TerrariumAppState {
   activeIslandId: string;
   archipelagoMilestones: string[];
+  unlockedUniqueStructures: string[];
   islands: TerrariumIslandState[];
 }

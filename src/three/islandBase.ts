@@ -471,6 +471,8 @@ export function createIslandBase(
   let tiltVelX = 0;
   let tiltZ = 0;
   let tiltVelZ = 0;
+  let lastPebbleStatic = false;
+  let lastPebbleCount = -1;
 
   const triggerImpulse = (strength: number, pushTiltX = 0, pushTiltZ = 0) => {
     const clampedStrength = THREE.MathUtils.clamp(strength, -1.2, 1.2);
@@ -555,17 +557,21 @@ export function createIslandBase(
       ? Math.max(2, Math.round(pebbleSpecs.length * lodState.particleDensity))
       : pebbleSpecs.length;
     pebbleInstances.count = activePebbleCount;
-    for (let i = 0; i < activePebbleCount; i++) {
-      const ps = pebbleSpecs[i];
-      const py = ps.baseY + (reducedMotion ? 0 : Math.sin(elapsed * 1.1 + ps.phase) * 0.11);
-      pebbleEuler.set(ps.rotX, ps.rotY + elapsed * 0.12 * amp, ps.rotZ);
-      _quatA.setFromEuler(pebbleEuler);
-      _vec3A.set(ps.x, py, ps.z);
-      _vec3B.set(ps.sx, ps.sy, ps.sz);
-      _mat4A.compose(_vec3A, _quatA, _vec3B);
-      pebbleInstances.setMatrixAt(i, _mat4A);
+    if (!reducedMotion || !lastPebbleStatic || activePebbleCount !== lastPebbleCount) {
+      for (let i = 0; i < activePebbleCount; i++) {
+        const ps = pebbleSpecs[i];
+        const py = ps.baseY + (reducedMotion ? 0 : Math.sin(elapsed * 1.1 + ps.phase) * 0.11);
+        pebbleEuler.set(ps.rotX, ps.rotY + elapsed * 0.12 * amp, ps.rotZ);
+        _quatA.setFromEuler(pebbleEuler);
+        _vec3A.set(ps.x, py, ps.z);
+        _vec3B.set(ps.sx, ps.sy, ps.sz);
+        _mat4A.compose(_vec3A, _quatA, _vec3B);
+        pebbleInstances.setMatrixAt(i, _mat4A);
+      }
+      pebbleInstances.instanceMatrix.needsUpdate = true;
+      lastPebbleStatic = reducedMotion;
+      lastPebbleCount = activePebbleCount;
     }
-    pebbleInstances.instanceMatrix.needsUpdate = true;
 
     // Drifting clouds (skip drift when faded in cosmic scale)
     if (cloudsGroup.visible) {

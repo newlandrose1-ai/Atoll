@@ -184,9 +184,67 @@ export interface MoonPoolAnim {
   moteSpecs: Array<{ radius: number; angle: number; speed: number; baseY: number }>;
 }
 
+export type WorldTouchKind =
+  | 'tent'
+  | 'person'
+  | 'chimney'
+  | 'campfire'
+  | 'anvil'
+  | 'building'
+  | 'windmill'
+  | 'bell'
+  | 'water'
+  | 'monolith'
+  | 'temple'
+  | 'observatory';
+
+export interface WorldTouchMeta {
+  id: string;
+  kind: WorldTouchKind;
+  label: string;
+  worldX: number;
+  worldY: number;
+  worldZ: number;
+  moduleKey: string;
+  podId?: VillageBuildId;
+  villagerIndex?: number;
+  tentIndex?: number;
+  buildingIndex?: number;
+  bellKind?: 'pod' | 'carillon';
+}
+
+export interface WorldTouchTargetEntry {
+  mesh: THREE.Mesh;
+  meta: WorldTouchMeta;
+}
+
+export interface TentFlutterActor {
+  pivot: THREE.Group;
+  baseRotX: number;
+  baseRotZ: number;
+}
+
+export interface BuildingTapActor {
+  pivot: THREE.Group;
+  baseScaleY: number;
+}
+
+export interface PlazaBeeActor {
+  group: THREE.Group;
+  centerX: number;
+  baseY: number;
+  centerZ: number;
+  radius: number;
+  speed: number;
+  phase: number;
+}
+
 export interface FaunaSettlementResult {
   modules: Record<string, THREE.Group>;
+  primalCampGroup: THREE.Group;
   villageCommonsGroup: THREE.Group;
+  roofFinchesGroup: THREE.Group;
+  plazaBees: PlazaBeeActor[];
   villageBuildPods: Record<VillageBuildId, THREE.Group>;
   biomeVillageDecor: Record<BiomeId, THREE.Group>;
   trees: TreeSwayActor[];
@@ -217,6 +275,9 @@ export interface FaunaSettlementResult {
   excavationAnim: ExcavationAnim | null;
   carillonAnim: CarillonAnim | null;
   moonPoolAnim: MoonPoolAnim | null;
+  tentActors: TentFlutterActor[];
+  buildingActors: BuildingTapActor[];
+  worldTouchTargets: WorldTouchTargetEntry[];
   localMaterials: THREE.Material[];
 }
 
@@ -236,7 +297,22 @@ export function buildFaunaSettlementModules(
   const lanternLightTargets: FaunaSettlementResult['lanternLightTargets'] = [];
   const observatoryIslets: ObservatoryIsletAnim[] = [];
   const observatorySatelliteTargets: THREE.Mesh[] = [];
+  const tentActors: TentFlutterActor[] = [];
+  const buildingActors: BuildingTapActor[] = [];
+  const worldTouchTargets: WorldTouchTargetEntry[] = [];
   const localMaterials: THREE.Material[] = [];
+  const tapTargetMat = new THREE.MeshBasicMaterial({
+    transparent: true,
+    opacity: 0,
+    depthWrite: false,
+    colorWrite: false,
+  });
+  localMaterials.push(tapTargetMat);
+  const villagerHitGeo = trackGeo(new THREE.CylinderGeometry(0.24, 0.24, 0.72, 6));
+  const registerWorldTouch = (mesh: THREE.Mesh, meta: WorldTouchMeta) => {
+    mesh.userData = { ...mesh.userData, worldTouch: meta };
+    worldTouchTargets.push({ mesh, meta });
+  };
   let observatoryTapTarget: THREE.Mesh | null = null;
   let observatoryGlowSprite: THREE.Sprite | null = null;
   let observatoryGlowMat: THREE.SpriteMaterial | null = null;
@@ -290,7 +366,40 @@ export function buildFaunaSettlementModules(
     legR.position.set(0.032, 0.1, 0);
     v.add(legR);
 
-    return { group: v, armL, armR, legL, legR };
+    const hitMesh = new THREE.Mesh(villagerHitGeo, tapTargetMat);
+    hitMesh.position.y = 0.28;
+    v.add(hitMesh);
+
+    return { group: v, armL, armR, legL, legR, hitMesh };
+  };
+
+  const pushInteractiveVillager = (
+    rig: {
+      group: THREE.Group;
+      armL: THREE.Mesh;
+      armR: THREE.Mesh;
+      legL: THREE.Mesh;
+      legR: THREE.Mesh;
+      hitMesh: THREE.Mesh;
+    },
+    actor: VillagerActor,
+    moduleKey: string,
+    label: string,
+    podId?: VillageBuildId,
+  ) => {
+    const villagerIndex = villagers.length;
+    villagers.push({ moduleKey, podId, actor });
+    registerWorldTouch(rig.hitMesh, {
+      id: `person-${villagerIndex}`,
+      kind: 'person',
+      label,
+      worldX: actor.centerX,
+      worldY: groundHeightAt(actor.centerX, actor.centerZ) + 0.3,
+      worldZ: actor.centerZ,
+      moduleKey,
+      podId,
+      villagerIndex,
+    });
   };
 
   const addHearth = (
@@ -388,6 +497,23 @@ export function buildFaunaSettlementModules(
     campGroup.add(glowSprite);
 
     parent.add(campGroup);
+    const hearthHit = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(0.46, 0.46, 0.56, 8)),
+      tapTargetMat,
+    );
+    hearthHit.position.set(0, 0.25, 0);
+    campGroup.add(hearthHit);
+    registerWorldTouch(hearthHit, {
+      id: `hearth-${x.toFixed(1)}-${z.toFixed(1)}`,
+      kind: 'campfire',
+      label: 'Campfire Hearth',
+      worldX: x,
+      worldY: fireBaseY + 0.24,
+      worldZ: z,
+      moduleKey,
+      podId,
+    });
+
     flames.push({
       outer,
       inner,
@@ -1199,8 +1325,14 @@ export function buildFaunaSettlementModules(
     const baseDepth = bounds.maxY - bounds.minY + 0.16;
     const stepDepth = bounds.maxY - bounds.minY + 0.14;
     const cottage = new THREE.Group();
-    cottage.position.set(x, floorTopY + yOffset, z);
-    cottage.rotation.y = rotY;
+    // Build locally at (0,0,0) when merged separately or positioned at world coords by caller
+    const cosR = Math.cos(rotY);
+    const sinR = Math.sin(rotY);
+    const chimneyWorld = {
+      x: x + 0.24 * cosR + -0.14 * sinR,
+      y: floorTopY + yOffset + 1.03,
+      z: z - 0.24 * sinR + -0.14 * cosR,
+    };
 
     const base = new THREE.Mesh(new THREE.BoxGeometry(0.96, baseDepth, 0.86), mats.pathStone);
     base.position.y = -baseDepth * 0.5;
@@ -1298,7 +1430,14 @@ export function buildFaunaSettlementModules(
       cottage.add(wLog);
     });
 
-    return cottage;
+    return {
+      raw: cottage,
+      floorTopY: floorTopY + yOffset,
+      rotY,
+      x,
+      z,
+      chimneyWorld,
+    };
   };
 
   // Shared Slot 9 Commons Group (villagers + plaza footpaths + 8 toggleable pods)
@@ -1348,7 +1487,158 @@ export function buildFaunaSettlementModules(
   cGlobe.position.set(cLanternX - 0.1, cLanternY + 0.49, cLanternZ);
   commonsRaw.add(cGlobe);
 
+  // Tier 3 Hearth Thyme herb planters flanking the crossroads stone (always visible at Layer 9+)
+  [
+    { x: -0.92, z: -0.35, ry: 0.25 },
+    { x: 0.14, z: 0.08, ry: -0.4 },
+  ].forEach((hb, hIdx) => {
+    const hy = groundHeightAt(hb.x, hb.z);
+    const box = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.09, 0.18), mats.wood);
+    box.position.set(hb.x, hy + 0.035, hb.z);
+    box.rotation.y = hb.ry;
+    box.castShadow = true;
+    commonsRaw.add(box);
+    for (let t = -1; t <= 1; t++) {
+      const lx = hb.x + Math.cos(hb.ry) * t * 0.085;
+      const lz = hb.z - Math.sin(hb.ry) * t * 0.085;
+      const sprig = new THREE.Mesh(
+        new THREE.SphereGeometry(0.046, 5, 4),
+        (t + hIdx) % 2 === 0 ? mats.leafMint : mats.leafSage,
+      );
+      sprig.scale.set(1.15, 0.9, 1.0);
+      sprig.position.set(lx, hy + 0.105, lz);
+      commonsRaw.add(sprig);
+      if (t === 0) {
+        const thymeFlower = new THREE.Mesh(new THREE.SphereGeometry(0.022, 5, 4), mats.heatherBloom);
+        thymeFlower.position.set(lx, hy + 0.155, lz);
+        commonsRaw.add(thymeFlower);
+      }
+    }
+  });
+
   villageCommonsGroup.add(mergeGroupByMaterial(commonsRaw, trackGeo));
+
+  // Tier 3 Orchard Honeybees hovering above the commons planter & lantern
+  const plazaBees: PlazaBeeActor[] = [];
+  const beeBodyGeo = trackGeo(new THREE.SphereGeometry(0.024, 5, 4));
+  const beeWingGeo = trackGeo(new THREE.BoxGeometry(0.04, 0.006, 0.02));
+  [
+    { cx: -0.06, cz: -0.26, yOff: 0.56, radius: 0.18, speed: 1.75, phase: 0.3 },
+    { cx: -0.92, cz: -0.35, yOff: 0.28, radius: 0.16, speed: 1.95, phase: 2.6 },
+  ].forEach((spec) => {
+    const bg = new THREE.Group();
+    const bBody = new THREE.Mesh(beeBodyGeo, mats.flowerColors[0]);
+    bBody.scale.set(0.9, 0.9, 1.35);
+    bg.add(bBody);
+    const bWings = new THREE.Mesh(beeWingGeo, mats.tentCream);
+    bWings.position.y = 0.02;
+    bg.add(bWings);
+    const baseY = groundHeightAt(spec.cx, spec.cz) + spec.yOff;
+    bg.position.set(spec.cx, baseY, spec.cz);
+    villageCommonsGroup.add(bg);
+    plazaBees.push({
+      group: bg,
+      centerX: spec.cx,
+      baseY,
+      centerZ: spec.cz,
+      radius: spec.radius,
+      speed: spec.speed,
+      phase: spec.phase,
+    });
+  });
+
+  // Tier 3 Lantern Finches (appear at Layer 9B / 78%+)
+  const roofFinchesGroup = new THREE.Group();
+  roofFinchesGroup.name = 'village-lantern-finches';
+  const finchRaw = new THREE.Group();
+  const finchSpots = [
+    { x: cLanternX - 0.1, y: cLanternY + 0.61, z: cLanternZ, ry: 0.7 },
+    { x: -0.52, y: groundHeightAt(-0.52, -0.36) + 0.09, z: -0.36, ry: -0.9 },
+  ];
+  finchSpots.forEach((fp, idx) => {
+    const fg = new THREE.Group();
+    fg.position.set(fp.x, fp.y, fp.z);
+    fg.rotation.y = fp.ry;
+    const fBody = new THREE.Mesh(
+      new THREE.SphereGeometry(0.036, 5, 4),
+      mats.birdBodies[idx % mats.birdBodies.length],
+    );
+    fBody.scale.set(0.9, 0.95, 1.35);
+    fg.add(fBody);
+    const fHead = new THREE.Mesh(
+      new THREE.SphereGeometry(0.024, 5, 4),
+      mats.birdBodies[(idx + 1) % mats.birdBodies.length],
+    );
+    fHead.position.set(0, 0.032, 0.032);
+    fg.add(fHead);
+    const fBeak = new THREE.Mesh(new THREE.ConeGeometry(0.009, 0.022, 4), mats.flowerCenter);
+    fBeak.rotation.x = Math.PI / 2;
+    fBeak.position.set(0, 0.032, 0.06);
+    fg.add(fBeak);
+    finchRaw.add(fg);
+  });
+  roofFinchesGroup.add(mergeGroupByMaterial(finchRaw, trackGeo));
+  villageCommonsGroup.add(roofFinchesGroup);
+
+  // Tier 2 Primal Foraging Camp (appears at 54% before buildings unlock at 66%)
+  const primalCampGroup = new THREE.Group();
+  primalCampGroup.name = 'primal-settlement-camp';
+  const primalRaw = new THREE.Group();
+  const ringStones = [
+    { x: -0.45, z: -0.1, r: 0.09 },
+    { x: -0.62, z: 0.06, r: 0.075 },
+    { x: -0.24, z: 0.04, r: 0.07 },
+    { x: -0.42, z: -0.26, r: 0.068 },
+  ];
+  ringStones.forEach((st) => {
+    const sy = groundHeightAt(st.x, st.z);
+    const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(st.r, 0), mats.pathStone);
+    rock.scale.set(1.2, 0.45, 1.0);
+    rock.position.set(st.x, sy + 0.018, st.z);
+    rock.receiveShadow = true;
+    primalRaw.add(rock);
+  });
+  // Two woven gathering baskets & bundle of kindling (non-architectural signs of early life)
+  [
+    { x: -0.78, z: 0.28, ry: 0.4 },
+    { x: -0.18, z: -0.3, ry: -0.3 },
+  ].forEach((bk) => {
+    const by = groundHeightAt(bk.x, bk.z);
+    const basket = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.062, 0.11, 7), mats.roofThatch);
+    basket.position.set(bk.x, by + 0.055, bk.z);
+    basket.rotation.y = bk.ry;
+    basket.castShadow = true;
+    primalRaw.add(basket);
+    const forage = new THREE.Mesh(new THREE.SphereGeometry(0.055, 5, 4), mats.leafMint);
+    forage.position.set(bk.x, by + 0.115, bk.z);
+    primalRaw.add(forage);
+  });
+  primalCampGroup.add(mergeGroupByMaterial(primalRaw, trackGeo));
+
+  [
+    { cx: -0.5, cz: 0.35, rx: 0.44, rz: 0.32, speed: 0.56, phase: 0.5 },
+    { cx: -0.95, cz: -0.1, rx: 0.36, rz: 0.3, speed: 0.61, phase: 2.2 },
+    { cx: 0.12, cz: -0.28, rx: 0.34, rz: 0.28, speed: 0.52, phase: 4.1 },
+  ].forEach((pf, idx) => {
+    const rig = createVillager(mats.villagerTunics[(idx + 2) % mats.villagerTunics.length]);
+    primalCampGroup.add(rig.group);
+    pushInteractiveVillager(
+      rig,
+      {
+        ...rig,
+        mode: 'walk',
+        centerX: pf.cx,
+        centerZ: pf.cz,
+        radiusX: pf.rx,
+        radiusZ: pf.rz,
+        speed: pf.speed,
+        phase: pf.phase,
+        baseRotY: 0,
+      },
+      'primal_camp',
+      'Island Forager',
+    );
+  });
 
   [
     { cx: -0.45, cz: 0.95, rx: 0.58, rz: 0.42, speed: 0.62, phase: 0.4 },
@@ -1358,9 +1648,9 @@ export function buildFaunaSettlementModules(
   ].forEach((wp, idx) => {
     const rig = createVillager(mats.villagerTunics[idx % mats.villagerTunics.length]);
     villageCommonsGroup.add(rig.group);
-    villagers.push({
-      moduleKey: 'village_commons',
-      actor: {
+    pushInteractiveVillager(
+      rig,
+      {
         ...rig,
         mode: 'walk',
         centerX: wp.cx,
@@ -1371,7 +1661,9 @@ export function buildFaunaSettlementModules(
         phase: wp.phase,
         baseRotY: 0,
       },
-    });
+      'village_commons',
+      'Villager',
+    );
   });
 
   const villageBuildPods: Record<VillageBuildId, THREE.Group> = {
@@ -1388,11 +1680,57 @@ export function buildFaunaSettlementModules(
     tide_gate: new THREE.Group(),
   };
 
-  // Pod 1: Cottages (enriched homes + garden bench + lane lantern + stepping spur)
+  // Pod 1: Cottages (enriched homes + garden bench + lane lantern + stepping spur + interactive chimney smoke)
   {
+    [
+      {
+        id: 'cottage-west',
+        label: 'Thatch Cottage',
+        x: -0.75,
+        z: -2.85,
+        ry: 0.28,
+        wall: mats.cottageWallCream,
+        roof: mats.roofThatch,
+      },
+      {
+        id: 'cottage-east',
+        label: 'Terracotta Cottage',
+        x: 1.85,
+        z: -2.35,
+        ry: -0.42,
+        wall: mats.cottageWallBlush,
+        roof: mats.roofTerracotta,
+      },
+    ].forEach((cfg) => {
+      const built = buildCottage(cfg.x, cfg.z, cfg.ry, cfg.wall, cfg.roof);
+      const merged = mergeGroupByMaterial(built.raw, trackGeo);
+      merged.position.set(built.x, built.floorTopY, built.z);
+      merged.rotation.y = built.rotY;
+      villageBuildPods.cottages.add(merged);
+
+      const buildingIndex = buildingActors.length;
+      buildingActors.push({ pivot: merged, baseScaleY: 1 });
+
+      const cHit = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(1.06, 1.15, 0.96)),
+        tapTargetMat,
+      );
+      cHit.position.set(0, 0.5, 0);
+      merged.add(cHit);
+      registerWorldTouch(cHit, {
+        id: cfg.id,
+        kind: 'chimney',
+        label: cfg.label,
+        worldX: built.chimneyWorld.x,
+        worldY: built.chimneyWorld.y,
+        worldZ: built.chimneyWorld.z,
+        moduleKey: 'village_commons',
+        podId: 'cottages',
+        buildingIndex,
+      });
+    });
+
     const raw = new THREE.Group();
-    raw.add(buildCottage(-0.75, -2.85, 0.28, mats.cottageWallCream, mats.roofThatch));
-    raw.add(buildCottage(1.85, -2.35, -0.42, mats.cottageWallBlush, mats.roofTerracotta));
     addFootpath(raw, [
       [-0.75, -2.38],
       [-0.75, -2.18],
@@ -1496,10 +1834,9 @@ export function buildFaunaSettlementModules(
     const hearthTender = createVillager(mats.villagerTunics[3]);
     hearthTender.group.position.set(-0.76, groundHeightAt(-0.76, 1.94), 1.94);
     villageBuildPods.campfire.add(hearthTender.group);
-    villagers.push({
-      moduleKey: 'village_commons',
-      podId: 'campfire',
-      actor: {
+    pushInteractiveVillager(
+      hearthTender,
+      {
         ...hearthTender,
         mode: 'work',
         centerX: -0.76,
@@ -1510,38 +1847,80 @@ export function buildFaunaSettlementModules(
         phase: 0.7,
         baseRotY: 1.05,
       },
-    });
+      'village_commons',
+      'Hearth Tender',
+      'campfire',
+    );
   }
 
-  // Pod 3: Hunting Tents & Palisade Windbreak (with camp lantern, supplies, connecting spur & scout)
+  // Pod 3: Hunting Tents & Palisade Windbreak (with flutter-pivoted canvas tents, camp lantern, supplies, spur & scout)
   {
     const raw = new THREE.Group();
-    const buildTent = (x: number, z: number, rotY: number, canvasMat: THREE.MeshStandardMaterial) => {
+    const buildTent = (
+      id: string,
+      label: string,
+      x: number,
+      z: number,
+      rotY: number,
+      canvasMat: THREE.MeshStandardMaterial,
+    ) => {
       const bounds = getFootprintGroundBounds(x, z, 0.44, 0.44, rotY);
-      const tent = new THREE.Group();
-      tent.position.set(x, bounds.minY - 0.04, z);
-      tent.rotation.y = rotY;
-      const coneGeo = new THREE.ConeGeometry(0.5, 0.66, 6);
+      const baseY = bounds.minY - 0.04;
+
+      // Ground pole stays anchored cleanly in static merged group
+      const anchorGroup = new THREE.Group();
+      anchorGroup.position.set(x, baseY, z);
+      anchorGroup.rotation.y = rotY;
+      const poleGeo = new THREE.CylinderGeometry(0.018, 0.02, 0.74, 5);
+      poleGeo.translate(0, 0.37, 0);
+      anchorGroup.add(new THREE.Mesh(poleGeo, mats.wood));
+      raw.add(anchorGroup);
+
+      // Canvas canopy stays in an unmerged pivot so tapping makes it flutter softly
+      const tentPivot = new THREE.Group();
+      tentPivot.position.set(x, baseY, z);
+      tentPivot.rotation.y = rotY;
+      const coneGeo = trackGeo(new THREE.ConeGeometry(0.5, 0.66, 6));
       coneGeo.translate(0, 0.31, 0);
       const body = new THREE.Mesh(coneGeo, canvasMat);
       body.castShadow = true;
-      tent.add(body);
-      const poleGeo = new THREE.CylinderGeometry(0.018, 0.02, 0.74, 5);
-      poleGeo.translate(0, 0.37, 0);
-      tent.add(new THREE.Mesh(poleGeo, mats.wood));
-      // Rolled canvas awning trim & entrance flaps
-      const rimTrim = new THREE.Mesh(new THREE.TorusGeometry(0.45, 0.022, 5, 6), mats.tentCream);
+      tentPivot.add(body);
+      const rimTrim = new THREE.Mesh(
+        trackGeo(new THREE.TorusGeometry(0.45, 0.022, 5, 6)),
+        mats.tentCream,
+      );
       rimTrim.rotation.x = Math.PI / 2;
       rimTrim.position.y = 0.045;
-      tent.add(rimTrim);
-      const door = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.24, 0.08), mats.deerDark);
+      tentPivot.add(rimTrim);
+      const door = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.16, 0.24, 0.08)), mats.deerDark);
       door.position.set(0, 0.16, 0.36);
       door.rotation.x = -0.35;
-      tent.add(door);
-      return tent;
+      tentPivot.add(door);
+
+      const tentIndex = tentActors.length;
+      tentActors.push({ pivot: tentPivot, baseRotX: 0, baseRotZ: 0 });
+      const tentHit = new THREE.Mesh(
+        trackGeo(new THREE.CylinderGeometry(0.56, 0.62, 0.85, 7)),
+        tapTargetMat,
+      );
+      tentHit.position.y = 0.38;
+      tentPivot.add(tentHit);
+      registerWorldTouch(tentHit, {
+        id,
+        kind: 'tent',
+        label,
+        worldX: x,
+        worldY: baseY + 0.35,
+        worldZ: z,
+        moduleKey: 'village_commons',
+        podId: 'hunting_tents',
+        tentIndex,
+      });
+
+      villageBuildPods.hunting_tents.add(tentPivot);
     };
-    raw.add(buildTent(-3.75, 1.55, 0.85, mats.tentPeach));
-    raw.add(buildTent(-4.75, 1.15, 1.25, mats.tentCream));
+    buildTent('tent-peach', 'Scout Tent', -3.75, 1.55, 0.85, mats.tentPeach);
+    buildTent('tent-cream', 'Canvas Pavilion', -4.75, 1.15, 1.25, mats.tentCream);
 
     // Hunting bow/drying rack + supply crate & lantern post
     const rx = -3.08;
@@ -1612,10 +1991,9 @@ export function buildFaunaSettlementModules(
 
     const scout = createVillager(mats.villagerTunics[1]);
     villageBuildPods.hunting_tents.add(scout.group);
-    villagers.push({
-      moduleKey: 'village_commons',
-      podId: 'hunting_tents',
-      actor: {
+    pushInteractiveVillager(
+      scout,
+      {
         ...scout,
         mode: 'walk',
         centerX: -3.32,
@@ -1626,7 +2004,10 @@ export function buildFaunaSettlementModules(
         phase: 1.8,
         baseRotY: 0,
       },
-    });
+      'village_commons',
+      'Island Scout',
+      'hunting_tents',
+    );
   }
 
   // Pod 4: Smithy & Anvil Yard (with chimney flue, bellows, ingot stack, smithy lantern, spur & blacksmith)
@@ -1730,19 +2111,46 @@ export function buildFaunaSettlementModules(
     smithy.add(qWater);
 
     raw.add(smithy);
+    const smithyBuilding = mergeGroupByMaterial(raw, trackGeo);
+    villageBuildPods.anvil.add(smithyBuilding);
+    const smithyBuildingIndex = buildingActors.length;
+    buildingActors.push({ pivot: smithyBuilding, baseScaleY: 1 });
+
     // Connecting stone footpath spur back to the east village lane
-    addFootpath(raw, [
+    const smithPathRaw = new THREE.Group();
+    addFootpath(smithPathRaw, [
       [2.82, -1.72],
       [2.32, -1.78],
       [1.85, -1.8],
     ]);
-    villageBuildPods.anvil.add(mergeGroupByMaterial(raw, trackGeo));
+    villageBuildPods.anvil.add(mergeGroupByMaterial(smithPathRaw, trackGeo));
 
-    // Forge flicker flame positioned precisely over rotated coal bed
+    // Forge flicker flame & chimney flue smoke coords positioned precisely over rotated smithy
     const cosS = Math.cos(smithyRotY);
     const sinS = Math.sin(smithyRotY);
-    const flameWorldX = ax + 0.22 * cosS - 0.08 * sinS;
-    const flameWorldZ = az - 0.22 * sinS - 0.08 * cosS;
+    const flameWorldX = ax + 0.22 * cosS + -0.08 * sinS;
+    const flameWorldZ = az - 0.22 * sinS + -0.08 * cosS;
+    const flueWorldX = ax + 0.22 * cosS + -0.1 * sinS;
+    const flueWorldZ = az - 0.22 * sinS + -0.1 * cosS;
+
+    const smithyHit = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(1.08, 0.92, 0.88)),
+      tapTargetMat,
+    );
+    smithyHit.position.set(ax, padTopY + 0.35, az);
+    smithyHit.rotation.y = smithyRotY;
+    villageBuildPods.anvil.add(smithyHit);
+    registerWorldTouch(smithyHit, {
+      id: 'smithy-anvil',
+      kind: 'anvil',
+      label: 'Smithy & Forge',
+      worldX: flueWorldX,
+      worldY: padTopY + 0.86,
+      worldZ: flueWorldZ,
+      moduleKey: 'village_commons',
+      podId: 'anvil',
+      buildingIndex: smithyBuildingIndex,
+    });
 
     const forgeFlameOuter = new THREE.Mesh(
       trackGeo(new THREE.ConeGeometry(0.065, 0.18, 6)),
@@ -1787,10 +2195,9 @@ export function buildFaunaSettlementModules(
     const smith = createVillager(mats.villagerTunics[4]);
     smith.group.position.set(2.94, groundHeightAt(2.94, -1.42), -1.42);
     villageBuildPods.anvil.add(smith.group);
-    villagers.push({
-      moduleKey: 'village_commons',
-      podId: 'anvil',
-      actor: {
+    pushInteractiveVillager(
+      smith,
+      {
         ...smith,
         mode: 'work',
         centerX: 2.94,
@@ -1801,7 +2208,10 @@ export function buildFaunaSettlementModules(
         phase: 0.4,
         baseRotY: 1.9,
       },
-    });
+      'village_commons',
+      'Blacksmith',
+      'anvil',
+    );
   }
 
   // Pod 5: Timber Stable & Paddock (with enclosed side rails, hitching lantern, saddle drape, spur & stablehand)
@@ -1919,7 +2329,33 @@ export function buildFaunaSettlementModules(
     stableLantern.position.set(0.47, 0.46, 0.32);
     stable.add(stableLantern);
 
-    raw.add(stable);
+    stable.position.set(0, 0, 0);
+    stable.rotation.y = 0;
+    const stableBuilding = mergeGroupByMaterial(stable, trackGeo);
+    stableBuilding.position.set(sx, padTopY, sz);
+    stableBuilding.rotation.y = sRotY;
+    villageBuildPods.stable.add(stableBuilding);
+    const stableBuildingIndex = buildingActors.length;
+    buildingActors.push({ pivot: stableBuilding, baseScaleY: 1 });
+
+    const stableHit = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(1.22, 0.92, 1.08)),
+      tapTargetMat,
+    );
+    stableHit.position.set(0, 0.34, 0.12);
+    stableBuilding.add(stableHit);
+    registerWorldTouch(stableHit, {
+      id: 'timber-stable',
+      kind: 'building',
+      label: 'Timber Stable',
+      worldX: sx,
+      worldY: padTopY + 0.45,
+      worldZ: sz,
+      moduleKey: 'village_commons',
+      podId: 'stable',
+      buildingIndex: stableBuildingIndex,
+    });
+
     // Connecting spur trail back toward smithy & east cottage lane
     addFootpath(raw, [
       [4.05, 0.22],
@@ -1930,10 +2366,9 @@ export function buildFaunaSettlementModules(
 
     const groom = createVillager(mats.villagerTunics[0]);
     villageBuildPods.stable.add(groom.group);
-    villagers.push({
-      moduleKey: 'village_commons',
-      podId: 'stable',
-      actor: {
+    pushInteractiveVillager(
+      groom,
+      {
         ...groom,
         mode: 'walk',
         centerX: 3.96,
@@ -1944,7 +2379,10 @@ export function buildFaunaSettlementModules(
         phase: 2.7,
         baseRotY: 0,
       },
-    });
+      'village_commons',
+      'Stablehand',
+      'stable',
+    );
   }
 
   // Pod 6: Market Stall & Stone Draw-Well (with well winch & bucket, striped stall wares, lantern, apron & merchant)
@@ -2015,18 +2453,48 @@ export function buildFaunaSettlementModules(
       p.position.set(px, 0.25, pz);
       stall.add(p);
     });
-    const awning = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.04, 0.46), mats.tentPeach);
-    awning.position.y = 0.5;
-    awning.rotation.x = 0.14;
+    const awning = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.72, 0.04, 0.46)),
+      mats.tentPeach,
+    );
     awning.castShadow = true;
-    stall.add(awning);
-    // Awning stripes & valance + colorful counter produce wares + lantern
+
+    const awningPivot = new THREE.Group();
+    awningPivot.position.set(0, 0.5, 0);
+    awningPivot.rotation.x = 0.14;
+    awningPivot.add(awning);
+    const stripeGeo = trackGeo(new THREE.BoxGeometry(0.08, 0.044, 0.465));
     [-0.2, 0, 0.2].forEach((axStripe) => {
-      const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.044, 0.465), mats.tentCream);
-      stripe.position.set(axStripe, 0.502, 0);
-      stripe.rotation.x = 0.14;
-      stall.add(stripe);
+      const stripe = new THREE.Mesh(stripeGeo, mats.tentCream);
+      stripe.position.set(axStripe, 0.002, 0);
+      awningPivot.add(stripe);
     });
+    const awningAnchor = new THREE.Group();
+    awningAnchor.position.set(stX, stTopY, stZ);
+    awningAnchor.rotation.y = stRot;
+    awningAnchor.add(awningPivot);
+    villageBuildPods.market_stall.add(awningAnchor);
+
+    const stallTentIndex = tentActors.length;
+    tentActors.push({ pivot: awningPivot, baseRotX: 0.14, baseRotZ: 0 });
+    const stallAwningHit = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.88, 0.65, 0.62)),
+      tapTargetMat,
+    );
+    stallAwningHit.position.set(0, -0.14, 0);
+    awningPivot.add(stallAwningHit);
+    registerWorldTouch(stallAwningHit, {
+      id: 'market-awning',
+      kind: 'tent',
+      label: 'Market Awning',
+      worldX: stX,
+      worldY: stTopY + 0.52,
+      worldZ: stZ,
+      moduleKey: 'village_commons',
+      podId: 'market_stall',
+      tentIndex: stallTentIndex,
+    });
+
     const basketA = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.052, 0.06, 6), mats.reedBrown);
     basketA.position.set(-0.18, 0.24, 0.04);
     stall.add(basketA);
@@ -2060,13 +2528,29 @@ export function buildFaunaSettlementModules(
     ]);
     villageBuildPods.market_stall.add(mergeGroupByMaterial(raw, trackGeo));
 
+    const wellHit = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(0.4, 0.42, 0.85, 8)),
+      tapTargetMat,
+    );
+    wellHit.position.set(wx, wellTopY + 0.36, wz);
+    villageBuildPods.market_stall.add(wellHit);
+    registerWorldTouch(wellHit, {
+      id: 'stone-well',
+      kind: 'water',
+      label: 'Draw-Well',
+      worldX: wx,
+      worldY: wellTopY + 0.32,
+      worldZ: wz,
+      moduleKey: 'village_commons',
+      podId: 'market_stall',
+    });
+
     const vendor = createVillager(mats.villagerTunics[2]);
     vendor.group.position.set(-1.66, groundHeightAt(-1.66, 0.96), 0.96);
     villageBuildPods.market_stall.add(vendor.group);
-    villagers.push({
-      moduleKey: 'village_commons',
-      podId: 'market_stall',
-      actor: {
+    pushInteractiveVillager(
+      vendor,
+      {
         ...vendor,
         mode: 'work',
         centerX: -1.66,
@@ -2077,7 +2561,10 @@ export function buildFaunaSettlementModules(
         phase: 1.1,
         baseRotY: 0.35,
       },
-    });
+      'village_commons',
+      'Market Merchant',
+      'market_stall',
+    );
   }
 
   // Pod 7: Reed Pier, Moored Boat & Stilt Hut (with mooring bollards, harbor lantern, access steps, drying rack, spurs & fisher)
@@ -2164,7 +2651,32 @@ export function buildFaunaSettlementModules(
     oar.position.set(0.35, 0.2, 0.24);
     oar.rotation.z = -0.18;
     hut.add(oar);
-    raw.add(hut);
+    hut.position.set(0, 0, 0);
+    hut.rotation.y = 0;
+    const stiltHut = mergeGroupByMaterial(hut, trackGeo);
+    stiltHut.position.set(hx, floorY, hz);
+    stiltHut.rotation.y = hRot;
+    villageBuildPods.reed_docks.add(stiltHut);
+    const hutBuildingIndex = buildingActors.length;
+    buildingActors.push({ pivot: stiltHut, baseScaleY: 1 });
+
+    const stiltHit = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.9, 1.05, 0.85)),
+      tapTargetMat,
+    );
+    stiltHit.position.set(0, 0.32, 0);
+    stiltHut.add(stiltHit);
+    registerWorldTouch(stiltHit, {
+      id: 'stilt-hut',
+      kind: 'building',
+      label: 'Lagoon Stilt Hut',
+      worldX: hx,
+      worldY: floorY + 0.45,
+      worldZ: hz,
+      moduleKey: 'village_commons',
+      podId: 'reed_docks',
+      buildingIndex: hutBuildingIndex,
+    });
 
     // Stepping spurs linking pier & stilt hut cleanly back to the commons hearth
     addFootpath(raw, [
@@ -2188,6 +2700,22 @@ export function buildFaunaSettlementModules(
     const bench = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.22, 0.03, 0.09)), mats.palmTrunk);
     bench.position.y = 0.05;
     boat.add(bench);
+    const boatHit = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.55, 0.45, 0.8)),
+      tapTargetMat,
+    );
+    boatHit.position.y = 0.14;
+    boat.add(boatHit);
+    registerWorldTouch(boatHit, {
+      id: 'lagoon-boat',
+      kind: 'water',
+      label: 'Moored Skiff',
+      worldX: 1.92,
+      worldY: lagoonY + 0.12,
+      worldZ: 1.32,
+      moduleKey: 'village_commons',
+      podId: 'reed_docks',
+    });
     villageBuildPods.reed_docks.add(boat);
     floatingBoats.push({
       mesh: boat,
@@ -2199,10 +2727,9 @@ export function buildFaunaSettlementModules(
 
     const angler = createVillager(mats.villagerTunics[5]);
     villageBuildPods.reed_docks.add(angler.group);
-    villagers.push({
-      moduleKey: 'village_commons',
-      podId: 'reed_docks',
-      actor: {
+    pushInteractiveVillager(
+      angler,
+      {
         ...angler,
         mode: 'walk',
         centerX: 0.1,
@@ -2213,7 +2740,10 @@ export function buildFaunaSettlementModules(
         phase: 3.4,
         baseRotY: 0,
       },
-    });
+      'village_commons',
+      'Lagoon Angler',
+      'reed_docks',
+    );
   }
 
   // Pod 8: Herb Terraces (with layered blooms, trellis arch, rainwater barrel, clay pots, spur & herbalist)
@@ -2292,15 +2822,32 @@ export function buildFaunaSettlementModules(
       [-1.78, 0.68],
       [-1.42, 0.72],
     ]);
-    villageBuildPods.herb_gardens.add(mergeGroupByMaterial(raw, trackGeo));
+    const herbsMerged = mergeGroupByMaterial(raw, trackGeo);
+    villageBuildPods.herb_gardens.add(herbsMerged);
+
+    const herbHit = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(1.05, 0.72, 1.28)),
+      tapTargetMat,
+    );
+    herbHit.position.set(-2.54, groundHeightAt(-2.54, 0.02) + 0.24, 0.02);
+    villageBuildPods.herb_gardens.add(herbHit);
+    registerWorldTouch(herbHit, {
+      id: 'herb-terraces',
+      kind: 'building',
+      label: 'Herb Terraces',
+      worldX: -2.54,
+      worldY: groundHeightAt(-2.54, 0.02) + 0.28,
+      worldZ: 0.02,
+      moduleKey: 'village_commons',
+      podId: 'herb_gardens',
+    });
 
     const herbalist = createVillager(mats.villagerTunics[0]);
     herbalist.group.position.set(-2.28, groundHeightAt(-2.28, 0.12), 0.12);
     villageBuildPods.herb_gardens.add(herbalist.group);
-    villagers.push({
-      moduleKey: 'village_commons',
-      podId: 'herb_gardens',
-      actor: {
+    pushInteractiveVillager(
+      herbalist,
+      {
         ...herbalist,
         mode: 'work',
         centerX: -2.28,
@@ -2311,7 +2858,10 @@ export function buildFaunaSettlementModules(
         phase: 2.1,
         baseRotY: -1.45,
       },
-    });
+      'village_commons',
+      'Herbalist',
+      'herb_gardens',
+    );
   }
 
   // Pod 9: Bell Tower (stone & timber belfry with 3 glowing bronze bells)
@@ -2427,6 +2977,26 @@ export function buildFaunaSettlementModules(
     towerRoot.add(glowSprite);
 
     bellTowerAnim = { bells, glowSprite, glowMat };
+    const bellPodIndex = buildingActors.length;
+    buildingActors.push({ pivot: towerRoot, baseScaleY: 1 });
+    const podBellHit = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(0.55, 0.62, 2.1, 8)),
+      tapTargetMat,
+    );
+    podBellHit.position.set(0, 1.0, 0);
+    towerRoot.add(podBellHit);
+    registerWorldTouch(podBellHit, {
+      id: 'village-bell-tower',
+      kind: 'bell',
+      label: 'Bell Tower',
+      worldX: bx,
+      worldY: topY + 1.45,
+      worldZ: bz,
+      moduleKey: 'village_commons',
+      podId: 'bell_tower',
+      buildingIndex: bellPodIndex,
+      bellKind: 'pod',
+    });
     villageBuildPods.bell_tower.add(towerRoot);
   }
 
@@ -2531,8 +3101,31 @@ export function buildFaunaSettlementModules(
       lib.add(clump);
     });
 
-    raw.add(lib);
-    villageBuildPods.moss_library.add(mergeGroupByMaterial(raw, trackGeo));
+    lib.position.set(0, 0, 0);
+    lib.rotation.y = 0;
+    const libMerged = mergeGroupByMaterial(lib, trackGeo);
+    libMerged.position.set(lx, topY, lz);
+    libMerged.rotation.y = lRot;
+    villageBuildPods.moss_library.add(libMerged);
+    const libIndex = buildingActors.length;
+    buildingActors.push({ pivot: libMerged, baseScaleY: 1 });
+    const libHit = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(1.2, 0.9, 0.96)),
+      tapTargetMat,
+    );
+    libHit.position.set(0, 0.35, 0);
+    libMerged.add(libHit);
+    registerWorldTouch(libHit, {
+      id: 'moss-library',
+      kind: 'building',
+      label: 'Moss Library',
+      worldX: lx,
+      worldY: topY + 0.45,
+      worldZ: lz,
+      moduleKey: 'village_commons',
+      podId: 'moss_library',
+      buildingIndex: libIndex,
+    });
   }
 
   // Pod 11: Tide Gate / Moon Tidal Pool (circular stone basin filling & ebbing with tide + night bioluminescence)
@@ -2647,6 +3240,22 @@ export function buildFaunaSettlementModules(
       moteMat,
       moteSpecs,
     };
+    const podTideHit = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(0.68, 0.72, 0.85, 10)),
+      tapTargetMat,
+    );
+    podTideHit.position.set(0, 0.35, 0);
+    poolRoot.add(podTideHit);
+    registerWorldTouch(podTideHit, {
+      id: 'village-tide-pool',
+      kind: 'water',
+      label: 'Tidal Pool',
+      worldX: tx,
+      worldY: topY + 0.35,
+      worldZ: tz,
+      moduleKey: 'village_commons',
+      podId: 'tide_gate',
+    });
     villageBuildPods.tide_gate.add(poolRoot);
   }
 
@@ -3304,6 +3913,21 @@ export function buildFaunaSettlementModules(
     rotor.position.set(0, 1.11, 0.38);
     windmill.add(rotor);
     windmillRotors.push(rotor);
+    const wmHit = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(0.75, 0.82, 1.95, 10)),
+      tapTargetMat,
+    );
+    wmHit.position.set(0, 0.9, 0.08);
+    windmill.add(wmHit);
+    registerWorldTouch(wmHit, {
+      id: 'landmark-windmill',
+      kind: 'windmill',
+      label: 'Harvest Windmill',
+      worldX: wmX,
+      worldY: wmTopY + 1.0,
+      worldZ: wmZ,
+      moduleKey: 'legacy_windmill_festival',
+    });
     g.add(windmill);
 
     // 2 Gently Rounded Biome-Blended Farmland Terraces (natural stone curbs + light open rails + crops)
@@ -3777,9 +4401,9 @@ export function buildFaunaSettlementModules(
     // 1 calmly strolling miller/farmer along dry meadow beside the creek & 2 tending near plots
     const millerRig = createVillager(mats.villagerTunics[3]);
     g.add(millerRig.group);
-    villagers.push({
-      moduleKey: 'legacy_windmill_festival',
-      actor: {
+    pushInteractiveVillager(
+      millerRig,
+      {
         ...millerRig,
         mode: 'walk',
         centerX: -1.02,
@@ -3790,7 +4414,9 @@ export function buildFaunaSettlementModules(
         phase: 0.5,
         baseRotY: 0,
       },
-    });
+      'legacy_windmill_festival',
+      'Miller',
+    );
 
     [
       { x: -2.05, z: 2.38, rotY: -0.95 },
@@ -3800,9 +4426,9 @@ export function buildFaunaSettlementModules(
       rig.group.position.set(fp.x, groundHeightAt(fp.x, fp.z), fp.z);
       rig.group.rotation.y = fp.rotY;
       g.add(rig.group);
-      villagers.push({
-        moduleKey: 'legacy_windmill_festival',
-        actor: {
+      pushInteractiveVillager(
+        rig,
+        {
           ...rig,
           mode: 'festival',
           centerX: fp.x,
@@ -3813,7 +4439,9 @@ export function buildFaunaSettlementModules(
           phase: idx * 1.9,
           baseRotY: fp.rotY,
         },
-      });
+        'legacy_windmill_festival',
+        'Harvester',
+      );
     });
 
     modules['legacy_windmill_festival'] = g;
@@ -4505,6 +5133,22 @@ export function buildFaunaSettlementModules(
       altarOrb,
     };
 
+    const templeHit = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(0.92, 0.96, 1.75, 10)),
+      tapTargetMat,
+    );
+    templeHit.position.set(0, 0.85, 0);
+    temple.add(templeHit);
+    registerWorldTouch(templeHit, {
+      id: 'landmark-temple',
+      kind: 'temple',
+      label: 'Sanctuary Temple',
+      worldX: tx,
+      worldY: templeTopY + 0.85,
+      worldZ: tz,
+      moduleKey: 'legacy_temple',
+    });
+
     g.add(temple);
 
     // Unique Elder Villager (Cream Linen Robe, Soft Pastel Mantle & Gold Stole, Long White Beard & Walking Cane)
@@ -4619,12 +5263,15 @@ export function buildFaunaSettlementModules(
       elder.add(legR);
 
       elder.scale.setScalar(1.12);
+      const elderHit = new THREE.Mesh(villagerHitGeo, tapTargetMat);
+      elderHit.position.y = 0.28;
+      elder.add(elderHit);
       g.add(elder);
 
       // Walk calmly along the open sanctuary forecourt promenade clear of steps, planters & posts
-      villagers.push({
-        moduleKey: 'legacy_temple',
-        actor: {
+      pushInteractiveVillager(
+        { group: elder, armL, armR, legL, legR, hitMesh: elderHit },
+        {
           group: elder,
           armL,
           armR,
@@ -4639,7 +5286,9 @@ export function buildFaunaSettlementModules(
           phase: 0.6,
           baseRotY: 0,
         },
-      });
+        'legacy_temple',
+        'Sanctuary Elder',
+      );
     }
 
     addLanternPosts(
@@ -4834,6 +5483,22 @@ export function buildFaunaSettlementModules(
       speed: 0.22 + (i % 3) * 0.08,
       phase: i * 1.1,
     }));
+
+    const exHit = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(0.85, 0.96, 2.2, 8)),
+      tapTargetMat,
+    );
+    exHit.position.set(0, 1.0, 0);
+    digSite.add(exHit);
+    registerWorldTouch(exHit, {
+      id: 'landmark-excavation',
+      kind: 'monolith',
+      label: 'Ancient Excavation',
+      worldX: ex,
+      worldY: exTopY + 1.0,
+      worldZ: ez,
+      moduleKey: 'legacy_excavation',
+    });
 
     g.add(digSite);
 
@@ -5134,6 +5799,25 @@ export function buildFaunaSettlementModules(
     carillon.add(cGlowSprite);
 
     carillonAnim = { bells, glowSprite: cGlowSprite, glowMat: cGlowMat };
+    const carillonIndex = buildingActors.length;
+    buildingActors.push({ pivot: carillon, baseScaleY: 1 });
+    const carillonHit = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(0.62, 0.72, 2.75, 8)),
+      tapTargetMat,
+    );
+    carillonHit.position.set(0, 1.32, 0);
+    carillon.add(carillonHit);
+    registerWorldTouch(carillonHit, {
+      id: 'landmark-carillon',
+      kind: 'bell',
+      label: 'Carillon Spire',
+      worldX: bx,
+      worldY: bTopY + 1.85,
+      worldZ: bz,
+      moduleKey: 'legacy_bell_tower',
+      buildingIndex: carillonIndex,
+      bellKind: 'carillon',
+    });
     g.add(carillon);
 
     addLanternPosts(
@@ -5366,6 +6050,22 @@ export function buildFaunaSettlementModules(
       moteSpecs: mpMoteSpecs,
     };
 
+    const mpHit = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(0.98, 1.05, 1.4, 12)),
+      tapTargetMat,
+    );
+    mpHit.position.set(0, 0.55, 0);
+    moonPool.add(mpHit);
+    registerWorldTouch(mpHit, {
+      id: 'landmark-moon-pool',
+      kind: 'water',
+      label: 'Tide Gate & Moon Pool',
+      worldX: mx,
+      worldY: mTopY + 0.3,
+      worldZ: mz,
+      moduleKey: 'legacy_tide_gate',
+    });
+
     g.add(moonPool);
     lanternLightTargets.push({
       moduleKey: 'legacy_tide_gate',
@@ -5377,7 +6077,10 @@ export function buildFaunaSettlementModules(
 
   return {
     modules,
+    primalCampGroup,
     villageCommonsGroup,
+    roofFinchesGroup,
+    plazaBees,
     villageBuildPods,
     biomeVillageDecor,
     trees,
@@ -5402,6 +6105,9 @@ export function buildFaunaSettlementModules(
     excavationAnim,
     carillonAnim,
     moonPoolAnim,
+    tentActors,
+    buildingActors,
+    worldTouchTargets,
     localMaterials,
   };
 }

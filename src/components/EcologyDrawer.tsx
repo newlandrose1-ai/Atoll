@@ -6,13 +6,16 @@ import {
   describeSettlementIdentity,
   EXCAVATION_TREASURE_CATALOG,
   formatConditionPreferenceNote,
+  getActiveSpeciesForIsland,
   getCompatibleOptionsForSlot,
   getIslandIdentityPath,
   getMaxSubIslands,
   getMoonTideInfo,
   getOptionById,
   getPresetBuildNames,
+  getPrimaryPivotDef,
   getStartingRelicDef,
+  getSubLayerSummaryLabel,
   getVillageBuildLimit,
   LAYER_CATALOG,
   LAYER_SLOTS,
@@ -27,12 +30,15 @@ import {
 import {
   describeIslandCardSummary,
   getEffectiveBiome,
+  getIslandGrowthPct,
   getIslandHarmonyRank,
   getIslandHealthSummary,
   getLayerGateStatus,
   getMilestoneProgressChecklist,
+  getNurtureGateStatus,
   getSubIslandUnlockStatus,
   MAX_SAVED_ISLANDS,
+  mergeUnlockedUniqueStructures,
 } from '../game/terrariumEngine';
 import {
   BiomeId,
@@ -54,6 +60,7 @@ interface EcologyDrawerProps {
   island: TerrariumIslandState;
   allIslands: TerrariumIslandState[];
   archipelagoMilestones: string[];
+  unlockedUniqueStructures?: readonly string[];
   nowMs: number;
   overrideHours: number | null;
   focusSubIslandId: SubIslandId | null;
@@ -65,6 +72,8 @@ interface EcologyDrawerProps {
   onToggleVillageBuild: (buildId: VillageBuildId) => void;
   onApplySettlementPreset: (settlementOptionId: string) => void;
   onSelectUniqueMonument: (optionId: string) => void;
+  onSpotSpecies?: (speciesId: string) => void;
+  onTriggerNurtureMilestone?: () => void;
   onToggleStarryNightFx: () => void;
   onToggleSubIsland: (subIslandId: SubIslandId) => void;
   onFocusSubIsland: (subIslandId: SubIslandId | null) => void;
@@ -104,6 +113,7 @@ export function EcologyDrawer({
   island,
   allIslands,
   archipelagoMilestones,
+  unlockedUniqueStructures = [],
   nowMs,
   overrideHours,
   focusSubIslandId,
@@ -115,6 +125,8 @@ export function EcologyDrawer({
   onToggleVillageBuild,
   onApplySettlementPreset,
   onSelectUniqueMonument,
+  onSpotSpecies,
+  onTriggerNurtureMilestone,
   onToggleStarryNightFx,
   onToggleSubIsland,
   onFocusSubIsland,
@@ -148,6 +160,16 @@ export function EcologyDrawer({
     ? 'bg-slate-800/75 border-white/8'
     : 'bg-slate-50 border-slate-200/80';
   const effectiveBiome = getEffectiveBiome(island);
+  const pivotId = island.primaryPivotId ?? effectiveBiome;
+  const pivotDef = getPrimaryPivotDef(pivotId);
+  const growthPct = getIslandGrowthPct(island);
+  const nurtureGate = getNurtureGateStatus(island);
+  const activeSpecies = getActiveSpeciesForIsland(pivotId, island.unlockedLayer, island.growthPoints);
+  const discoveredSpeciesSet = new Set(island.discoveredSpecies ?? []);
+  const spottedActiveCount = activeSpecies.filter((s) => discoveredSpeciesSet.has(s.id)).length;
+  const ownedStructureSet = new Set(
+    mergeUnlockedUniqueStructures(unlockedUniqueStructures, allIslands),
+  );
   const stackDef = STACK_DEFS[island.stackId];
   const biomeDef = BIOME_DEFS[effectiveBiome];
   const health = getIslandHealthSummary(island, nowMs);
@@ -191,6 +213,10 @@ export function EcologyDrawer({
         onClick={(e) => e.stopPropagation()}
         className={`atoll-enter relative w-full sm:max-w-lg max-h-[88dvh] flex flex-col overflow-hidden rounded-t-3xl sm:rounded-3xl border select-text ${surface}`}
       >
+        <div
+          aria-hidden="true"
+          className="mx-auto mt-2.5 h-1 w-9 shrink-0 rounded-full bg-current/20 sm:hidden"
+        />
         <div className="flex items-start justify-between gap-3 p-4 sm:p-5 pb-3 border-b border-current/10 shrink-0">
           <div className="min-w-0">
             <div className="flex items-center gap-2 min-w-0">
@@ -238,9 +264,9 @@ export function EcologyDrawer({
             {(
               [
                 { id: 'layers', label: 'Layers' },
-                { id: 'journal', label: `Discoveries (${archipelagoMilestones.length}/${MILESTONE_CATALOG.length})` },
+                { id: 'journal', label: `Notebook (${spottedActiveCount}/${activeSpecies.length})` },
                 { id: 'chronicle', label: 'History' },
-                { id: 'islands', label: `Islands (${allIslands.length})` },
+                { id: 'islands', label: `Worlds (${allIslands.length})` },
               ] as const
             ).map((item, idx) => {
               const selected = activeTab === item.id;
@@ -491,14 +517,16 @@ export function EcologyDrawer({
                     </div>
                   </div>
 
-                  {/* Unique Late-Game Landmark (1 per Island at Layer 10) */}
+                  {/* Unique Late-Game Landmark (1 per Island at Layer 10, swappable among unlocked pool) */}
                   <div className="pt-2.5 border-t border-current/10">
                     <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
                       <span className="text-xs font-semibold">
-                        Late-Game Unique Landmark ({island.unlockedLayer >= 10 ? '1/1' : '0/1'} · 1 per Island)
+                        Unique Village Structure ({island.unlockedLayer >= 10 ? `${ownedStructureSet.size}/6 Unlocked` : '0/1 · Reward at 100%'})
                       </span>
                       <span className="text-xs opacity-70">
-                        {island.unlockedLayer >= 10 ? 'Active · Swap replaces landmark cleanly' : 'Queues for Layer 10'}
+                        {island.unlockedLayer >= 10
+                          ? 'Swap freely among unlocked structures'
+                          : 'Awakens on Final Nurture'}
                       </span>
                     </div>
 
@@ -509,6 +537,8 @@ export function EcologyDrawer({
                             ? island.selectedOptions[10]
                             : island.queuedBranchChoices[10];
                         const chosen = activeId === monument.id;
+                        const unlockedInPool = ownedStructureSet.has(monument.id);
+                        const lockedSwap = island.unlockedLayer >= 10 && !unlockedInPool;
                         const isWindmill = monument.id === 'legacy_windmill_festival';
                         const isObservatory = monument.id === 'legacy_stone_observatory';
                         const isTemple = monument.id === 'legacy_temple';
@@ -527,29 +557,40 @@ export function EcologyDrawer({
                                 ? isDarkSky
                                   ? 'bg-amber-500/18 border-amber-400/70'
                                   : 'bg-amber-50 border-amber-500/70'
-                                : isDarkSky
-                                  ? 'bg-slate-900/70 border-white/12'
-                                  : 'bg-white border-slate-200'
+                                : lockedSwap
+                                  ? isDarkSky
+                                    ? 'bg-slate-900/40 border-white/8 opacity-60'
+                                    : 'bg-slate-100/70 border-slate-200/70 opacity-65'
+                                  : isDarkSky
+                                    ? 'bg-slate-900/70 border-white/12'
+                                    : 'bg-white border-slate-200'
                             }`}
                           >
                             <button
                               type="button"
                               aria-pressed={chosen}
+                              disabled={lockedSwap}
                               onClick={() => onSelectUniqueMonument(monument.id)}
-                              className="w-full min-h-[48px] px-3 py-2 text-left rounded-xl"
+                              className="w-full min-h-[48px] px-3 py-2 text-left rounded-xl disabled:cursor-not-allowed"
                             >
                               <div className="flex items-center justify-between gap-2">
                                 <span className="text-xs font-semibold leading-snug">
                                   {monument.title}
                                 </span>
-                                {chosen && (
+                                {chosen ? (
                                   <Check
                                     className={`h-3.5 w-3.5 shrink-0 ${
                                       isDarkSky ? 'text-amber-300' : 'text-amber-700'
                                     }`}
                                     aria-hidden="true"
                                   />
-                                )}
+                                ) : lockedSwap ? (
+                                  <Lock className="h-3.5 w-3.5 shrink-0 opacity-70" aria-hidden="true" />
+                                ) : unlockedInPool ? (
+                                  <span className="text-[10px] font-semibold uppercase tracking-wide opacity-70 shrink-0">
+                                    Unlocked
+                                  </span>
+                                ) : null}
                               </div>
                               <p className="mt-0.5 text-xs opacity-80 leading-snug">
                                 {monument.subtitle}
@@ -565,7 +606,9 @@ export function EcologyDrawer({
                                       : 'text-slate-600'
                                 }`}
                               >
-                                {monument.enablesNote}
+                                {lockedSwap
+                                  ? 'Unlock on another island via Final Nurture to swap here.'
+                                  : monument.enablesNote}
                               </p>
                             </button>
 
@@ -584,7 +627,7 @@ export function EcologyDrawer({
                                   type="button"
                                   aria-pressed={island.starryNightFx}
                                   onClick={onToggleStarryNightFx}
-                                  className={`w-full min-h-[40px] px-3 inline-flex items-center justify-center gap-1.5 rounded-xl text-xs font-semibold transition-colors ${
+                                  className={`w-full min-h-[44px] px-3 inline-flex items-center justify-center gap-1.5 rounded-xl text-xs font-semibold transition-colors ${
                                     island.starryNightFx
                                       ? isDarkSky
                                         ? 'bg-indigo-400 text-slate-950 hover:bg-indigo-300'
@@ -1079,7 +1122,121 @@ export function EcologyDrawer({
 
           {activeTab === 'journal' && (
             <div className="space-y-3">
-              {/* Active Biome Discoveries */}
+              {/* Field Notebook: Species relevant to active Primary Pivot & unlocked layers */}
+              <div className={`rounded-2xl border p-3.5 space-y-2 ${rowSurface}`}>
+                <div className="flex flex-wrap items-baseline justify-between gap-2">
+                  <h3 className="font-display text-sm font-semibold">
+                    {pivotDef.name} · Field Notebook
+                  </h3>
+                  <span className={`text-xs font-semibold tabular-nums ${accentTitleClass}`}>
+                    {spottedActiveCount}/{activeSpecies.length} Active Logged
+                  </span>
+                </div>
+                <p className="text-xs opacity-80 leading-snug">
+                  {growthPct}% grown · {getSubLayerSummaryLabel(island.nurtureStage ?? 0, island.unlockedLayer, island.growthPoints)}. Tap life on the island or record sightings below anytime.
+                </p>
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-current/10 text-xs">
+                  <span className="opacity-85 tabular-nums">
+                    {nurtureGate.stage >= 3
+                      ? 'All 3 Nurture Tiers Complete'
+                      : `Tier ${nurtureGate.stage + 1} Checklist: ${nurtureGate.discoveredCount}/${nurtureGate.requiredCount} (${nurtureGate.targetPct}% gate)`}
+                  </span>
+                  {nurtureGate.readyToNurture && onTriggerNurtureMilestone && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onTriggerNurtureMilestone();
+                        onClose();
+                      }}
+                      className={`min-h-[44px] px-3.5 rounded-xl text-xs font-semibold transition-transform active:scale-[0.98] motion-reduce:active:scale-100 ${
+                        isDarkSky
+                          ? 'bg-emerald-400 text-slate-950 hover:bg-emerald-300'
+                          : 'bg-emerald-700 text-white hover:bg-emerald-800'
+                      }`}
+                    >
+                      {nurtureGate.ctaLabel}
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {activeSpecies.length === 0 ? (
+                <div className={`rounded-2xl border p-4 text-xs opacity-80 text-center ${rowSurface}`}>
+                  Continue tending inside the green bands to awaken your first living flora and insects.
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  {activeSpecies.map((sp) => {
+                    const spotted = discoveredSpeciesSet.has(sp.id);
+                    const catLabel =
+                      sp.category === 'insect'
+                        ? 'Insect'
+                        : sp.category === 'plant'
+                          ? 'Plant'
+                          : 'Creature';
+                    return (
+                      <div
+                        key={sp.id}
+                        className={`rounded-2xl border p-3.5 flex items-start justify-between gap-3 ${
+                          spotted
+                            ? isDarkSky
+                              ? 'bg-emerald-500/12 border-emerald-400/35'
+                              : 'bg-emerald-50/90 border-emerald-600/30'
+                            : rowSurface
+                        }`}
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-display text-sm font-semibold leading-snug">
+                              {sp.name}
+                            </span>
+                            <span
+                              className={`rounded-md border px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${
+                                isDarkSky
+                                  ? 'border-white/15 bg-slate-900/70 text-slate-200'
+                                  : 'border-slate-300 bg-white text-slate-700'
+                              }`}
+                            >
+                              {catLabel} · Tier {sp.tier}
+                            </span>
+                          </div>
+                          <p className="mt-0.5 text-[11px] opacity-70 tabular-nums">
+                            {sp.subLayerLabel}
+                          </p>
+                          <p className="mt-1 text-xs opacity-85 leading-snug">
+                            {spotted ? sp.note : sp.hint}
+                          </p>
+                        </div>
+
+                        {spotted ? (
+                          <span
+                            className={`min-h-[44px] px-3 inline-flex items-center gap-1 rounded-xl text-xs font-semibold shrink-0 ${
+                              isDarkSky ? 'text-emerald-300' : 'text-emerald-700'
+                            }`}
+                          >
+                            <Check className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                            <span>Spotted</span>
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => onSpotSpecies?.(sp.id)}
+                            className={`min-h-[44px] px-3 rounded-xl text-xs font-semibold shrink-0 border transition-transform active:scale-[0.97] motion-reduce:active:scale-100 ${
+                              isDarkSky
+                                ? 'bg-slate-900/90 border-emerald-400/50 text-emerald-200 hover:bg-slate-900'
+                                : 'bg-white border-emerald-600/40 text-emerald-800 hover:bg-emerald-50'
+                            }`}
+                          >
+                            Log Sighting
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              {/* Biome Field Notes & Mastery */}
               <div className={`rounded-2xl border p-3.5 ${rowSurface}`}>
                 <div className="flex flex-wrap items-baseline justify-between gap-2">
                   <h3 className="font-display text-sm font-semibold">
@@ -1296,7 +1453,7 @@ export function EcologyDrawer({
                       type="button"
                       aria-pressed={chronicleMemoryMode}
                       onClick={onToggleChronicleMemoryMode}
-                      className={`min-h-[40px] px-3 rounded-xl text-xs font-semibold transition-colors ${
+                      className={`min-h-[44px] px-3 rounded-xl text-xs font-semibold transition-colors ${
                         chronicleMemoryMode
                           ? isDarkSky
                             ? 'bg-emerald-400 text-slate-950'
@@ -1691,7 +1848,7 @@ export function EcologyDrawer({
                   className={`w-full min-h-[48px] px-4 rounded-2xl font-display text-sm font-semibold transition-transform active:scale-[0.98] motion-reduce:active:scale-100 ${
                     isDarkSky
                       ? 'bg-emerald-500 text-slate-950 hover:bg-emerald-400'
-                      : 'bg-slate-900 text-white hover:bg-slate-800'
+                      : 'bg-emerald-700 text-white hover:bg-emerald-800'
                   }`}
                 >
                   Start New Island ({allIslands.length}/{MAX_SAVED_ISLANDS})
